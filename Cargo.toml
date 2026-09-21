@@ -1,0 +1,15 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+
+[workspace.dependencies]
+kestrel-syntax = { path = "crates/kestrel-syntax" }
+logos = "0.16"
+ariadne = "0.6"
+clap = { version = "4.6", features = ["derive"] }
+insta = "1.48"
