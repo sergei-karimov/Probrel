@@ -45,6 +45,37 @@ fn bad_escape_does_not_cascade() {
     "#);
 }
 
+// F3: recovery must sync on the enclosing block's own `}`, not on a `}`
+// that belongs to an already-open `match` (or other bracket) inside the
+// broken statement.
+
+#[test]
+fn recovery_does_not_sync_on_matchs_own_brace() {
+    insta::assert_snapshot!(
+        errors(
+            "fn f(r: Role) -> Float {\n    match r {\n        Victim => 3.0\n        Other => )\n        Last => 1.0\n    }\n    2.0\n}\nlet z = 1"
+        ),
+        @r"
+    K0010 ожидалось: выражение, найдено: `)` @78..79
+    ---
+    (fn f ((r Role)) -> Float (block 2.0))
+    (let z 1)
+    "
+    );
+}
+
+#[test]
+fn recovery_does_not_sync_on_matchs_brace_inside_a_call_argument() {
+    insta::assert_snapshot!(
+        errors("let y = f(|x| match x { A => ) })\nlet z = 1"),
+        @r"
+    K0010 ожидалось: выражение, найдено: `)` @29..30
+    ---
+    (let z 1)
+    "
+    );
+}
+
 #[test]
 fn unterminated_string_does_not_cascade() {
     let r = parse("let s = \"abc\nlet b = 2");

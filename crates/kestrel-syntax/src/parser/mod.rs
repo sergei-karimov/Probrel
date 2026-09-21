@@ -66,6 +66,14 @@ type PResult<T> = Result<T, ()>;
 /// recursing and report K0012 instead of overflowing the stack.
 const MAX_NESTING: usize = 256;
 
+/// A bracket kind tracked by `recover` (see `Parser::unclosed_delims`).
+#[derive(Clone, Copy, PartialEq)]
+enum Delim {
+    Paren,
+    Bracket,
+    Brace,
+}
+
 struct Parser {
     tokens: Vec<Token>,
     pos: usize,
@@ -180,23 +188,62 @@ impl Parser {
         result
     }
 
-    /// Skips to the end of the current statement: past the next `Newline` at
-    /// nesting depth 0, or up to (not past) a `}` closing the enclosing block
-    /// when `in_block`. Always makes progress unless already at such a `}` or `Eof`.
-    fn recover(&mut self, in_block: bool) {
-        let mut depth = 0usize;
+    /// The delimiters opened (by kind) in `tokens[start..self.pos]` that are
+    /// still unclosed at the current position: the broken statement's own
+    /// open brackets, which `recover` must consume through their matching
+    /// closers before it may sync on a bare `Newline` or the enclosing
+    /// block's `}` (spec § 8) — otherwise a `}` that actually belongs to an
+    /// already-open `match`/call inside the statement (e.g. `f(|x| match x
+    /// { ... })`) would be mistaken for the enclosing block's own closer.
+    fn unclosed_delims(&self, start: usize) -> Vec<Delim> {
+        let mut stack = Vec::new();
+        for tok in &self.tokens[start..self.pos] {
+            match tok.kind {
+                TokenKind::LParen => stack.push(Delim::Paren),
+                TokenKind::LBracket => stack.push(Delim::Bracket),
+                TokenKind::LBrace => stack.push(Delim::Brace),
+                TokenKind::RParen if stack.last() == Some(&Delim::Paren) => {
+                    stack.pop();
+                }
+                TokenKind::RBracket if stack.last() == Some(&Delim::Bracket) => {
+                    stack.pop();
+                }
+                TokenKind::RBrace if stack.last() == Some(&Delim::Brace) => {
+                    stack.pop();
+                }
+                _ => {}
+            }
+        }
+        stack
+    }
+
+    /// Skips to the end of the current statement: past the next `Newline`
+    /// once every delimiter opened since `start` (the token position where
+    /// the failed statement began) has been closed again, or up to (not
+    /// past) a `}` closing the enclosing block when `in_block`. Always makes
+    /// progress unless already at such a `}` or `Eof`.
+    fn recover(&mut self, start: usize, in_block: bool) {
+        let mut stack = self.unclosed_delims(start);
         loop {
             match self.peek() {
                 TokenKind::Eof => return,
-                TokenKind::Newline if depth == 0 => {
+                TokenKind::Newline if stack.is_empty() => {
                     self.bump();
                     return;
                 }
-                TokenKind::LParen | TokenKind::LBracket | TokenKind::LBrace => depth += 1,
-                TokenKind::RParen | TokenKind::RBracket | TokenKind::RBrace if depth > 0 => {
-                    depth -= 1
+                TokenKind::LParen => stack.push(Delim::Paren),
+                TokenKind::LBracket => stack.push(Delim::Bracket),
+                TokenKind::LBrace => stack.push(Delim::Brace),
+                TokenKind::RParen if stack.last() == Some(&Delim::Paren) => {
+                    stack.pop();
                 }
-                TokenKind::RBrace if in_block => return,
+                TokenKind::RBracket if stack.last() == Some(&Delim::Bracket) => {
+                    stack.pop();
+                }
+                TokenKind::RBrace if stack.last() == Some(&Delim::Brace) => {
+                    stack.pop();
+                }
+                TokenKind::RBrace if stack.is_empty() && in_block => return,
                 _ => {}
             }
             self.bump();
@@ -231,20 +278,22 @@ impl Parser {
         let mut items = Vec::new();
         self.skip_newlines();
         while !self.at_eof() {
+            let start = self.pos;
             match self.top_level() {
                 Ok(item) => {
                     items.push(item);
-                    self.end_of_statement(false);
+                    self.end_of_statement(start, false);
                 }
-                Err(()) => self.recover(false),
+                Err(()) => self.recover(start, false),
             }
             self.skip_newlines();
         }
         Program { items }
     }
 
-    /// After a statement: require `Newline`, `Eof`, or (in a block) `}`.
-    fn end_of_statement(&mut self, in_block: bool) {
+    /// After a statement starting at token `start`: require `Newline`,
+    /// `Eof`, or (in a block) `}`.
+    fn end_of_statement(&mut self, start: usize, in_block: bool) {
         match self.peek() {
             TokenKind::Newline => {
                 self.bump();
@@ -258,7 +307,7 @@ impl Parser {
                     "перевод строки"
                 };
                 let _ = self.error_expected::<()>(what);
-                self.recover(in_block);
+                self.recover(start, in_block);
             }
         }
     }
@@ -361,12 +410,13 @@ impl Parser {
         let mut stmts = Vec::new();
         self.skip_newlines();
         while !self.at(&TokenKind::RBrace) && !self.at_eof() {
+            let stmt_start = self.pos;
             match self.stmt() {
                 Ok(s) => {
                     stmts.push(s);
-                    self.end_of_statement(true);
+                    self.end_of_statement(stmt_start, true);
                 }
-                Err(()) => self.recover(true),
+                Err(()) => self.recover(stmt_start, true),
             }
             self.skip_newlines();
         }
