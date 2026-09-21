@@ -5,6 +5,10 @@ use crate::token::TokenKind;
 
 impl Parser {
     pub(super) fn pattern(&mut self) -> PResult<Pattern> {
+        self.guard_nesting(Self::pattern_impl)
+    }
+
+    fn pattern_impl(&mut self) -> PResult<Pattern> {
         let start = self.span();
         let kind = match self.peek().clone() {
             TokenKind::Underscore => {

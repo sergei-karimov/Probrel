@@ -73,6 +73,16 @@ fn dump_ast() {
 }
 
 #[test]
+fn check_reports_too_deep_nesting_instead_of_crashing() {
+    let src = format!("{}{}", "{".repeat(10_000), "}".repeat(10_000));
+    let path = source_file("too_deep.ksr", &src);
+    let out = kestrel(&["check", path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(stderr.contains("K0012"), "{stderr}");
+}
+
+#[test]
 fn usage_errors_exit_64() {
     assert_eq!(kestrel(&["frobnicate"]).status.code(), Some(64));
     assert_eq!(

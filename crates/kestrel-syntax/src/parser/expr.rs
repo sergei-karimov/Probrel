@@ -33,6 +33,10 @@ impl Parser {
 
     /// expr ::= lambda | binary. A leading `|` or `||` starts a lambda.
     pub(super) fn expr(&mut self) -> PResult<Expr> {
+        self.guard_nesting(Self::expr_impl)
+    }
+
+    fn expr_impl(&mut self) -> PResult<Expr> {
         if self.at(&TokenKind::Pipe) || self.at(&TokenKind::OrOr) {
             return self.lambda();
         }
@@ -156,7 +160,11 @@ impl Parser {
                 self.expect(&TokenKind::RBracket, "`,` или `]`")?;
                 ExprKind::List(elems)
             }
-            TokenKind::LBrace => ExprKind::Block(self.block()?),
+            // Calls `block_impl` directly, not the guarded `block`: a block
+            // used as a bare expression recurses back into `expr` (already
+            // guarded) on every nesting level, so guarding it again here
+            // would count each level twice against the nesting bound.
+            TokenKind::LBrace => ExprKind::Block(self.block_impl()?),
             TokenKind::If => return self.if_expr(),
             TokenKind::Match => return self.match_expr(),
             _ => return self.error_expected("выражение"),

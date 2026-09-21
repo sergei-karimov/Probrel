@@ -7,6 +7,10 @@ impl Parser {
     /// type ::= atom ("->" type)?  where a parenthesized list before `->` is the
     /// parameter list: `(A, B) -> C` takes two arguments, `((A, B)) -> C` one tuple.
     pub(super) fn type_expr(&mut self) -> PResult<TypeExpr> {
+        self.guard_nesting(Self::type_expr_impl)
+    }
+
+    fn type_expr_impl(&mut self) -> PResult<TypeExpr> {
         let start = self.span();
         if self.eat(&TokenKind::LParen) {
             let mut elems = Vec::new();

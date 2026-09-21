@@ -10,6 +10,7 @@ pub mod codes {
     pub const BAD_ESCAPE: &str = "K0004";
     pub const EXPECTED: &str = "K0010";
     pub const ONE_TUPLE: &str = "K0011";
+    pub const TOO_DEEP: &str = "K0012";
 }
 
 #[derive(Clone, Debug, PartialEq)]

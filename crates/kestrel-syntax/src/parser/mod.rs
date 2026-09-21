@@ -17,14 +17,38 @@ pub struct ParseResult {
     pub diagnostics: Vec<Diagnostic>,
 }
 
+/// Stack given to the parsing thread (see `parse`): comfortably more than
+/// `MAX_NESTING` levels of recursive descent need in a debug build, and
+/// more than the ~2 MiB a test-harness thread gets by default.
+const PARSE_STACK_SIZE: usize = 16 * 1024 * 1024;
+
 /// Lexes and parses a whole source file. Lexer and parser diagnostics are
 /// returned together, in source order of discovery.
+///
+/// Runs on a dedicated thread with a generous stack: the nesting bound
+/// (K0012, `MAX_NESTING`) keeps recursion finite, but that many real stack
+/// frames of recursive descent must not depend on the caller's own stack
+/// budget, which callers such as a test harness may make much smaller than
+/// a process's default main-thread stack.
 pub fn parse(src: &str) -> ParseResult {
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(PARSE_STACK_SIZE)
+            .spawn_scoped(scope, || parse_on_this_thread(src))
+            .expect("spawn parser thread")
+            .join()
+            .expect("parser thread panicked")
+    })
+}
+
+fn parse_on_this_thread(src: &str) -> ParseResult {
     let (tokens, mut diagnostics) = lex(src);
     let mut parser = Parser {
         tokens,
         pos: 0,
         diags: Vec::new(),
+        depth: 0,
+        too_deep_reported: false,
     };
     let program = parser.program();
     diagnostics.extend(parser.diags);
@@ -37,10 +61,21 @@ pub fn parse(src: &str) -> ParseResult {
 /// `Err(())` means a diagnostic has already been recorded.
 type PResult<T> = Result<T, ()>;
 
+/// Nesting bound for `expr`, `block`, `pattern` and `type_expr` (spec § 8):
+/// past this many active (nested) calls to those functions, we stop
+/// recursing and report K0012 instead of overflowing the stack.
+const MAX_NESTING: usize = 256;
+
 struct Parser {
     tokens: Vec<Token>,
     pos: usize,
     diags: Vec<Diagnostic>,
+    /// Count of currently active `expr`/`block`/`pattern`/`type_expr` calls;
+    /// see `guard_nesting`.
+    depth: usize,
+    /// Set once K0012 has been reported, so a deep cascade of unwinding
+    /// `Err`s never produces more than one diagnostic.
+    too_deep_reported: bool,
 }
 
 impl Parser {
@@ -118,6 +153,31 @@ impl Parser {
 
     fn error_at(&mut self, code: &'static str, message: impl Into<String>, span: Span) {
         self.diags.push(Diagnostic::new(code, message, span));
+    }
+
+    /// Wraps a call to one of the four recursive entry points (`expr`,
+    /// `block`, `pattern`, `type_expr`) with a shared nesting bound, so that
+    /// pathologically deep input reports one K0012 and unwinds instead of
+    /// overflowing the stack. The counter is restored on every return path,
+    /// including the early `Err` below, because it never uses `?` itself.
+    fn guard_nesting<T>(&mut self, f: impl FnOnce(&mut Self) -> PResult<T>) -> PResult<T> {
+        self.depth += 1;
+        let result = if self.depth > MAX_NESTING {
+            if !self.too_deep_reported {
+                self.too_deep_reported = true;
+                let span = self.span();
+                self.error_at(
+                    codes::TOO_DEEP,
+                    "слишком глубокая вложенность (больше 256 уровней)",
+                    span,
+                );
+            }
+            Err(())
+        } else {
+            f(self)
+        };
+        self.depth -= 1;
+        result
     }
 
     /// Skips to the end of the current statement: past the next `Newline` at
@@ -293,6 +353,10 @@ impl Parser {
     }
 
     fn block(&mut self) -> PResult<Block> {
+        self.guard_nesting(Self::block_impl)
+    }
+
+    fn block_impl(&mut self) -> PResult<Block> {
         let start = self.expect(&TokenKind::LBrace, "`{`")?;
         let mut stmts = Vec::new();
         self.skip_newlines();
