@@ -1,0 +1,91 @@
+use std::path::PathBuf;
+use std::process::{Command, Output};
+
+fn kestrel(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_kestrel"))
+        .args(args)
+        .output()
+        .expect("run kestrel")
+}
+
+/// Writes `src` to a fresh file under the target temp dir and returns its path.
+fn source_file(name: &str, src: &str) -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    let path = dir.join(name);
+    std::fs::write(&path, src).expect("write source");
+    path
+}
+
+#[test]
+fn check_accepts_valid_program() {
+    let path = source_file(
+        "ok.ksr",
+        "enum Role { Victim, Perpetrator }\nlet x = 1 + 2\n",
+    );
+    let out = kestrel(&["check", path.to_str().unwrap()]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(out.stdout.is_empty());
+}
+
+#[test]
+fn check_reports_syntax_errors_with_code_and_excerpt() {
+    let path = source_file("bad.ksr", "let x = 1\nlet = 2\n");
+    let out = kestrel(&["check", path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        stderr.contains("[K0010] Error: ожидалось: образец, найдено: `=`"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("bad.ksr:2:5"), "{stderr}");
+    assert!(stderr.contains("let = 2"), "{stderr}");
+    assert!(
+        !stderr.contains('\u{1b}'),
+        "no ANSI colors when stderr is not a terminal"
+    );
+}
+
+#[test]
+fn dump_tokens() {
+    let path = source_file("tokens.ksr", "let x =\n  1\n");
+    let out = kestrel(&["dump", path.to_str().unwrap(), "--stage", "tokens"]);
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap(),
+        "0..3 Let\n4..5 Ident(\"x\")\n6..7 Eq\n10..11 Int(1)\n11..12 Newline\n"
+    );
+}
+
+#[test]
+fn dump_ast() {
+    let path = source_file("ast.ksr", "let y = f(1) * 2\n");
+    let out = kestrel(&["dump", path.to_str().unwrap(), "--stage", "ast"]);
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap(),
+        "(let y (* (call f 1) 2))\n"
+    );
+}
+
+#[test]
+fn usage_errors_exit_64() {
+    assert_eq!(kestrel(&["frobnicate"]).status.code(), Some(64));
+    assert_eq!(
+        kestrel(&["dump", "x.ksr", "--stage", "nope"]).status.code(),
+        Some(64)
+    );
+    assert_eq!(
+        kestrel(&["check", "/definitely/missing.ksr"]).status.code(),
+        Some(64)
+    );
+}
+
+#[test]
+fn help_exits_zero() {
+    assert_eq!(kestrel(&["--help"]).status.code(), Some(0));
+}

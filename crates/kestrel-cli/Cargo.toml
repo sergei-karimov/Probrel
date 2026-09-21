@@ -1,0 +1,13 @@
+[package]
+name = "kestrel-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "kestrel"
+path = "src/main.rs"
+
+[dependencies]
+kestrel-syntax.workspace = true
+clap.workspace = true
