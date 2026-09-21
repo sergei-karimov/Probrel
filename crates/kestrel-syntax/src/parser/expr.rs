@@ -3,27 +3,114 @@ use crate::ast::*;
 use crate::codes;
 use crate::token::TokenKind;
 
+/// Binding power of binary operators (spec § 4.3); all are left-associative.
+fn binary_op(kind: &TokenKind) -> Option<(BinOp, u8)> {
+    let op = match kind {
+        TokenKind::OrOr => (BinOp::Or, 1),
+        TokenKind::AndAnd => (BinOp::And, 2),
+        TokenKind::EqEq => (BinOp::Eq, 3),
+        TokenKind::NotEq => (BinOp::Ne, 3),
+        TokenKind::Lt => (BinOp::Lt, 4),
+        TokenKind::Le => (BinOp::Le, 4),
+        TokenKind::Gt => (BinOp::Gt, 4),
+        TokenKind::Ge => (BinOp::Ge, 4),
+        TokenKind::Plus => (BinOp::Add, 5),
+        TokenKind::Minus => (BinOp::Sub, 5),
+        TokenKind::Star => (BinOp::Mul, 6),
+        TokenKind::Slash => (BinOp::Div, 6),
+        TokenKind::Percent => (BinOp::Rem, 6),
+        _ => return None,
+    };
+    Some(op)
+}
+
 impl Parser {
-    /// Basic expressions only: literals, names, calls, tuples, lists, blocks.
-    /// Operators, methods, lambdas, `if` and `match` arrive in the next task.
-    pub(super) fn expr(&mut self) -> PResult<Expr> {
-        self.postfix()
+    /// The token `n` positions ahead (`Eof` past the end).
+    fn peek_at(&self, n: usize) -> &TokenKind {
+        let i = (self.pos + n).min(self.tokens.len() - 1);
+        &self.tokens[i].kind
     }
 
-    fn postfix(&mut self) -> PResult<Expr> {
-        let mut e = self.primary()?;
-        while self.at(&TokenKind::LParen) {
-            let args = self.args()?;
-            let span = e.span.to(self.prev_span());
-            e = Expr {
-                kind: ExprKind::Call {
-                    callee: Box::new(e),
-                    args,
+    /// expr ::= lambda | binary. A leading `|` or `||` starts a lambda.
+    pub(super) fn expr(&mut self) -> PResult<Expr> {
+        if self.at(&TokenKind::Pipe) || self.at(&TokenKind::OrOr) {
+            return self.lambda();
+        }
+        self.binary(0)
+    }
+
+    fn binary(&mut self, min_bp: u8) -> PResult<Expr> {
+        let mut lhs = self.unary()?;
+        while let Some((op, bp)) = binary_op(self.peek()) {
+            if bp < min_bp {
+                break;
+            }
+            self.bump();
+            let rhs = self.binary(bp + 1)?;
+            let span = lhs.span.to(rhs.span);
+            lhs = Expr {
+                kind: ExprKind::Binary {
+                    op,
+                    lhs: Box::new(lhs),
+                    rhs: Box::new(rhs),
                 },
                 span,
             };
         }
-        Ok(e)
+        Ok(lhs)
+    }
+
+    fn unary(&mut self) -> PResult<Expr> {
+        let op = match self.peek() {
+            TokenKind::Minus => UnOp::Neg,
+            TokenKind::Bang => UnOp::Not,
+            _ => return self.postfix(),
+        };
+        let start = self.bump().span;
+        let inner = self.unary()?;
+        let span = start.to(inner.span);
+        Ok(Expr {
+            kind: ExprKind::Unary {
+                op,
+                expr: Box::new(inner),
+            },
+            span,
+        })
+    }
+
+    fn postfix(&mut self) -> PResult<Expr> {
+        let mut e = self.primary()?;
+        loop {
+            if self.at(&TokenKind::LParen) {
+                let args = self.args()?;
+                let span = e.span.to(self.prev_span());
+                e = Expr {
+                    kind: ExprKind::Call {
+                        callee: Box::new(e),
+                        args,
+                    },
+                    span,
+                };
+            } else if self.eat(&TokenKind::Dot) {
+                let name = self.ident()?;
+                let args = if self.at(&TokenKind::LParen) {
+                    Some(self.args()?)
+                } else {
+                    None
+                };
+                let span = e.span.to(self.prev_span());
+                e = Expr {
+                    kind: ExprKind::Method {
+                        receiver: Box::new(e),
+                        name,
+                        args,
+                    },
+                    span,
+                };
+            } else {
+                return Ok(e);
+            }
+        }
     }
 
     /// `(` expr,* `)` with an optional trailing comma.
@@ -70,6 +157,8 @@ impl Parser {
                 ExprKind::List(elems)
             }
             TokenKind::LBrace => ExprKind::Block(self.block()?),
+            TokenKind::If => return self.if_expr(),
+            TokenKind::Match => return self.match_expr(),
             _ => return self.error_expected("выражение"),
         };
         Ok(Expr {
@@ -109,6 +198,102 @@ impl Parser {
         Ok(Expr {
             kind: ExprKind::Tuple(elems),
             span,
+        })
+    }
+
+    fn lambda(&mut self) -> PResult<Expr> {
+        let start = self.span();
+        let mut params = Vec::new();
+        if !self.eat(&TokenKind::OrOr) {
+            self.expect(&TokenKind::Pipe, "`|`")?;
+            while !self.at(&TokenKind::Pipe) {
+                let name = self.ident()?;
+                let ty = if self.eat(&TokenKind::Colon) {
+                    Some(self.type_expr()?)
+                } else {
+                    None
+                };
+                params.push(LambdaParam { name, ty });
+                if !self.eat(&TokenKind::Comma) {
+                    break;
+                }
+            }
+            self.expect(&TokenKind::Pipe, "`,` или `|`")?;
+        }
+        let body = self.expr()?;
+        let span = start.to(body.span);
+        Ok(Expr {
+            kind: ExprKind::Lambda {
+                params,
+                body: Box::new(body),
+            },
+            span,
+        })
+    }
+
+    fn if_expr(&mut self) -> PResult<Expr> {
+        let start = self.bump().span; // `if`
+        let cond = self.expr()?;
+        let then = self.block()?;
+        // `}` and `else` may be on different lines (spec § 4.2).
+        if self.at(&TokenKind::Newline) && matches!(self.peek_at(1), TokenKind::Else) {
+            self.bump();
+        }
+        let else_ = if self.eat(&TokenKind::Else) {
+            if self.at(&TokenKind::If) {
+                Some(Box::new(self.if_expr()?))
+            } else {
+                let b = self.block()?;
+                let span = b.span;
+                Some(Box::new(Expr {
+                    kind: ExprKind::Block(b),
+                    span,
+                }))
+            }
+        } else {
+            None
+        };
+        let span = start.to(self.prev_span());
+        Ok(Expr {
+            kind: ExprKind::If {
+                cond: Box::new(cond),
+                then,
+                else_,
+            },
+            span,
+        })
+    }
+
+    fn match_expr(&mut self) -> PResult<Expr> {
+        let start = self.bump().span; // `match`
+        let scrutinee = self.expr()?;
+        self.expect(&TokenKind::LBrace, "`{`")?;
+        self.skip_newlines();
+        let mut arms = Vec::new();
+        while !self.at(&TokenKind::RBrace) {
+            let pat = self.pattern()?;
+            self.expect(&TokenKind::FatArrow, "`=>`")?;
+            let body = self.expr()?;
+            arms.push(Arm {
+                span: pat.span.to(body.span),
+                pat,
+                body,
+            });
+            // Arms are separated by a newline or a comma (spec § 4.2).
+            let comma = self.eat(&TokenKind::Comma);
+            let newline = self.at(&TokenKind::Newline);
+            self.skip_newlines();
+            if !comma && !newline && !self.at(&TokenKind::RBrace) {
+                return self.error_expected("`,`, перевод строки или `}`");
+            }
+        }
+        let end = self.expect(&TokenKind::RBrace, "`}`")?;
+        Ok(Expr {
+            kind: ExprKind::Match {
+                scrutinee: Box::new(scrutinee),
+                arms,
+            },
+            span: start.to(end),
         })
     }
 }
