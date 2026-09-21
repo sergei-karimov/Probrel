@@ -55,6 +55,29 @@ fn if_else_chains_and_else_on_next_line() {
     ");
 }
 
+// F5: pin if/match/lambda as binary operands. `if` and `match` are ordinary
+// primary expressions, so they may appear as an operator's operand; a bare
+// lambda may not, since only `expr` (not `binary`) checks for a leading `|`.
+
+#[test]
+fn if_and_match_are_valid_binary_operands() {
+    insta::assert_snapshot!(
+        ast("1 + if c { 1 } else { 2 }"),
+        @"(+ 1 (if c (block 1) (block 2)))"
+    );
+    insta::assert_snapshot!(
+        ast("-match x { _ => 1 }"),
+        @"(- (match x (_ => 1)))"
+    );
+}
+
+#[test]
+fn a_bare_lambda_is_not_a_valid_binary_operand() {
+    let r = parse("1 + |x| x");
+    let codes: Vec<&str> = r.diagnostics.iter().map(|d| d.code).collect();
+    assert_eq!(codes, vec!["K0010"], "{:#?}", r.diagnostics);
+}
+
 #[test]
 fn match_arms_by_newline_or_comma() {
     insta::assert_snapshot!(ast("match role {\n    Victim => 3.0\n    Perpetrator => 8.0\n}\nmatch o { Call(n) => n, Pair(n, _) => -n, _ => 0 }\nmatch t {\n    (0, true) => \"a\",\n    (-1, b) => \"b\",\n    \"s\" => \"c\",\n}"), @r#"
