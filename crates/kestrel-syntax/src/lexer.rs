@@ -24,7 +24,18 @@ fn lex_raw(src: &str, diags: &mut Vec<Diagnostic>) -> Vec<Token> {
                 span,
             }),
             Ok(kind) => out.push(Token { kind, span }),
-            Err(err) => diags.push(lex_error(err, span, lexer.slice())),
+            Err(err) => {
+                diags.push(lex_error(err, span, lexer.slice()));
+                // Keep a placeholder so the layout pass sees an ordinary,
+                // non-continuing token here instead of silently dropping
+                // the position (spec § 8): otherwise rule 2 would delete
+                // the following newline and glue the next line onto the
+                // broken statement.
+                out.push(Token {
+                    kind: TokenKind::Error,
+                    span,
+                });
+            }
         }
     }
     out

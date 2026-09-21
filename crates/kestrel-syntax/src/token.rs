@@ -121,6 +121,12 @@ pub enum TokenKind {
 
     /// Appended by the layout pass; never produced by logos.
     Eof,
+
+    /// Placeholder for a token logos could not lex; `lex_raw` pushes this
+    /// with the error's span after recording the lexer diagnostic, so the
+    /// layout pass and the parser see an ordinary (non-continuing) token
+    /// instead of silently losing the position. Never produced by logos.
+    Error,
 }
 
 impl TokenKind {
@@ -159,6 +165,7 @@ impl TokenKind {
         match self {
             Newline => "перевод строки".into(),
             Eof => "конец файла".into(),
+            Error => "ошибочный токен".into(),
             Int(n) => format!("число `{n}`"),
             Float(x) => format!("число `{x:?}`"),
             Str(_) => "строка".into(),
@@ -211,8 +218,8 @@ impl TokenKind {
             AndAnd => "&&",
             OrOr => "||",
             Bang => "!",
-            Newline | Eof | Int(_) | Float(_) | Str(_) | Ident(_) | UIdent(_) | BlockComment
-            | LineComment => "",
+            Newline | Eof | Error | Int(_) | Float(_) | Str(_) | Ident(_) | UIdent(_)
+            | BlockComment | LineComment => "",
         }
     }
 }

@@ -101,6 +101,11 @@ impl Parser {
     // ---- diagnostics and recovery ----
 
     fn error_expected<T>(&mut self, what: &str) -> PResult<T> {
+        // The lexer already reported a diagnostic for this position; do not
+        // add a second one (spec § 8). Normal statement recovery still runs.
+        if self.at(&TokenKind::Error) {
+            return Err(());
+        }
         let found = self.peek().describe();
         let span = self.span();
         self.diags.push(Diagnostic::new(
