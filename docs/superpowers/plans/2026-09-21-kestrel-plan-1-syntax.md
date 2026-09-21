@@ -331,6 +331,7 @@ Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>"
 
 Ключевые решения:
 - Блочные комментарии вложенные. Регулярным выражением это не выразить, поэтому `/*` обрабатывает callback `block_comment`, который считает глубину.
+- **Многострочный блочный комментарий — это перевод строки** (как в Go). Однострочный `/* … */` пропускается целиком. Если внутри комментария есть перевод строки, callback выдаёт `BlockComment`, и `lex` превращает его в один **исходный** `Newline` со спаном комментария. Дальше `layout` применяет к нему обычные правила § 4.2: внутри `( )` он пропадает, внутри `{ }` сохраняется, после оператора строка продолжается. Иначе `let x = 1 /* …⏎… */ let y = 2` слипалось бы в одну строку.
 - `logos` 0.16 отвергает жадный regex `//[^\n]*` без `allow_greedy = true`.
 - `_` конфликтует с regex идентификатора `[a-z_]…`. Нужен `priority = 3` у токена `_`.
 - Правила перевода строки — отдельный проход `layout` над сырыми токенами со стеком открытых скобок. Внутри `(`/`[` перевод строки незначим, внутри `{` значим, в том числе когда `{` вложена в `(`, как у лямбды-аргумента.
@@ -472,6 +473,32 @@ fn newline_rules() {
             "xs\n.map(f)\n.len",
             "xs . map ( f ) . len",
         ),
+        (
+            "multi-line block comment separates statements",
+            "let x = 1 /* c\n*/ let y = 2",
+            "let x = 1 ⏎ let y = 2",
+        ),
+        ("single-line block comment does not", "a /* c */ b", "a b"),
+        (
+            "multi-line block comment inside parentheses",
+            "f(a /* c\n*/, b)",
+            "f ( a , b )",
+        ),
+        (
+            "multi-line block comment inside braces",
+            "{ a /* c\n*/ b }",
+            "{ a ⏎ b }",
+        ),
+        (
+            "multi-line block comment after an operator",
+            "a + /* c\n*/ b",
+            "a + b",
+        ),
+        (
+            "comment-only lines collapse with neighbours",
+            "a\n/* c\n*/\nb",
+            "a ⏎ b",
+        ),
         ("leading minus starts a new statement", "a\n-b", "a ⏎ - b"),
         (
             "closing brace then else keeps the newline for the parser",
@@ -518,7 +545,8 @@ pub enum LexError {
 pub enum TokenKind {
     #[token("\n")]
     Newline,
-    /// Never emitted: the callback skips the whole (nested) comment.
+    /// Emitted only for a multi-line comment, which `lex` turns into a
+    /// `Newline` (spec § 4.2); single-line block comments are skipped.
     #[token("/*", block_comment)]
     BlockComment,
     /// Never emitted.
@@ -735,7 +763,12 @@ fn block_comment(lex: &mut Lexer<TokenKind>) -> FilterResult<(), LexError> {
             i += 2;
             if depth == 0 {
                 lex.bump(i);
-                return FilterResult::Skip;
+                // A comment spanning lines separates them like a line break.
+                return if bytes[..i].contains(&b'\n') {
+                    FilterResult::Emit(())
+                } else {
+                    FilterResult::Skip
+                };
             }
         } else {
             i += 1;
@@ -804,6 +837,12 @@ fn lex_raw(src: &str, diags: &mut Vec<Diagnostic>) -> Vec<Token> {
     while let Some(result) = lexer.next() {
         let span = Span::new(lexer.span().start, lexer.span().end);
         match result {
+            // A multi-line block comment acts as one source newline, so the
+            // layout rules below apply to it like to any other line break.
+            Ok(TokenKind::BlockComment) => out.push(Token {
+                kind: TokenKind::Newline,
+                span,
+            }),
             Ok(kind) => out.push(Token { kind, span }),
             Err(err) => diags.push(lex_error(err, span, lexer.slice())),
         }
@@ -921,7 +960,7 @@ pub use token::{Token, TokenKind};
 cargo test -p kestrel-syntax --test lexer --test layout
 ```
 
-Expected: PASS, 5 тестов в `lexer` и 1 табличный тест (18 случаев) в `layout`.
+Expected: PASS, 5 тестов в `lexer` и 1 табличный тест (24 случая) в `layout`.
 
 - [ ] **Step 7: Проверки и коммит**
 
@@ -1629,6 +1668,15 @@ fn let_and_for_with_patterns() {
 #[test]
 fn blank_lines_inside_blocks() {
     insta::assert_snapshot!(ast("fn f() -> Int {\n\n    let x = 1\n\n    x\n}"), @"(fn f () -> Int (block (let x 1) x))");
+}
+
+#[test]
+fn multi_line_block_comments_act_as_line_breaks() {
+    insta::assert_snapshot!(ast("let x = 1 /* c\n*/ let y = 2\nfn f() -> Int {\n    let a = g(1 /* in\n parens */, 2) /* multi\n    line */ a\n}"), @r"
+    (let x 1)
+    (let y 2)
+    (fn f () -> Int (block (let a (call g 1 2)) a))
+    ");
 }
 
 #[test]
@@ -2388,7 +2436,7 @@ pub use token::{Token, TokenKind};
 cargo test -p kestrel-syntax --test parser
 ```
 
-Expected: PASS, 10 тестов.
+Expected: PASS, 11 тестов.
 
 - [ ] **Step 8: Проверки и коммит**
 
@@ -2813,7 +2861,7 @@ impl Parser {
 cargo test -p kestrel-syntax
 ```
 
-Expected: PASS — `diagnostic` 3, `lexer` 5, `layout` 1, `sexpr` 1, `parser` 10, `parser_expr` 5.
+Expected: PASS — `diagnostic` 3, `lexer` 5, `layout` 1, `sexpr` 1, `parser` 11, `parser_expr` 5.
 
 - [ ] **Step 5: Проверки и коммит**
 
@@ -3096,7 +3144,7 @@ fn report(file: &str, src: &str, diags: &[Diagnostic]) -> ExitCode {
 cargo test
 ```
 
-Expected: PASS — 6 тестов `cli` плюс 25 тестов `kestrel-syntax`.
+Expected: PASS — 6 тестов `cli` плюс 26 тестов `kestrel-syntax`.
 
 - [ ] **Step 6: Ручная проверка на примере из спецификации**
 
@@ -3153,7 +3201,7 @@ Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>"
 |---|---|
 | § 3.1 workspace, крейты `kestrel-syntax`, `kestrel-cli` | 1, 6 |
 | § 3.3 `logos`, `ariadne`, `clap`, `insta` | 1, 2, 6 |
-| § 4.1 лексика: комментарии (вложенные), литералы, `_`, идентификаторы, ключевые слова | 2 |
+| § 4.1 лексика: комментарии (вложенные; многострочный `/* */` = перевод строки), литералы, `_`, идентификаторы, ключевые слова | 2, 4 |
 | § 4.2 правила перевода строки 1–3, склеивание, пропуски в парсере | 2 (лексер), 4 (блоки, enum), 5 (`else`, `match`) |
 | § 4.3 грамматика: объявления, generics, параметры, блоки, `let`/`for`, типы, образцы | 4 |
 | § 4.3 выражения: Pratt, унарные, постфикс, лямбды, `if`, `match`, кортежи ≥ 2 | 4, 5 |
