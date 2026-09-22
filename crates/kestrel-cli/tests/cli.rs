@@ -142,3 +142,74 @@ fn usage_errors_exit_64() {
 fn help_exits_zero() {
     assert_eq!(kestrel(&["--help"]).status.code(), Some(0));
 }
+
+#[test]
+fn check_reports_type_errors_with_their_reason() {
+    let path = source_file("type_error.ksr", "let x: Int = true\n");
+    let out = kestrel(&["check", path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        stderr.contains("[K0201] Error: несовпадение типов: ожидался `Int`, найден `Bool`"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("так объявлен тип"), "{stderr}");
+}
+
+#[test]
+fn check_skips_type_checking_when_parsing_failed() {
+    let path = source_file("parse_then_type.ksr", "let = 1\nlet y: Int = true\n");
+    let out = kestrel(&["check", path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(stderr.contains("K0010"), "{stderr}");
+    assert!(!stderr.contains("K0201"), "{stderr}");
+}
+
+#[test]
+fn warnings_alone_keep_exit_code_zero() {
+    let path = source_file(
+        "warning.ksr",
+        "enum R { A, B }\nlet x = A\nlet n = match x { _ => 1, A => 2 }\n",
+    );
+    let out = kestrel(&["check", path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0));
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(stderr.contains("[K0402] Warning"), "{stderr}");
+}
+
+#[test]
+fn dump_hir_prints_types() {
+    let path = source_file("hir.ksr", "let y = [1, 2].map(|x| x + 1)\n");
+    let out = kestrel(&["dump", path.to_str().unwrap(), "--stage", "hir"]);
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap(),
+        "(let (y : List<Int>) (call : List<Int> map (list : List<Int> 1 2) (lambda ((x : Int)) (+ : Int x 1))))\n"
+    );
+}
+
+#[test]
+fn dump_hir_prints_nothing_on_type_errors() {
+    let path = source_file("hir_error.ksr", "let x: Int = true\n");
+    let out = kestrel(&["dump", path.to_str().unwrap(), "--stage", "hir"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+}
+
+#[test]
+fn every_example_type_checks_cleanly() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    let mut checked = 0;
+    for entry in std::fs::read_dir(&dir).expect("examples directory") {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|e| e == "ksr") {
+            let out = kestrel(&["check", path.to_str().unwrap()]);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(out.status.code(), Some(0), "{}: {stderr}", path.display());
+            assert!(stderr.is_empty(), "{}: {stderr}", path.display());
+            checked += 1;
+        }
+    }
+    assert_eq!(checked, 5, "the five example programs of spec § 11");
+}

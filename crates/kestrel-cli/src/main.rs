@@ -4,6 +4,7 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use kestrel_syntax::{Diagnostic, TokenKind, lex, parse, program_to_sexpr};
+use kestrel_types::{check, hir, hir_print};
 
 /// Exit codes (spec § 9).
 const EXIT_COMPILE_ERROR: u8 = 1;
@@ -22,7 +23,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Проверить программу (пока только синтаксис).
+    /// Проверить программу: синтаксис, типы и эффекты.
     Check { file: PathBuf },
     /// Показать промежуточное представление.
     Dump {
@@ -36,6 +37,7 @@ enum Command {
 enum Stage {
     Tokens,
     Ast,
+    Hir,
 }
 
 fn main() -> ExitCode {
@@ -50,8 +52,8 @@ fn main() -> ExitCode {
     };
     match cli.command {
         Command::Check { file } => with_source(&file, |name, src| {
-            let result = parse(src);
-            report(name, src, &result.diagnostics)
+            let (_, diags) = parse_and_check(src);
+            report(name, src, &diags)
         }),
         Command::Dump {
             file,
@@ -73,7 +75,27 @@ fn main() -> ExitCode {
             }
             report(name, src, &result.diagnostics)
         }),
+        Command::Dump {
+            file,
+            stage: Stage::Hir,
+        } => with_source(&file, |name, src| {
+            let (hir, diags) = parse_and_check(src);
+            if let Some(hir) = hir {
+                println!("{}", hir_print::program_to_sexpr(&hir));
+            }
+            report(name, src, &diags)
+        }),
     }
+}
+
+/// Parses, then — only if parsing succeeded — checks types and effects.
+fn parse_and_check(src: &str) -> (Option<hir::Program>, Vec<Diagnostic>) {
+    let parsed = parse(src);
+    if !parsed.diagnostics.is_empty() {
+        return (None, parsed.diagnostics);
+    }
+    let checked = check(&parsed.program);
+    (checked.hir, checked.diagnostics)
 }
 
 fn with_source(path: &Path, run: impl FnOnce(&str, &str) -> ExitCode) -> ExitCode {
@@ -86,14 +108,16 @@ fn with_source(path: &Path, run: impl FnOnce(&str, &str) -> ExitCode) -> ExitCod
     }
 }
 
-/// Prints diagnostics to stderr; returns the exit code for them.
+/// Prints diagnostics to stderr; fails only if one of them is an error
+/// (warnings alone keep exit code 0).
 fn report(file: &str, src: &str, diags: &[Diagnostic]) -> ExitCode {
-    if diags.is_empty() {
-        return ExitCode::SUCCESS;
-    }
     let color = std::io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none();
     for d in diags {
         eprint!("{}", d.render(file, src, color));
     }
-    ExitCode::from(EXIT_COMPILE_ERROR)
+    if diags.iter().any(Diagnostic::is_error) {
+        ExitCode::from(EXIT_COMPILE_ERROR)
+    } else {
+        ExitCode::SUCCESS
+    }
 }

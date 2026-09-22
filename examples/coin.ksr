@@ -1,0 +1,16 @@
+// Монетка: апостериорное распределение Beta–Bernoulli по десяти броскам.
+// Точный ответ: Beta(1 + 7, 1 + 3), среднее 8/12 ≈ 0.667.
+
+model coin(flips: List<Bool>) -> Float {
+    let p = sample(Beta(1.0, 1.0))
+    for f in flips {
+        observe(Bernoulli(p), f)
+    }
+    p
+}
+
+let data = [true, true, false, true, true, false, true, true, true, false]
+let by_mh = infer(MH(20000, 2000), coin(data))
+let by_importance = infer(Importance(20000), coin(data))
+print(by_mh.mean)
+print(by_importance.mean)

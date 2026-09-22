@@ -10,4 +10,5 @@ path = "src/main.rs"
 
 [dependencies]
 kestrel-syntax.workspace = true
+kestrel-types.workspace = true
 clap.workspace = true

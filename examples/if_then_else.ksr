@@ -1,0 +1,18 @@
+// «If-Then-Else»: какой план спасения вероятнее всего сработает.
+
+enum Plan { Stairs, Elevator, Roof }
+
+model attempt(plan: Plan) -> Bool {
+    let guards = sample(Poisson(3.0))
+    let base = match plan {
+        Stairs => 0.6
+        Elevator => 0.4
+        Roof => 0.25
+    }
+    sample(Bernoulli(base * pow(0.85, to_float(guards))))
+}
+
+for plan in [Stairs, Elevator, Roof] {
+    let outcome = infer(Forward(10000), attempt(plan))
+    print((plan, outcome.prob(true)))
+}

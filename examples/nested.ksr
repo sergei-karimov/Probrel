@@ -1,0 +1,23 @@
+// Вложенный вывод: модель команды выбирает роли из апостериорных
+// распределений другой модели, вычисленных внутри неё.
+
+enum Role { Victim, Perpetrator }
+
+model who(calls: Int) -> Role {
+    let role = sample(Categorical([(Victim, 0.5), (Perpetrator, 0.5)]))
+    let rate = match role {
+        Victim => 3.0
+        Perpetrator => 8.0
+    }
+    observe(Poisson(rate), calls)
+    role
+}
+
+model team(calls_a: Int, calls_b: Int) -> Int {
+    let a = sample(infer(Enumerate, who(calls_a)))
+    let b = sample(infer(Enumerate, who(calls_b)))
+    len([a, b].filter(|r| r == Victim))
+}
+
+let victims = infer(Importance(5000), team(4, 9))
+print(victims)
