@@ -1,0 +1,79 @@
+//! Patterns are checked against the type they match (spec § 6.2).
+//! Exhaustiveness and refutability are checked later, on HIR (§ 7).
+
+use kestrel_syntax::Diagnostic;
+use kestrel_syntax::ast::{self, PatternKind};
+
+use super::expr::lit_ty;
+use super::{Checker, R, closest};
+use crate::codes;
+use crate::hir;
+use crate::ty::{Scheme, Ty};
+
+impl Checker {
+    /// Checks `p` against `expected`, binding its names in the current scope.
+    pub fn pattern(&mut self, p: &ast::Pattern, expected: &Ty) -> R<hir::Pattern> {
+        let span = p.span;
+        let kind = match &p.kind {
+            PatternKind::Wildcard => hir::PatternKind::Wildcard,
+            PatternKind::Var(name) => {
+                hir::PatternKind::Bind(self.bind_local(name, Scheme::mono(expected.clone()), span))
+            }
+            PatternKind::Lit(l) => {
+                self.unify_at(expected, &lit_ty(l), span, &None)?;
+                hir::PatternKind::Lit(l.clone())
+            }
+            PatternKind::Ctor { name, args } => {
+                let Some(&(en, tag)) = self.ctors.get(&name.name) else {
+                    let mut d = Diagnostic::new(
+                        codes::UNKNOWN_NAME,
+                        format!("неизвестный конструктор `{}`", name.name),
+                        name.span,
+                    );
+                    if let Some(hint) = closest(&name.name, self.ctors.keys().map(String::as_str)) {
+                        d = d.with_note(format!("возможно, имелось в виду `{hint}`"));
+                    }
+                    return Err(self.error(d));
+                };
+                self.unify_at(expected, &Ty::Enum(en), name.span, &None)?;
+                let fields = self.enums[en as usize].variants[tag as usize]
+                    .fields
+                    .clone();
+                if fields.len() != args.len() {
+                    let d = Diagnostic::new(
+                        codes::ARG_COUNT,
+                        format!(
+                            "у конструктора `{}` полей: {}, в образце: {}",
+                            name.name,
+                            fields.len(),
+                            args.len()
+                        ),
+                        span,
+                    );
+                    return Err(self.error(d));
+                }
+                let args = args
+                    .iter()
+                    .zip(&fields)
+                    .map(|(a, f)| self.pattern(a, f))
+                    .collect::<R<Vec<_>>>()?;
+                hir::PatternKind::Ctor(en, tag, args)
+            }
+            PatternKind::Tuple(ps) => {
+                let elems: Vec<Ty> = ps.iter().map(|_| self.fresh()).collect();
+                self.unify_at(expected, &Ty::Tuple(elems.clone()), span, &None)?;
+                let ps = ps
+                    .iter()
+                    .zip(&elems)
+                    .map(|(a, t)| self.pattern(a, t))
+                    .collect::<R<Vec<_>>>()?;
+                hir::PatternKind::Tuple(ps)
+            }
+        };
+        Ok(hir::Pattern {
+            kind,
+            ty: expected.clone(),
+            span,
+        })
+    }
+}
