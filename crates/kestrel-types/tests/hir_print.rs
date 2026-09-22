@@ -2,6 +2,8 @@ use std::collections::HashMap;
 
 use kestrel_syntax::Span;
 use kestrel_syntax::ast::{BinOp, FnKind, Lit};
+use kestrel_syntax::parse;
+use kestrel_types::check;
 use kestrel_types::hir::*;
 use kestrel_types::hir_print::program_to_sexpr;
 use kestrel_types::prelude::builtins;
@@ -140,4 +142,25 @@ fn prints_declarations_statements_and_types() {
     (let (twice : (Int) -> Int) (lambda ((y : Int)) (+ : Int y y)))
     (let (pair : (Int, Role)) (call : (Int, Role) id (tuple : (Int, Role) (call : Int twice 2) Victim)))
     ");
+}
+
+/// `program_to_sexpr` must run on its own big stack, the same way `parse`
+/// and `check` do: it recurses once per HIR level, over a tree the parser
+/// allows to be 1024 deep, and an ordinary ~2 MiB test-thread stack
+/// overflows on that before the fix (an unrecoverable process abort, not a
+/// catchable panic).
+#[test]
+fn deep_programs_print_from_an_ordinary_test_thread() {
+    let src = format!("let x = {}1", "-".repeat(1000));
+    let parsed = parse(&src);
+    assert!(
+        parsed.diagnostics.is_empty(),
+        "parse: {:#?}",
+        parsed.diagnostics
+    );
+    let r = check(&parsed.program);
+    assert!(r.diagnostics.is_empty(), "check: {:#?}", r.diagnostics);
+    let out = program_to_sexpr(&r.hir.expect("no errors, so HIR exists"));
+    assert!(!out.is_empty());
+    assert!(out.contains("(- : Int"), "{out}");
 }

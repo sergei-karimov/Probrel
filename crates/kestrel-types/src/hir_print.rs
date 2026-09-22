@@ -5,12 +5,21 @@
 use std::collections::HashMap;
 
 use kestrel_syntax::ast::{FnKind, Lit, UnOp};
+use kestrel_syntax::with_big_stack;
 
 use crate::hir::*;
 use crate::ty::{GenId, Scheme, Ty, TyNames, TyPrinter};
 use crate::unify::Unifier;
 
+/// Runs on a big stack, like `kestrel_types::check`: the HIR mirrors the AST,
+/// which the parser allows to be 1024 levels deep, and this printer recurses
+/// once per level, so an ordinary ~2 MiB thread (what `cargo test` gives a
+/// worker) can overflow its stack on a deeply nested program.
 pub fn program_to_sexpr(p: &Program) -> String {
+    with_big_stack(|| program_to_sexpr_in(p))
+}
+
+fn program_to_sexpr_in(p: &Program) -> String {
     let enum_names: Vec<String> = p.enums.iter().map(|e| e.name.clone()).collect();
     let empty = Unifier::new();
     let mut lines = Vec::new();
