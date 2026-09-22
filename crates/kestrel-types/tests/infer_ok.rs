@@ -84,29 +84,60 @@ fn enums_constructors_patterns_match_and_if() {
 
 #[test]
 fn generalization_leaves_no_unbound_generics() {
-    let out = hir("let _ = |x| x\nlet (a, _) = (|x| x, |y| y)\nlet n = a(1)");
+    // The third and fourth lines also cover a variable shared by two bound
+    // names across statements (`g`'s scheme, then a fresh use of it in
+    // `h`'s own `let`): under the earlier, per-name-independent version of
+    // this fix, `h` ended up with an *empty* scheme mentioning a `Gen` only
+    // some other statement's scheme bound, which the per-line check below
+    // catches but a whole-output check would miss (that other statement's
+    // scheme "covers" the token by coincidence).
+    let out = hir(
+        "let _ = |x| x\nlet (a, _) = (|x| x, |y| y)\nlet n = a(1)\nlet dup = |p| (p, p)\nlet (f, g) = dup(|z| z)\nlet h = g",
+    );
     insta::assert_snapshot!(out, @r"
     (let _ (lambda ((x : ())) x))
     (let (tuple (a : <T0> (T0) -> T0) _) (tuple : ((T0) -> T0, (()) -> ()) (lambda ((x : T0)) x) (lambda ((y : ())) y)))
     (let (n : Int) (call : Int a 1))
+    (let (dup : <T1> (T1) -> (T1, T1)) (lambda ((p : T1)) (tuple : (T1, T1) p p)))
+    (let (tuple (f : <T2> (T2) -> T2) (g : <T2> (T2) -> T2)) (call : ((T2) -> T2, (T2) -> T2) dup (lambda ((z : T2)) z)))
+    (let (h : <T3> (T3) -> T3) g)
     ");
-    let bound: std::collections::HashSet<String> = out
-        .split('<')
-        .skip(1)
-        .filter_map(|s| s.split('>').next())
-        .flat_map(|s| s.split(", ").map(str::to_string))
-        .collect();
-    for tok in out.split(|c: char| !c.is_alphanumeric()) {
-        if let Some(rest) = tok.strip_prefix('T')
-            && !rest.is_empty()
-            && rest.chars().all(|c| c.is_ascii_digit())
-        {
-            assert!(
-                bound.contains(tok),
-                "`{tok}` occurs in the output but no scheme binds it: {out}"
-            );
+    // Per printed line (per statement): every `T<n>` token on that line
+    // must be bound by a scheme header (` : <…> `) on that *same* line —
+    // not merely somewhere in the whole output — and only the exact
+    // ` : <…> ` scheme-header syntax counts as a binder, not an ordinary
+    // generic type application like `List<T0>`.
+    for line in out.lines() {
+        let mut bound = std::collections::HashSet::new();
+        let mut rest = line;
+        while let Some(pos) = rest.find(" : <") {
+            let after = &rest[pos + " : <".len()..];
+            let Some(end) = after.find('>') else { break };
+            bound.extend(after[..end].split(", "));
+            rest = &after[end..];
+        }
+        for tok in line.split(|c: char| !c.is_alphanumeric()) {
+            if let Some(rest) = tok.strip_prefix('T')
+                && !rest.is_empty()
+                && rest.chars().all(|c| c.is_ascii_digit())
+            {
+                assert!(
+                    bound.contains(tok),
+                    "`{tok}` occurs on a line but no scheme on that line binds it: {line}\nfull output:\n{out}"
+                );
+            }
         }
     }
+}
+
+#[test]
+fn a_type_variable_shared_by_two_names_stays_polymorphic_for_both() {
+    insta::assert_snapshot!(hir("let dup = |p| (p, p)\nlet (f, g) = dup(|z| z)\nlet a = f(1)\nlet b = g(true)"), @r"
+    (let (dup : <T0> (T0) -> (T0, T0)) (lambda ((p : T0)) (tuple : (T0, T0) p p)))
+    (let (tuple (f : <T1> (T1) -> T1) (g : <T1> (T1) -> T1)) (call : ((T1) -> T1, (T1) -> T1) dup (lambda ((z : T1)) z)))
+    (let (a : Int) (call : Int f 1))
+    (let (b : Bool) (call : Bool g true))
+    ");
 }
 
 #[test]

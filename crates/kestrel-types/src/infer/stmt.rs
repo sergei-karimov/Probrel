@@ -4,7 +4,7 @@ use kestrel_syntax::ast::{self, StmtKind};
 
 use super::{Checker, R, Reason};
 use crate::hir;
-use crate::ty::Ty;
+use crate::ty::{GenId, Scheme, Ty};
 
 impl Checker {
     /// Checks a block in a new scope. With `expected`, the block's value
@@ -82,14 +82,22 @@ impl Checker {
         Ok((pat_h, body_h))
     }
 
-    /// `let p (: T)? = e`: `e` and the pattern are checked one level deeper,
-    /// then each name the pattern bound is generalized separately (spec
-    /// § 4.3), on its own type rather than the whole value's, sharing
-    /// `next_gen` so their `Gen`s don't collide. A variable that no bound
-    /// name's type mentions — e.g. one that only occurs under a wildcard —
-    /// is never turned into a `Gen`; pass C defaults it instead, so a
-    /// `Gen(i)` in the resulting HIR is always bound by some name's scheme
-    /// (spec § 4.5, `hir.rs`'s invariant).
+    /// `let p (: T)? = e`: `e` and the pattern are checked one level deeper.
+    /// Then every name the pattern bound is generalized (spec § 4.3): each
+    /// name's own type is generalized in turn (not the whole value's, so a
+    /// variable no bound name's type mentions — e.g. one that only occurs
+    /// under a wildcard — is never turned into a `Gen`), but all the names
+    /// share one accumulated `gens` list rather than each starting fresh.
+    /// Sharing matters when two names' types mention the same variable —
+    /// e.g. two components of one tuple built from a single polymorphic
+    /// value, as in `let (f, g) = dup(|z| z)`: the first name to be
+    /// generalized promotes the variable to a `Gen` once, and because the
+    /// list is shared, the second name still finds that `Gen` when it
+    /// keeps only the ids its own type mentions, instead of seeing an
+    /// already-rigid `Gen` that nothing in *its* scheme binds. That keeps
+    /// both names polymorphic, and keeps the invariant that a `Gen(i)` in
+    /// the resulting HIR is always bound by some name's scheme (spec § 4.5,
+    /// `hir.rs`'s invariant).
     fn let_stmt(
         &mut self,
         pat: &ast::Pattern,
@@ -100,10 +108,24 @@ impl Checker {
         let result = self.let_parts(pat, ann, value);
         self.level -= 1;
         let (pat_h, value_h, first_pat_local) = result?;
+        let mut gens = Vec::new();
+        for local in &self.locals[first_pat_local..] {
+            let ty = local.scheme.ty.clone();
+            self.u
+                .generalize_into(&ty, self.level, &mut self.next_gen, &mut gens);
+        }
         for local in &mut self.locals[first_pat_local..] {
-            local.scheme = self
-                .u
-                .generalize(&local.scheme.ty, self.level, &mut self.next_gen);
+            let ty = self.u.zonk(&local.scheme.ty);
+            let mut used = Vec::new();
+            gens_in(&ty, &mut used);
+            local.scheme = Scheme {
+                gens: gens
+                    .iter()
+                    .filter(|(id, _)| used.contains(id))
+                    .copied()
+                    .collect(),
+                ty,
+            };
         }
         Ok(hir::Stmt::Let {
             pat: pat_h,
@@ -129,5 +151,20 @@ impl Checker {
         let first_pat_local = self.locals.len();
         let pat_h = self.pattern(pat, &value_h.ty.clone())?;
         Ok((pat_h, value_h, first_pat_local))
+    }
+}
+
+/// `Gen` ids occurring anywhere in `t`, for filtering a shared `gens` list
+/// down to the ones a particular local's own type actually mentions.
+fn gens_in(t: &Ty, out: &mut Vec<GenId>) {
+    match t {
+        Ty::Gen(id) => out.push(*id),
+        Ty::Tuple(ts) => ts.iter().for_each(|x| gens_in(x, out)),
+        Ty::List(x) | Ty::Dist(x) | Ty::Model(x) => gens_in(x, out),
+        Ty::Fn(ps, r) => {
+            ps.iter().for_each(|x| gens_in(x, out));
+            gens_in(r, out);
+        }
+        _ => {}
     }
 }

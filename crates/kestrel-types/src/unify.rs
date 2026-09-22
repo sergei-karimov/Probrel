@@ -164,14 +164,23 @@ impl Unifier {
     /// generalized and are lowered to `level`. Rigid `Gen`s are never bound.
     pub fn generalize(&mut self, ty: &Ty, level: u32, next_gen: &mut GenId) -> Scheme {
         let mut gens = Vec::new();
-        self.generalize_in(ty, level, next_gen, &mut gens);
+        self.generalize_into(ty, level, next_gen, &mut gens);
         Scheme {
             gens,
             ty: self.zonk(ty),
         }
     }
 
-    fn generalize_in(
+    /// Like `generalize`, but accumulates newly generalized `Gen`s into the
+    /// caller's `gens` list instead of returning a fresh one. A `let`
+    /// pattern that binds several names calls this once per name, sharing
+    /// one `gens` list across all of them: a type variable more than one
+    /// name's type mentions (e.g. two tuple components built from the same
+    /// polymorphic value) is then promoted to a `Gen` only the first time
+    /// it's seen, but that `Gen` still ends up in the shared list every
+    /// later name can pick up — see `infer/stmt.rs::let_stmt`, which is the
+    /// only other caller.
+    pub fn generalize_into(
         &mut self,
         ty: &Ty,
         level: u32,
@@ -195,7 +204,7 @@ impl Unifier {
             }
             t => {
                 for c in children(&t) {
-                    self.generalize_in(&c, level, next_gen, gens);
+                    self.generalize_into(&c, level, next_gen, gens);
                 }
             }
         }
