@@ -71,7 +71,8 @@ impl Parser {
             _ => return self.postfix(),
         };
         let start = self.bump().span;
-        let inner = self.unary()?;
+        // Self-recursion bypasses `expr`, so it must count toward the nesting bound.
+        let inner = self.guard_nesting(Self::unary)?;
         let span = start.to(inner.span);
         Ok(Expr {
             kind: ExprKind::Unary {
@@ -249,7 +250,8 @@ impl Parser {
         }
         let else_ = if self.eat(&TokenKind::Else) {
             if self.at(&TokenKind::If) {
-                Some(Box::new(self.if_expr()?))
+                // `else if` chains nest without passing through `expr`.
+                Some(Box::new(self.guard_nesting(Self::if_expr)?))
             } else {
                 let b = self.block()?;
                 let span = b.span;
