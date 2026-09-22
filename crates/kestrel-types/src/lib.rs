@@ -3,6 +3,7 @@
 
 pub mod annot;
 pub mod codes;
+mod exhaustive;
 mod finish;
 pub mod hir;
 pub mod hir_print;

@@ -110,6 +110,8 @@ impl Checker {
         };
         // Pass C.
         crate::finish::finish(&mut self.u, &mut out);
+        let pattern_diags = crate::exhaustive::check(&out);
+        self.diags.extend(pattern_diags);
         out
     }
 

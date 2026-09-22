@@ -1,0 +1,50 @@
+//! Exhaustiveness (K0401), unreachable arms (K0402, a warning) and
+//! refutable `let`/`for` patterns (K0403) — spec § 7.
+
+mod common;
+use common::diags;
+
+#[test]
+fn a_missing_enum_variant_is_named() {
+    insta::assert_snapshot!(diags("enum R { A, B, C }\nlet x = A\nlet n = match x { A => 1, B => 2 }"), @"K0401 `match` не покрывает все случаи: например, `C` @37..63");
+}
+
+#[test]
+fn a_missing_bool_is_named() {
+    insta::assert_snapshot!(diags("let n = match true { true => 1 }"), @"K0401 `match` не покрывает все случаи: например, `false` @8..32");
+}
+
+#[test]
+fn nested_tuples_produce_a_concrete_witness() {
+    insta::assert_snapshot!(diags("enum R { A, B, C }\nlet n = match (A, true) { (A, _) => 1, (B, true) => 2, (C, _) => 3 }"), @"K0401 `match` не покрывает все случаи: например, `(B, false)` @27..87");
+}
+
+#[test]
+fn literals_of_infinite_types_need_a_catch_all() {
+    insta::assert_snapshot!(diags("let s = match 3 { 1 => \"a\", 2 => \"b\" }"), @"K0401 `match` не покрывает все случаи: например, `_` @8..38");
+    insta::assert_snapshot!(diags("let f = |p| match p { (0, _) => 1, (_, \"x\") => 2 }"), @"K0401 `match` не покрывает все случаи: например, `(_, _)` @12..50");
+}
+
+#[test]
+fn types_fixed_after_the_match_are_used() {
+    insta::assert_snapshot!(diags("fn g(b: Bool) -> Int {\n    let h = |x| match x { true => 1 }\n    h(b)\n}"), @"K0401 `match` не покрывает все случаи: например, `false` @39..60");
+}
+
+#[test]
+fn unreachable_arms_are_warnings_only() {
+    insta::assert_snapshot!(diags("enum R { A, B }\nlet x = A\nlet n = match x { _ => 1, A => 2 }\nlet m = match x { A => 1, A => 2, _ => 3 }"), @r"
+    warning K0402 ветка никогда не выполнится: предыдущие ветки покрывают все её значения @52..53
+    warning K0402 ветка никогда не выполнится: предыдущие ветки покрывают все её значения @87..88
+    ");
+}
+
+#[test]
+fn refutable_let_and_for_patterns_are_rejected() {
+    insta::assert_snapshot!(diags("let (a, true) = (1, false)"), @"K0403 образец в `let` может не совпасть: например, `(_, false)` @4..13");
+    insta::assert_snapshot!(diags("enum Obs { Call(Int), Quiet }\nfor Call(n) in [Quiet] { print(n) }"), @"K0403 образец в `for` может не совпасть: например, `Quiet` @34..41");
+}
+
+#[test]
+fn irrefutable_and_exhaustive_patterns_are_accepted() {
+    insta::assert_snapshot!(diags("enum W { Wrap(Int) }\nlet (a, ()) = (1, ())\nlet Wrap(v) = Wrap(1)\nlet k = match (true, Wrap(2)) { (true, Wrap(n)) => n, (false, _) => 0 }"), @"");
+}
