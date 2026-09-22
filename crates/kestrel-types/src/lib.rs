@@ -3,6 +3,8 @@
 
 pub mod annot;
 pub mod codes;
+pub mod hir;
+pub mod hir_print;
 pub mod prelude;
 pub mod ty;
 pub mod unify;
