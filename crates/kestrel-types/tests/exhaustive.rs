@@ -53,3 +53,8 @@ fn irrefutable_and_exhaustive_patterns_are_accepted() {
 fn an_earlier_error_does_not_cascade_into_pattern_checks() {
     insta::assert_snapshot!(diags("let x = undefined_name\nlet n = match x { 1 => 1, 2 => 2 }\nlet (a, b) = x"), @"K0101 неизвестное имя `undefined_name` @8..22");
 }
+
+#[test]
+fn an_enum_with_a_broken_field_type_does_not_cascade() {
+    insta::assert_snapshot!(diags("enum Bad { V(Nope), W }\nlet b = W\nlet n = match b { W => 2 }"), @"K0103 неизвестный тип `Nope` @13..17");
+}

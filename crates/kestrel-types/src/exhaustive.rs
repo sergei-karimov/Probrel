@@ -2,6 +2,8 @@
 //! § 7), with Maranget's usefulness algorithm ("Warnings for pattern
 //! matching", 2007). Runs on HIR after pass C, so all types are final.
 
+use std::collections::HashSet;
+
 use kestrel_syntax::ast::Lit;
 use kestrel_syntax::{Diagnostic, Span};
 
@@ -102,7 +104,7 @@ impl Cx<'_> {
 
     fn match_arms(&mut self, ty: &Ty, arms: &[Arm], span: Span) {
         // Skip pattern diagnostics if the scrutinee type contains Error (spec § 6.4).
-        if contains_error(ty) {
+        if self.contains_error(ty) {
             return;
         }
         let tys = [ty.clone()];
@@ -132,7 +134,7 @@ impl Cx<'_> {
 
     fn irrefutable(&mut self, pat: &Pattern, what: &str) {
         // Skip pattern diagnostics if the pattern type contains Error (spec § 6.4).
-        if contains_error(&pat.ty) {
+        if self.contains_error(&pat.ty) {
             return;
         }
         let rows = vec![vec![lower(pat)]];
@@ -262,6 +264,32 @@ impl Cx<'_> {
         }
     }
 
+    /// Whether `ty` contains `Ty::Error` anywhere, including inside the
+    /// field types of an enum's constructors (recursively, e.g. through a
+    /// tuple field), so a name bound to an error type — or an enum one of
+    /// whose fields failed to lower to a real type — never cascades into a
+    /// spurious pattern diagnostic (plan-2 spec § 6.4). Guards against
+    /// self-recursive enums (`enum List { Cons(Int, List), Nil }`) by
+    /// tracking which enums are already being visited.
+    fn contains_error(&self, ty: &Ty) -> bool {
+        self.contains_error_in(ty, &mut HashSet::new())
+    }
+
+    fn contains_error_in(&self, ty: &Ty, visiting: &mut HashSet<EnumId>) -> bool {
+        match ty {
+            Ty::Error => true,
+            Ty::Tuple(ts) => ts.iter().any(|t| self.contains_error_in(t, visiting)),
+            Ty::Enum(e) => {
+                visiting.insert(*e)
+                    && self.enums[*e as usize]
+                        .variants
+                        .iter()
+                        .any(|v| v.fields.iter().any(|f| self.contains_error_in(f, visiting)))
+            }
+            _ => false,
+        }
+    }
+
     fn show(&self, p: &Pat) -> String {
         match p {
             Pat::Wild => "_".into(),
@@ -283,17 +311,6 @@ impl Cx<'_> {
                 }
             }
         }
-    }
-}
-
-/// Checks if a type contains `Ty::Error` anywhere (plan-2 spec § 6.4).
-/// When a name is bound to an error type (from an earlier failed statement),
-/// we skip pattern diagnostics to avoid cascading errors.
-fn contains_error(ty: &Ty) -> bool {
-    match ty {
-        Ty::Error => true,
-        Ty::Tuple(ts) => ts.iter().any(contains_error),
-        _ => false,
     }
 }
 
