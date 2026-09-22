@@ -1,0 +1,5 @@
+//! Name resolution, type inference and effect checking for Kestrel
+//! (plan-2 spec: `docs/superpowers/specs/2026-09-22-kestrel-plan-2-types-design.md`).
+
+pub mod ty;
+pub mod unify;
