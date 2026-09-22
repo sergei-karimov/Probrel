@@ -83,6 +83,42 @@ fn enums_constructors_patterns_match_and_if() {
 }
 
 #[test]
+fn generalization_leaves_no_unbound_generics() {
+    let out = hir("let _ = |x| x\nlet (a, _) = (|x| x, |y| y)\nlet n = a(1)");
+    insta::assert_snapshot!(out, @r"
+    (let _ (lambda ((x : ())) x))
+    (let (tuple (a : <T0> (T0) -> T0) _) (tuple : ((T0) -> T0, (()) -> ()) (lambda ((x : T0)) x) (lambda ((y : ())) y)))
+    (let (n : Int) (call : Int a 1))
+    ");
+    let bound: std::collections::HashSet<String> = out
+        .split('<')
+        .skip(1)
+        .filter_map(|s| s.split('>').next())
+        .flat_map(|s| s.split(", ").map(str::to_string))
+        .collect();
+    for tok in out.split(|c: char| !c.is_alphanumeric()) {
+        if let Some(rest) = tok.strip_prefix('T')
+            && !rest.is_empty()
+            && rest.chars().all(|c| c.is_ascii_digit())
+        {
+            assert!(
+                bound.contains(tok),
+                "`{tok}` occurs in the output but no scheme binds it: {out}"
+            );
+        }
+    }
+}
+
+#[test]
+fn tuple_pattern_gives_each_name_its_own_scheme() {
+    insta::assert_snapshot!(hir("let (f, g) = (|x| x, |y| y)\nlet a = f(1)\nlet b = g(true)"), @r"
+    (let (tuple (f : <T0> (T0) -> T0) (g : <T1> (T1) -> T1)) (tuple : ((T0) -> T0, (T1) -> T1) (lambda ((x : T0)) x) (lambda ((y : T1)) y)))
+    (let (a : Int) (call : Int f 1))
+    (let (b : Bool) (call : Bool g true))
+    ");
+}
+
+#[test]
 fn deep_programs_check_from_an_ordinary_test_thread() {
     let src = format!("let x = {}1", "-".repeat(1000));
     let parsed = kestrel_syntax::parse(&src);

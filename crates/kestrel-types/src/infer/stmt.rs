@@ -4,7 +4,7 @@ use kestrel_syntax::ast::{self, StmtKind};
 
 use super::{Checker, R, Reason};
 use crate::hir;
-use crate::ty::{GenId, Scheme, Ty};
+use crate::ty::Ty;
 
 impl Checker {
     /// Checks a block in a new scope. With `expected`, the block's value
@@ -83,8 +83,13 @@ impl Checker {
     }
 
     /// `let p (: T)? = e`: `e` and the pattern are checked one level deeper,
-    /// then generalized (spec § 4.3). Each bound name gets the generalized
-    /// `Gen`s that occur in its own type.
+    /// then each name the pattern bound is generalized separately (spec
+    /// § 4.3), on its own type rather than the whole value's, sharing
+    /// `next_gen` so their `Gen`s don't collide. A variable that no bound
+    /// name's type mentions — e.g. one that only occurs under a wildcard —
+    /// is never turned into a `Gen`; pass C defaults it instead, so a
+    /// `Gen(i)` in the resulting HIR is always bound by some name's scheme
+    /// (spec § 4.5, `hir.rs`'s invariant).
     fn let_stmt(
         &mut self,
         pat: &ast::Pattern,
@@ -95,22 +100,10 @@ impl Checker {
         let result = self.let_parts(pat, ann, value);
         self.level -= 1;
         let (pat_h, value_h, first_pat_local) = result?;
-        let scheme = self
-            .u
-            .generalize(&value_h.ty, self.level, &mut self.next_gen);
         for local in &mut self.locals[first_pat_local..] {
-            let ty = self.u.zonk(&local.scheme.ty);
-            let mut used = Vec::new();
-            gens_in(&ty, &mut used);
-            local.scheme = Scheme {
-                gens: scheme
-                    .gens
-                    .iter()
-                    .filter(|(id, _)| used.contains(id))
-                    .copied()
-                    .collect(),
-                ty,
-            };
+            local.scheme = self
+                .u
+                .generalize(&local.scheme.ty, self.level, &mut self.next_gen);
         }
         Ok(hir::Stmt::Let {
             pat: pat_h,
@@ -136,18 +129,5 @@ impl Checker {
         let first_pat_local = self.locals.len();
         let pat_h = self.pattern(pat, &value_h.ty.clone())?;
         Ok((pat_h, value_h, first_pat_local))
-    }
-}
-
-fn gens_in(t: &Ty, out: &mut Vec<GenId>) {
-    match t {
-        Ty::Gen(id) => out.push(*id),
-        Ty::Tuple(ts) => ts.iter().for_each(|x| gens_in(x, out)),
-        Ty::List(x) | Ty::Dist(x) | Ty::Model(x) => gens_in(x, out),
-        Ty::Fn(ps, r) => {
-            ps.iter().for_each(|x| gens_in(x, out));
-            gens_in(r, out);
-        }
-        _ => {}
     }
 }

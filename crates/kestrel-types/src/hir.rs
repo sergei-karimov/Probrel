@@ -1,8 +1,9 @@
 //! The typed tree produced by `check` (plan-2 spec § 8): names resolved,
 //! every expression and pattern typed, UFCS expanded, model calls marked
 //! `Run` or `Make`. Invariants: no `Ty::Var`/`Ty::Error` anywhere; a
-//! `Ty::Gen(i)` only where `i` is bound by the enclosing declaration's
-//! signature or by the scheme of an enclosing generalized `let`.
+//! `Ty::Gen(i)` appears only where `i` is bound by the enclosing
+//! declaration's signature or by the scheme of one of the enclosing `let`'s
+//! bound names.
 
 use kestrel_syntax::Span;
 use kestrel_syntax::ast::{BinOp, FnKind, Lit, UnOp};
