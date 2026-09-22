@@ -36,6 +36,14 @@ fn the_spec_example_type_checks() {
 }
 
 #[test]
+fn model_call_annotated_as_a_model_value_is_made() {
+    insta::assert_snapshot!(hir("model inner() -> Int { 1 }\nmodel outer() -> Model<Int> {\n    let m: Model<Int> = inner()\n    m\n}"), @r"
+    (model inner () -> Int (block 1))
+    (model outer () -> Model<Int> (block (let (m : Model<Int>) (make : Model<Int> inner)) m))
+    ");
+}
+
+#[test]
 fn effects_outside_a_model_are_rejected() {
     insta::assert_snapshot!(diags("fn g() -> Int { sample(Normal(0.0, 1.0)) }"), @"K0301 `sample` допустим только внутри `model` @16..22");
     insta::assert_snapshot!(diags("observe(Normal(0.0, 1.0), 1.0)"), @"K0301 `observe` допустим только внутри `model` @0..7");

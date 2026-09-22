@@ -179,6 +179,19 @@ fn warnings_alone_keep_exit_code_zero() {
 }
 
 #[test]
+fn dump_hir_prints_on_warnings_only() {
+    let path = source_file(
+        "warning.ksr",
+        "enum R { A, B }\nlet x = A\nlet n = match x { _ => 1, A => 2 }\n",
+    );
+    let out = kestrel(&["dump", path.to_str().unwrap(), "--stage", "hir"]);
+    assert_eq!(out.status.code(), Some(0));
+    assert!(!out.stdout.is_empty());
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(stderr.contains("K0402"), "{stderr}");
+}
+
+#[test]
 fn dump_hir_prints_types() {
     let path = source_file("hir.ksr", "let y = [1, 2].map(|x| x + 1)\n");
     let out = kestrel(&["dump", path.to_str().unwrap(), "--stage", "hir"]);
