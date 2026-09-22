@@ -10,51 +10,48 @@ use std::mem::discriminant;
 
 use crate::ast::*;
 use crate::token::{Token, TokenKind};
-use crate::{Diagnostic, Span, codes, lex};
+use crate::{Diagnostic, Span, codes, lex, with_big_stack};
 
 pub struct ParseResult {
     pub program: Program,
     pub diagnostics: Vec<Diagnostic>,
 }
 
-/// Stack given to the parsing thread (see `parse`): comfortably more than
-/// `MAX_NESTING` levels of recursive descent need in a debug build, and
-/// more than the ~2 MiB a test-harness thread gets by default.
-const PARSE_STACK_SIZE: usize = 16 * 1024 * 1024;
-
 /// Lexes and parses a whole source file. Lexer and parser diagnostics are
 /// returned together, in source order of discovery.
 ///
-/// Runs on a dedicated thread with a generous stack: the nesting bound
-/// (K0012, `MAX_NESTING`) keeps recursion finite, but that many real stack
-/// frames of recursive descent must not depend on the caller's own stack
-/// budget, which callers such as a test harness may make much smaller than
-/// a process's default main-thread stack.
+/// Runs through `with_big_stack`: the nesting bound (K0012, `MAX_NESTING`)
+/// keeps recursion finite, but that many real stack frames of recursive
+/// descent must not depend on the caller's own stack budget.
 pub fn parse(src: &str) -> ParseResult {
-    std::thread::scope(|scope| {
-        std::thread::Builder::new()
-            .stack_size(PARSE_STACK_SIZE)
-            .spawn_scoped(scope, || parse_on_this_thread(src))
-            .expect("spawn parser thread")
-            .join()
-            .expect("parser thread panicked")
+    with_big_stack(|| {
+        let (tokens, mut diagnostics) = lex(src);
+        let mut parser = Parser::new(tokens);
+        let program = parser.program();
+        diagnostics.extend(parser.diags);
+        ParseResult {
+            program,
+            diagnostics,
+        }
     })
 }
 
-fn parse_on_this_thread(src: &str) -> ParseResult {
+/// Parses a single type, e.g. `(List<A>, (A) -> B) -> List<B>` (used for the
+/// prelude's built-in signatures). The whole input must be one type.
+pub fn parse_type(src: &str) -> Result<TypeExpr, Vec<Diagnostic>> {
     let (tokens, mut diagnostics) = lex(src);
-    let mut parser = Parser {
-        tokens,
-        pos: 0,
-        diags: Vec::new(),
-        depth: 0,
-        too_deep_reported: false,
-    };
-    let program = parser.program();
+    let mut parser = Parser::new(tokens);
+    let ty = parser.type_expr();
+    if ty.is_ok() {
+        parser.skip_newlines();
+        if !parser.at_eof() {
+            let _ = parser.error_expected::<()>("конец типа");
+        }
+    }
     diagnostics.extend(parser.diags);
-    ParseResult {
-        program,
-        diagnostics,
+    match ty {
+        Ok(ty) if diagnostics.is_empty() => Ok(ty),
+        _ => Err(diagnostics),
     }
 }
 
@@ -65,7 +62,7 @@ type PResult<T> = Result<T, ()>;
 /// `pattern`, `type_expr`, unary and `else if` self-recursion, plus one level
 /// per operator of a left-associative chain. Past it we report K0012 instead
 /// of building a tree too deep to parse, print or check recursively. High
-/// enough for a thousand-term sum; parsing that deep fits `PARSE_STACK_SIZE`.
+/// enough for a thousand-term sum; parsing that deep fits `with_big_stack`'s stack.
 const MAX_NESTING: usize = 1024;
 
 /// A bracket kind tracked by `recover` (see `Parser::unclosed_delims`).
@@ -102,6 +99,16 @@ struct Parser {
 }
 
 impl Parser {
+    fn new(tokens: Vec<Token>) -> Parser {
+        Parser {
+            tokens,
+            pos: 0,
+            diags: Vec::new(),
+            depth: 0,
+            too_deep_reported: false,
+        }
+    }
+
     // ---- token cursor ----
 
     fn peek(&self) -> &TokenKind {

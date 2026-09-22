@@ -67,7 +67,7 @@ pub struct TypeExpr {
 pub enum TypeKind {
     /// `Int`, `T`, `List<Int>`, `Dist<(Int, Bool)>`.
     Named {
-        name: String,
+        name: Ident,
         args: Vec<TypeExpr>,
     },
     Unit,
@@ -232,6 +232,6 @@ pub enum PatternKind {
     Wildcard,
     Var(String),
     Lit(Lit),
-    Ctor { name: String, args: Vec<Pattern> },
+    Ctor { name: Ident, args: Vec<Pattern> },
     Tuple(Vec<Pattern>),
 }

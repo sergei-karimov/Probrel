@@ -55,8 +55,10 @@ fn fn_decl(f: &FnDecl) -> String {
 
 fn ty(t: &TypeExpr) -> String {
     match &t.kind {
-        TypeKind::Named { name, args } if args.is_empty() => name.clone(),
-        TypeKind::Named { name, args } => paren(name, &args.iter().map(ty).collect::<Vec<_>>()),
+        TypeKind::Named { name, args } if args.is_empty() => name.name.clone(),
+        TypeKind::Named { name, args } => {
+            paren(&name.name, &args.iter().map(ty).collect::<Vec<_>>())
+        }
         TypeKind::Unit => "()".into(),
         TypeKind::Tuple(ts) => paren("tuple", &ts.iter().map(ty).collect::<Vec<_>>()),
         TypeKind::Fn { params, ret } => {
@@ -170,9 +172,9 @@ fn pattern(p: &Pattern) -> String {
         PatternKind::Wildcard => "_".into(),
         PatternKind::Var(n) => n.clone(),
         PatternKind::Lit(l) => lit(l),
-        PatternKind::Ctor { name, args } if args.is_empty() => name.clone(),
+        PatternKind::Ctor { name, args } if args.is_empty() => name.name.clone(),
         PatternKind::Ctor { name, args } => {
-            paren(name, &args.iter().map(pattern).collect::<Vec<_>>())
+            paren(&name.name, &args.iter().map(pattern).collect::<Vec<_>>())
         }
         PatternKind::Tuple(ps) => paren("tuple", &ps.iter().map(pattern).collect::<Vec<_>>()),
     }

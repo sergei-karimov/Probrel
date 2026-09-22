@@ -1,5 +1,5 @@
 use super::{PResult, Parser};
-use crate::ast::{Lit, Pattern, PatternKind};
+use crate::ast::{Ident, Lit, Pattern, PatternKind};
 use crate::codes;
 use crate::token::TokenKind;
 
@@ -39,7 +39,10 @@ impl Parser {
                 }
             }
             TokenKind::UIdent(name) => {
-                self.bump();
+                let name = Ident {
+                    name,
+                    span: self.bump().span,
+                };
                 let mut args = Vec::new();
                 if self.eat(&TokenKind::LParen) {
                     loop {

@@ -19,7 +19,7 @@ fn e(kind: ExprKind) -> Expr {
 fn named(name: &str, args: Vec<TypeExpr>) -> TypeExpr {
     TypeExpr {
         kind: TypeKind::Named {
-            name: name.into(),
+            name: ident(name),
             args,
         },
         span: sp(),

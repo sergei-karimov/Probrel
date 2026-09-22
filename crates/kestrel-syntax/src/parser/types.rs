@@ -63,10 +63,7 @@ impl Parser {
             self.expect(&TokenKind::Gt, "`,` или `>`")?;
         }
         let named = TypeExpr {
-            kind: TypeKind::Named {
-                name: name.name,
-                args,
-            },
+            kind: TypeKind::Named { name, args },
             span: start.to(self.prev_span()),
         };
         if self.eat(&TokenKind::Arrow) {
