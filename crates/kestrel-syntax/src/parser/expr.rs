@@ -94,9 +94,22 @@ impl Parser {
     }
 
     fn postfix(&mut self) -> PResult<Expr> {
+        let saved = self.depth;
+        let result = self.postfix_chain();
+        self.depth = saved;
+        result
+    }
+
+    fn postfix_chain(&mut self) -> PResult<Expr> {
         let mut e = self.primary()?;
         loop {
-            if self.at(&TokenKind::LParen) {
+            let is_call = self.at(&TokenKind::LParen);
+            if is_call || self.at(&TokenKind::Dot) {
+                // Each call or method nests the chain built so far one level
+                // deeper; `postfix` restores the depth afterwards.
+                self.enter_level()?;
+            }
+            if is_call {
                 let args = self.args()?;
                 let span = e.span.to(self.prev_span());
                 e = Expr {
