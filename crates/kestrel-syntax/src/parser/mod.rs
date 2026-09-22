@@ -74,6 +74,19 @@ enum Delim {
     Brace,
 }
 
+/// Handles a `)` or `]` during recovery: pops down to the nearest open
+/// delimiter of the same kind, unless an open `{` lies in between — then the
+/// closer is stray and the stack is left untouched (see `Parser::recover`).
+fn close_within_braces(stack: &mut Vec<Delim>, kind: Delim) {
+    let braces_start = stack
+        .iter()
+        .rposition(|d| *d == Delim::Brace)
+        .map_or(0, |i| i + 1);
+    if let Some(i) = stack[braces_start..].iter().rposition(|d| *d == kind) {
+        stack.truncate(braces_start + i);
+    }
+}
+
 struct Parser {
     tokens: Vec<Token>,
     pos: usize,
@@ -222,6 +235,12 @@ impl Parser {
     /// the failed statement began) has been closed again, or up to (not
     /// past) a `}` closing the enclosing block when `in_block`. Always makes
     /// progress unless already at such a `}` or `Eof`.
+    ///
+    /// Mismatched closers are resolved with braces dominating: a `}` closes
+    /// every paren/bracket still open inside it (so a missing `)` cannot make
+    /// recovery swallow the enclosing block's `}` and the rest of the file),
+    /// while a `)`/`]` never closes across an open `{` — there it is a stray
+    /// token and is skipped.
     fn recover(&mut self, start: usize, in_block: bool) {
         let mut stack = self.unclosed_delims(start);
         loop {
@@ -234,16 +253,18 @@ impl Parser {
                 TokenKind::LParen => stack.push(Delim::Paren),
                 TokenKind::LBracket => stack.push(Delim::Bracket),
                 TokenKind::LBrace => stack.push(Delim::Brace),
-                TokenKind::RParen if stack.last() == Some(&Delim::Paren) => {
-                    stack.pop();
+                TokenKind::RParen => close_within_braces(&mut stack, Delim::Paren),
+                TokenKind::RBracket => close_within_braces(&mut stack, Delim::Bracket),
+                TokenKind::RBrace => {
+                    while matches!(stack.last(), Some(Delim::Paren | Delim::Bracket)) {
+                        stack.pop();
+                    }
+                    if stack.pop().is_none() && in_block {
+                        // No brace of this statement is open: this `}` closes
+                        // the enclosing block, which must see it.
+                        return;
+                    }
                 }
-                TokenKind::RBracket if stack.last() == Some(&Delim::Bracket) => {
-                    stack.pop();
-                }
-                TokenKind::RBrace if stack.last() == Some(&Delim::Brace) => {
-                    stack.pop();
-                }
-                TokenKind::RBrace if stack.is_empty() && in_block => return,
                 _ => {}
             }
             self.bump();

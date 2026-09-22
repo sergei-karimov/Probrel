@@ -85,3 +85,48 @@ fn unterminated_string_does_not_cascade() {
     }
     assert_eq!(program_to_sexpr(&r.program), "(let b 2)");
 }
+
+// A closer that does not match the innermost open delimiter must not be
+// swallowed by recovery: braces dominate parens and brackets, so a `}` closes
+// every paren/bracket left open inside it, and a `}` with no open brace left
+// is the enclosing block's own closer.
+
+#[test]
+fn missing_paren_inside_block_does_not_swallow_rest_of_file() {
+    insta::assert_snapshot!(errors("fn g() -> Int {\n    let y = f(1, 2\n}\nlet z = 1"), @r"
+    K0010 ожидалось: `,` или `)`, найдено: `}` @35..36
+    ---
+    (fn g () -> Int (block))
+    (let z 1)
+    ");
+}
+
+#[test]
+fn missing_bracket_inside_block_does_not_swallow_rest_of_file() {
+    insta::assert_snapshot!(errors("fn g() -> Int {\n    let y = [1, 2\n}\nlet z = 1"), @r"
+    K0010 ожидалось: `,` или `]`, найдено: `}` @34..35
+    ---
+    (fn g () -> Int (block))
+    (let z 1)
+    ");
+}
+
+#[test]
+fn lexer_error_inside_open_paren_does_not_swallow_rest_of_file() {
+    insta::assert_snapshot!(errors("fn g() -> Int {\n    let y = f(1 ☃\n}\nlet z = 1"), @r"
+    K0001 неожиданный символ `☃` @32..35
+    ---
+    (fn g () -> Int (block))
+    (let z 1)
+    ");
+}
+
+#[test]
+fn stray_paren_inside_braces_is_skipped_not_matched_across_them() {
+    insta::assert_snapshot!(errors("fn f(x: Role) -> Int {\n    let y = g(|v| match v { A => ) })\n    2\n}\nlet z = 1"), @r"
+    K0010 ожидалось: выражение, найдено: `)` @56..57
+    ---
+    (fn f ((x Role)) -> Int (block 2))
+    (let z 1)
+    ");
+}
