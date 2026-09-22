@@ -61,10 +61,12 @@ fn parse_on_this_thread(src: &str) -> ParseResult {
 /// `Err(())` means a diagnostic has already been recorded.
 type PResult<T> = Result<T, ()>;
 
-/// Nesting bound for `expr`, `block`, `pattern` and `type_expr` (spec § 8):
-/// past this many active (nested) calls to those functions, we stop
-/// recursing and report K0012 instead of overflowing the stack.
-const MAX_NESTING: usize = 256;
+/// Bound on AST depth (spec § 8): nested calls to `expr`, `block`,
+/// `pattern`, `type_expr`, unary and `else if` self-recursion, plus one level
+/// per operator of a left-associative chain. Past it we report K0012 instead
+/// of building a tree too deep to parse, print or check recursively. High
+/// enough for a thousand-term sum; parsing that deep fits `PARSE_STACK_SIZE`.
+const MAX_NESTING: usize = 1024;
 
 /// A bracket kind tracked by `recover` (see `Parser::unclosed_delims`).
 #[derive(Clone, Copy, PartialEq)]
@@ -182,23 +184,29 @@ impl Parser {
     /// overflowing the stack. The counter is restored on every return path,
     /// including the early `Err` below, because it never uses `?` itself.
     fn guard_nesting<T>(&mut self, f: impl FnOnce(&mut Self) -> PResult<T>) -> PResult<T> {
-        self.depth += 1;
-        let result = if self.depth > MAX_NESTING {
-            if !self.too_deep_reported {
-                self.too_deep_reported = true;
-                let span = self.span();
-                self.error_at(
-                    codes::TOO_DEEP,
-                    "слишком глубокая вложенность (больше 256 уровней)",
-                    span,
-                );
-            }
-            Err(())
-        } else {
-            f(self)
-        };
-        self.depth -= 1;
+        let saved = self.depth;
+        let result = self.enter_level().and_then(|()| f(self));
+        self.depth = saved;
         result
+    }
+
+    /// Adds one level of AST depth, reporting K0012 (once) past the bound.
+    /// The caller restores `depth` to its saved value when the level ends.
+    fn enter_level(&mut self) -> PResult<()> {
+        self.depth += 1;
+        if self.depth <= MAX_NESTING {
+            return Ok(());
+        }
+        if !self.too_deep_reported {
+            self.too_deep_reported = true;
+            let span = self.span();
+            self.error_at(
+                codes::TOO_DEEP,
+                format!("слишком глубокая вложенность (больше {MAX_NESTING} уровней)"),
+                span,
+            );
+        }
+        Err(())
     }
 
     /// The delimiters opened (by kind) in `tokens[start..self.pos]` that are

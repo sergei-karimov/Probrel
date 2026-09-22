@@ -83,6 +83,29 @@ fn check_reports_too_deep_nesting_instead_of_crashing() {
 }
 
 #[test]
+fn dump_ast_reports_too_long_operator_chain_instead_of_crashing() {
+    let src = format!("let x = 1{}\n", " + 1".repeat(50_000));
+    let path = source_file("long_chain.ksr", &src);
+    let out = kestrel(&["dump", path.to_str().unwrap(), "--stage", "ast"]);
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(stderr.contains("K0012"), "{stderr}");
+}
+
+#[test]
+fn dump_ast_prints_a_thousand_term_chain() {
+    let src = format!("let x = 1{}\n", " + 1".repeat(999));
+    let path = source_file("thousand_chain.ksr", &src);
+    let out = kestrel(&["dump", path.to_str().unwrap(), "--stage", "ast"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
 fn usage_errors_exit_64() {
     assert_eq!(kestrel(&["frobnicate"]).status.code(), Some(64));
     assert_eq!(

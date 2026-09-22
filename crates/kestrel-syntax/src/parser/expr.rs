@@ -44,11 +44,21 @@ impl Parser {
     }
 
     fn binary(&mut self, min_bp: u8) -> PResult<Expr> {
+        let saved = self.depth;
+        let result = self.binary_chain(min_bp);
+        self.depth = saved;
+        result
+    }
+
+    fn binary_chain(&mut self, min_bp: u8) -> PResult<Expr> {
         let mut lhs = self.unary()?;
         while let Some((op, bp)) = binary_op(self.peek()) {
             if bp < min_bp {
                 break;
             }
+            // Each operator nests the chain built so far one level deeper
+            // (left associativity); `binary` restores the depth afterwards.
+            self.enter_level()?;
             self.bump();
             let rhs = self.binary(bp + 1)?;
             let span = lhs.span.to(rhs.span);
