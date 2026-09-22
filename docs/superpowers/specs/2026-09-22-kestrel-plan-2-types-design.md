@@ -427,8 +427,10 @@ pub enum PatternKind { Wildcard, Bind(LocalId), Lit(Lit), Ctor(EnumId, u32, Vec<
   `factor` — план 3, § 5.2 основной спецификации).
 - Тип выражения `Binary`/`Unary` вместе с типом операндов однозначно задаёт
   арифметику `Int` или `Float`.
-- `hir_print` печатает S-expression с типом каждого выражения, например
-  `(call map : List<Int> xs (lambda (x : Int) (+ : Int x 1)))`.
+- `hir_print` печатает S-expression с типом каждого составного выражения по
+  единому правилу `(голова : Тип части…)`; листья (литералы, имена) — без типа,
+  связывания — `(имя : Схема)`. Например,
+  `(call : List<Int> map xs (lambda ((x : Int)) (+ : Int x 1)))`.
 
 ## 9. Диагностика
 
