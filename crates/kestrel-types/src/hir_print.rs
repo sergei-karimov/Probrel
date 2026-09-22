@@ -1,6 +1,9 @@
 //! S-expression rendering of HIR with types, for `kestrel dump --stage hir`
-//! and snapshot tests. Leaves (literals, names) print bare; every compound
-//! expression prints as `(head : Type …)`.
+//! and snapshot tests. Leaves (literals, names) print bare; most compound
+//! expressions print as `(head : Type …)`. Two exceptions print without a
+//! type: `ExprKind::Block`, whose type is its tail's (or `()`), and
+//! `ExprKind::Lambda`, whose type is given by its parameters' binders and
+//! its body's own printed type.
 
 use std::collections::HashMap;
 
