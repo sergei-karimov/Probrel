@@ -48,3 +48,8 @@ fn refutable_let_and_for_patterns_are_rejected() {
 fn irrefutable_and_exhaustive_patterns_are_accepted() {
     insta::assert_snapshot!(diags("enum W { Wrap(Int) }\nlet (a, ()) = (1, ())\nlet Wrap(v) = Wrap(1)\nlet k = match (true, Wrap(2)) { (true, Wrap(n)) => n, (false, _) => 0 }"), @"");
 }
+
+#[test]
+fn an_earlier_error_does_not_cascade_into_pattern_checks() {
+    insta::assert_snapshot!(diags("let x = undefined_name\nlet n = match x { 1 => 1, 2 => 2 }\nlet (a, b) = x"), @"K0101 неизвестное имя `undefined_name` @8..22");
+}

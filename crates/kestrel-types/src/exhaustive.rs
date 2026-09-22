@@ -101,6 +101,10 @@ impl Cx<'_> {
     }
 
     fn match_arms(&mut self, ty: &Ty, arms: &[Arm], span: Span) {
+        // Skip pattern diagnostics if the scrutinee type contains Error (spec § 6.4).
+        if contains_error(ty) {
+            return;
+        }
         let tys = [ty.clone()];
         let mut rows: Vec<Vec<Pat>> = Vec::new();
         for arm in arms {
@@ -127,6 +131,10 @@ impl Cx<'_> {
     }
 
     fn irrefutable(&mut self, pat: &Pattern, what: &str) {
+        // Skip pattern diagnostics if the pattern type contains Error (spec § 6.4).
+        if contains_error(&pat.ty) {
+            return;
+        }
         let rows = vec![vec![lower(pat)]];
         if let Some(w) = self.useful(&rows, &[Pat::Wild], std::slice::from_ref(&pat.ty)) {
             self.diags.push(Diagnostic::new(
@@ -275,6 +283,17 @@ impl Cx<'_> {
                 }
             }
         }
+    }
+}
+
+/// Checks if a type contains `Ty::Error` anywhere (plan-2 spec § 6.4).
+/// When a name is bound to an error type (from an earlier failed statement),
+/// we skip pattern diagnostics to avoid cascading errors.
+fn contains_error(ty: &Ty) -> bool {
+    match ty {
+        Ty::Error => true,
+        Ty::Tuple(ts) => ts.iter().any(contains_error),
+        _ => false,
     }
 }
 
