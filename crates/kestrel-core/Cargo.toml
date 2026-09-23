@@ -1,0 +1,12 @@
+[package]
+name = "kestrel-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+kestrel-syntax.workspace = true
+kestrel-types.workspace = true
+
+[dev-dependencies]
+insta.workspace = true

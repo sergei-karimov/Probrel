@@ -213,6 +213,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "kestrel-core"
+version = "0.1.0"
+dependencies = [
+ "insta",
+ "kestrel-syntax",
+ "kestrel-types",
+]
+
+[[package]]
 name = "kestrel-syntax"
 version = "0.1.0"
 dependencies = [
