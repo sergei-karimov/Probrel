@@ -1,0 +1,15 @@
+[package]
+name = "kestrel-machine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+kestrel-core.workspace = true
+kestrel-syntax.workspace = true
+
+[dev-dependencies]
+# Only the tests compile programs from source; the machine itself never
+# depends on the type checker.
+kestrel-types.workspace = true
+insta.workspace = true

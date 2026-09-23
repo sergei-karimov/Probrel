@@ -1,0 +1,206 @@
+//! Machine values (plan-3 spec § 5.1) and their printing (§ 7).
+//!
+//! `'p` is the lifetime of the `Program` being run: a closure borrows its `Lam`
+//! from the program, so no part of the Core IR is reference-counted.
+
+use std::fmt;
+use std::rc::Rc;
+
+use kestrel_core::ir::{GlobalId, Lam, PrimOp, Program, Tag};
+
+use crate::list::List;
+
+pub type Env<'p> = List<Value<'p>>;
+pub type ValueList<'p> = List<Value<'p>>;
+
+#[derive(Clone)]
+pub enum Value<'p> {
+    Int(i64),
+    Float(f64),
+    Bool(bool),
+    Str(Rc<str>),
+    Unit,
+    Tuple(Rc<[Value<'p>]>),
+    List(ValueList<'p>),
+    Ctor(Tag, Rc<[Value<'p>]>),
+    Closure(Rc<Closure<'p>>),
+    /// A built-in function used as a value.
+    Builtin(PrimOp),
+    /// A constructor of arity `n > 0` used as a function.
+    CtorFn(Tag, u32),
+    /// A model call that has not been run: `infer` takes it from here.
+    Model(Rc<ModelValue<'p>>),
+}
+
+pub struct Closure<'p> {
+    pub lam: &'p Lam,
+    /// The environment as it was where the lambda was written; a global
+    /// function closes over the empty environment.
+    pub env: Env<'p>,
+}
+
+pub struct ModelValue<'p> {
+    pub global: GlobalId,
+    pub args: Rc<[Value<'p>]>,
+}
+
+impl<'p> Value<'p> {
+    pub fn str(s: impl AsRef<str>) -> Value<'p> {
+        Value::Str(Rc::from(s.as_ref()))
+    }
+
+    /// The name used when a value is reported in a diagnostic.
+    pub fn kind_name(&self) -> &'static str {
+        match self {
+            Value::Int(_) => "Int",
+            Value::Float(_) => "Float",
+            Value::Bool(_) => "Bool",
+            Value::Str(_) => "String",
+            Value::Unit => "()",
+            Value::Tuple(_) => "кортеж",
+            Value::List(_) => "список",
+            Value::Ctor(..) => "значение enum",
+            Value::Closure(_) | Value::Builtin(_) | Value::CtorFn(..) => "функция",
+            Value::Model(_) => "модель",
+        }
+    }
+
+    /// Whether comparing this value is meaningful (`eq`, `ne`): functions and
+    /// models are not comparable and raise K0503.
+    pub fn comparable(&self) -> bool {
+        !matches!(
+            self,
+            Value::Closure(_) | Value::Builtin(_) | Value::CtorFn(..) | Value::Model(_)
+        )
+    }
+}
+
+/// Developer-facing form, used by test failures. It has no program at hand, so
+/// a constructor prints by its tag rather than by its name.
+impl fmt::Debug for Value<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Value::Int(n) => write!(f, "{n}"),
+            Value::Float(x) => write!(f, "{x:?}"),
+            Value::Bool(b) => write!(f, "{b}"),
+            Value::Str(s) => write!(f, "{s:?}"),
+            Value::Unit => f.write_str("()"),
+            Value::Tuple(items) => write!(f, "tuple{items:?}"),
+            Value::List(items) => f.debug_list().entries(items.iter()).finish(),
+            Value::Ctor(tag, fields) => {
+                write!(f, "enum{}.{}{fields:?}", tag.enum_id, tag.variant)
+            }
+            Value::Closure(c) => write!(f, "closure/{}", c.lam.arity),
+            Value::Builtin(op) => write!(f, "builtin `{}`", op.name()),
+            Value::CtorFn(tag, arity) => {
+                write!(f, "ctor enum{}.{}/{arity}", tag.enum_id, tag.variant)
+            }
+            Value::Model(m) => write!(f, "model @{}", m.global),
+        }
+    }
+}
+
+/// Structural equality. `None` means the values cannot be compared, which the
+/// caller turns into K0503.
+pub fn values_equal(a: &Value<'_>, b: &Value<'_>) -> Option<bool> {
+    if !a.comparable() || !b.comparable() {
+        return None;
+    }
+    Some(match (a, b) {
+        (Value::Int(x), Value::Int(y)) => x == y,
+        (Value::Float(x), Value::Float(y)) => x == y,
+        (Value::Bool(x), Value::Bool(y)) => x == y,
+        (Value::Str(x), Value::Str(y)) => x == y,
+        (Value::Unit, Value::Unit) => true,
+        (Value::Tuple(x), Value::Tuple(y)) => return slices_equal(x, y),
+        (Value::List(x), Value::List(y)) => {
+            let mut x = x.iter();
+            let mut y = y.iter();
+            loop {
+                match (x.next(), y.next()) {
+                    (None, None) => break true,
+                    (Some(a), Some(b)) => match values_equal(a, b)? {
+                        true => continue,
+                        false => break false,
+                    },
+                    _ => break false,
+                }
+            }
+        }
+        (Value::Ctor(ta, xs), Value::Ctor(tb, ys)) => {
+            if ta != tb {
+                false
+            } else {
+                return slices_equal(xs, ys);
+            }
+        }
+        // The type checker rules out comparing values of different types.
+        _ => false,
+    })
+}
+
+fn slices_equal(xs: &[Value<'_>], ys: &[Value<'_>]) -> Option<bool> {
+    if xs.len() != ys.len() {
+        return Some(false);
+    }
+    for (x, y) in xs.iter().zip(ys) {
+        if !values_equal(x, y)? {
+            return Some(false);
+        }
+    }
+    Some(true)
+}
+
+/// The printed form used by `print`, `to_string` and the golden files.
+pub fn print_value(v: &Value<'_>, p: &Program) -> String {
+    let mut out = String::new();
+    write_value(v, p, &mut out);
+    out
+}
+
+fn write_value(v: &Value<'_>, p: &Program, out: &mut String) {
+    match v {
+        Value::Int(n) => out.push_str(&n.to_string()),
+        Value::Float(x) => out.push_str(&format!("{x:?}")),
+        Value::Bool(b) => out.push_str(&b.to_string()),
+        Value::Str(s) => out.push_str(&format!("{s:?}")),
+        Value::Unit => out.push_str("()"),
+        Value::Tuple(items) => {
+            out.push('(');
+            write_all(items.iter(), p, out);
+            out.push(')');
+        }
+        Value::List(items) => {
+            out.push('[');
+            write_all(items.iter(), p, out);
+            out.push(']');
+        }
+        Value::Ctor(tag, fields) => {
+            out.push_str(variant_name(p, *tag));
+            if !fields.is_empty() {
+                out.push('(');
+                write_all(fields.iter(), p, out);
+                out.push(')');
+            }
+        }
+        Value::Closure(_) | Value::Builtin(_) | Value::CtorFn(..) => out.push_str("<функция>"),
+        Value::Model(_) => out.push_str("<модель>"),
+    }
+}
+
+fn write_all<'a, 'p: 'a>(
+    items: impl Iterator<Item = &'a Value<'p>>,
+    p: &Program,
+    out: &mut String,
+) {
+    for (i, item) in items.enumerate() {
+        if i > 0 {
+            out.push_str(", ");
+        }
+        write_value(item, p, out);
+    }
+}
+
+fn variant_name(p: &Program, tag: Tag) -> &str {
+    &p.enums[tag.enum_id as usize].variants[tag.variant as usize].name
+}

@@ -11,6 +11,7 @@ rust-version = "1.85"
 kestrel-syntax = { path = "crates/kestrel-syntax" }
 kestrel-types = { path = "crates/kestrel-types" }
 kestrel-core = { path = "crates/kestrel-core" }
+kestrel-machine = { path = "crates/kestrel-machine" }
 logos = "0.16"
 ariadne = "0.6"
 clap = { version = "4.6", features = ["derive"] }
