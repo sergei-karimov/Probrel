@@ -3,3 +3,4 @@ target/
 *.snap.new
 *.pending-snap
 .claude/worktrees/
+.superpowers/
