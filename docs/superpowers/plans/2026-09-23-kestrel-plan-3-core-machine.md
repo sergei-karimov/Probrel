@@ -85,7 +85,7 @@ crates/kestrel-cli/
 - Consumes: `kestrel_syntax::{Span, ast::{FnKind, Lit}}`, `kestrel_syntax::with_big_stack`.
 - Produces:
   - `kestrel_core::prim::PrimOp` — перечисление всех встроенных операций (включая скрытый `Cons`), `PrimOp::name() -> &'static str`, `PrimOp::needs_distributions() -> bool`;
-  - `kestrel_core::ir` — `Slot`, `GlobalId`, `SiteId`, `Tag { enum_id, variant }`, `Atom { Local, Global, Lit, Builtin, Ctor }`, `Comp { kind, span }`, `CompKind` (16 вариантов), `Lam { arity, params, body }`, `Expr { Ret, Tail, Let, If, Match, For }`, `Arm { pat, binds, body }`, `Pat`, `CoreFn { name, kind, lam, span }`, `EnumInfo`, `VariantInfo`, `Program { enums, globals, main }`, константы `MAP`, `FILTER`, `FOLD`, `SYNTHETIC_COUNT`;
+  - `kestrel_core::ir` — `Slot`, `GlobalId`, `SiteId`, `Tag { enum_id, variant }`, `Atom { Local, Global, Lit, Builtin, Ctor }`, `Comp { kind, span }`, `CompKind` (14 вариантов), `Lam { arity, params, body }`, `Expr { Ret, Tail, Let, If, Match, For }`, `Arm { pat, binds, body }`, `Pat`, `CoreFn { name, kind, lam, span }`, `EnumInfo`, `VariantInfo`, `Program { enums, globals, main }`, константы `MAP`, `FILTER`, `FOLD`, `SYNTHETIC_COUNT`;
   - `kestrel_core::program_to_text(&Program) -> String` — печать Core (выполняется на большом стеке).
 
 - [ ] **Step 1: Крейт с пустым `lib.rs`**
