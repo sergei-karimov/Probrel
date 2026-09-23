@@ -453,7 +453,8 @@ Expr ::= Ret(Atom)
 
 `Machine = ⟨C, E, K, A⟩`:
 
-- **C** — текущий `Expr` (`Rc` на узел IR);
+- **C** — текущий `Expr`: ссылка `&'p Expr` на узел программы (`'p` — время
+  жизни `Program`), поэтому само Core IR не использует `Rc`;
 - **E** — окружение, собственный персистентный односвязный список значений
   (`Local(k)` — k-й элемент с вершины);
 - **K** — продолжение, связный список кадров `Option<Rc<Frame>>`;
@@ -474,12 +475,13 @@ Expr ::= Ret(Atom)
 ### 6.2 Значения
 
 ```rust
-enum Value {
+enum Value<'p> {                       // 'p — время жизни Program
     Int(i64), Float(f64), Bool(bool), Str(Rc<str>), Unit,
-    Tuple(Rc<[Value]>), List(rpds::List<Value>),
-    Ctor(Tag, Rc<[Value]>),
-    Closure(Rc<Closure>), Builtin(BuiltinId),
-    Dist(DistRef), Model(Rc<ModelThunk>),
+    Tuple(Rc<[Value<'p>]>), List(List<Value<'p>>),   // свой персистентный список
+    Ctor(Tag, Rc<[Value<'p>]>),
+    Closure(Rc<Closure<'p>>),          // Closure { lam: &'p Lam, env: Env<'p> }
+    Builtin(PrimOp), CtorFn(Tag, u32), // встроенная функция и конструктор как значения
+    Dist(DistRef), Model(Rc<ModelValue<'p>>),
 }
 // Strategy — не отдельный вариант, а Value::Ctor prelude-enum (§ 4.10)
 ```
@@ -494,18 +496,23 @@ pub enum Step {
     Factor  { log_w: f64, k: Resume },
     Infer   { strategy: Value, model: Value, addr: Addr, k: Resume },  // strategy не интерпретируется
     Error(RuntimeError),
-    OutOfFuel(Resume),                                    // можно продолжить с новым запасом топлива
+    OutOfFuel(Machine),                                   // продолжается с новым запасом топлива
 }
 
 impl Resume {                       // Resume: Clone
     pub fn resume(self, v: Value) -> Machine;
 }
 
-pub fn run(m: Machine, fuel: &mut u64) -> Step;
-pub fn start_model(prog: &Program, m: &ModelThunk) -> Machine;
-pub fn start_main(prog: &Program) -> Machine;
+/// `out` принимает вывод `print`; машина сама ничего не печатает.
+pub fn run(m: Machine, fuel: &mut u64, out: &mut dyn Write) -> Step;
+impl Machine {
+    pub fn new(prog: &Program) -> Machine;                // верхний уровень программы
+    pub fn start_model(prog: &Program, m: &ModelValue) -> Machine;
+}
 ```
 
+- `OutOfFuel` несёт саму машину, а не `Resume`: топливо кончается в середине
+  вычисления, когда продолжать нужно не значением, а с того же места.
 - Машина сама никогда не генерирует случайность и не выбирает значения.
 - **Протокол `Sample`.** Встретив `Sample(d_atom, site)`, машина вычисляет значение
   распределения (оно может быть создано внутри модели, например `Normal(mu, 1.0)`

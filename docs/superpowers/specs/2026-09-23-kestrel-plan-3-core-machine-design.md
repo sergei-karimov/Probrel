@@ -71,7 +71,8 @@ pub enum Atom {
     Global(GlobalId),
     Lit(Lit),
     Builtin(PrimOp),          // встроенная функция как значение
-    Ctor(Tag, u32),           // конструктор как значение: тег и арность
+    Ctor(Tag, u32),           // арность 0 — само значение (`Victim`),
+                              // арность n > 0 — конструктор как функция
 }
 
 pub enum CompKind {
@@ -80,7 +81,7 @@ pub enum CompKind {
     Prim(PrimOp, Vec<Atom>),
     RunModel(GlobalId, Vec<Atom>, SiteId),
     MkModel(GlobalId, Vec<Atom>),
-    Lam(Rc<Lam>),                       // Lam { arity, body, debug_params }
+    Lam(Box<Lam>),                      // Lam { arity, params: Vec<DebugName>, body }
     CtorApp(Tag, Vec<Atom>),
     Tuple(Vec<Atom>),
     List(Vec<Atom>),
@@ -88,7 +89,7 @@ pub enum CompKind {
     Observe(Atom, Atom, SiteId),
     Factor(Atom),
     Infer(Atom, Atom, SiteId),
-    Nested(Expr),                       // if/match/for в позиции значения
+    Nested(Box<Expr>),                  // if/match/for в позиции значения
 }
 
 pub struct Comp { pub kind: CompKind, pub span: Span }
@@ -99,7 +100,7 @@ pub enum Expr {
     Let { name: DebugName, comp: Comp, body: Box<Expr> },
     If(Atom, Box<Expr>, Box<Expr>),
     Match(Atom, Vec<Arm>),              // Arm { pat: Pat, binds: u32, body: Expr }
-    For { list: Atom, body: Box<Expr>, rest: Box<Expr> },
+    For { list: Atom, name: DebugName, body: Box<Expr>, rest: Box<Expr> },
 }
 
 pub enum Pat { Wildcard, Bind, Lit(Lit), Ctor(Tag, Vec<Pat>), Tuple(Vec<Pat>) }
@@ -110,7 +111,7 @@ pub enum Pat { Wildcard, Bind, Lit(Lit), Ctor(Tag, Vec<Pat>), Tuple(Vec<Pat>) }
 ```rust
 pub struct Program {
     pub enums: Vec<EnumInfo>,      // имена enum и вариантов, арности — для match и печати
-    pub globals: Vec<CoreFn>,      // CoreFn { name, kind: Fn | Model, arity, body, span }
+    pub globals: Vec<CoreFn>,      // CoreFn { name, kind: Fn | Model, lam: Lam, span }
     pub main: Expr,                // инструкции верхнего уровня
 }
 ```
@@ -128,8 +129,15 @@ pub struct Program {
 4. **Добавлены `Tail` и `Nested`.** `Tail` даёт настоящие хвостовые вызовы,
    `Nested` позволяет использовать `if`/`match`/`for` в позиции значения, не
    вводя вспомогательных лямбд.
-5. **Отладочные имена** (`DebugName`, `debug_params`) хранятся в Core для
-   `dump --stage core`; машина их не использует.
+5. **Отладочные имена** (`DebugName` в `Let`, `Lam.params`, `For.name`) хранятся
+   в Core для `dump --stage core`; машина их не использует.
+6. **В Core IR нет `Rc`.** Машина берёт из программы ссылку `&'p Lam` (и `&'p
+   Expr` для текущего выражения), поэтому `Lam` лежит в дереве по значению
+   (`Box<Lam>` в `Comp`, `Lam` в `CoreFn`), а значения машины параметризованы
+   временем жизни программы. Заодно `Program` остаётся `Send`, и перевод может
+   выполняться на отдельном стеке (`with_big_stack`).
+7. **Глобальная функция как значение** — это замыкание над пустым окружением,
+   поэтому `CoreFn` хранит `Lam`, общий с лямбдами.
 
 ## 4. Перевод HIR → Core
 
@@ -176,7 +184,10 @@ pub struct Program {
 - в хвостовом контексте вычисление переводится в `Expr::Tail(comp)`, а `If`,
   `Match`, `For` — в соответствующие узлы `Expr` без кадра;
 - вне его результат нужен вызывающему, поэтому `If`/`Match`/`For`/блок
-  оборачиваются в `Comp::Nested(Expr)` и вычисляются под кадром `LetK`.
+  оборачиваются в `Comp::Nested(Expr)` и вычисляются под кадром `LetK`;
+- `Tail(Nested(e))` и `e` вычисляются одинаково (оба отдают значение кадру
+  вызывающего), поэтому в хвостовой позиции перевод сразу выдаёт `e`: `&&` и
+  `||` в конце функции превращаются в `Expr::If` без лишнего шага.
 
 Правило и даёт хвостовую рекурсию: `fn loop(n: Int) -> Int { if n == 0 { 0 }
 else { loop(n - 1) } }` на 100 000 итераций выполняется при постоянной длине
@@ -199,7 +210,7 @@ else { loop(n - 1) } }` на 100 000 итераций выполняется п�
 для синтетических и пользовательских функций.
 
 ```
-(fn map/2                                  ; %xs = Local(1), %f = Local(0)
+(fn map/2 (xs f)                           ; %xs = Local(0), %f = Local(1)
   (let e (prim is_empty %xs)
     (if e (ret [])
           (let h (prim head %xs)
@@ -235,17 +246,21 @@ else { loop(n - 1) } }` на 100 000 итераций выполняется п�
 ### 5.1 Значения
 
 ```rust
-pub enum Value {
+pub enum Value<'p> {               // 'p — время жизни Program
     Int(i64), Float(f64), Bool(bool), Str(Rc<str>), Unit,
-    Tuple(Rc<[Value]>),
-    List(ValueList),               // персистентный односвязный список
-    Ctor(Tag, Rc<[Value]>),
-    Closure(Rc<Closure>),          // { lam: Rc<Lam>, env: Env }
+    Tuple(Rc<[Value<'p>]>),
+    List(ValueList<'p>),           // персистентный односвязный список
+    Ctor(Tag, Rc<[Value<'p>]>),
+    Closure(Rc<Closure<'p>>),      // { lam: &'p Lam, env: Env<'p> }
     Builtin(PrimOp),
     CtorFn(Tag, u32),
-    Model(Rc<ModelValue>),         // { global: GlobalId, args: Rc<[Value]> }
+    Model(Rc<ModelValue<'p>>),     // { global: GlobalId, args: Rc<[Value<'p>]> }
 }
 ```
+
+Замыкание ссылается на `Lam` внутри программы, поэтому все типы машины
+(`Value`, `Machine`, `Step`, `Resume`) несут время жизни программы; программа
+живёт дольше любого запуска, а копирование значений остаётся клонированием `Rc`.
 
 `head`, `tail` и добавление в начало — O(1); `len`, `get`, `reverse`, `append`
 (в конец) — O(n). Для v0.1 приемлемо.
@@ -350,11 +365,21 @@ pub enum Step {
     Factor  { log_w: f64, k: Resume },
     Infer   { strategy: Value, model: Value, addr: Addr, k: Resume },
     Error(RuntimeError),
-    OutOfFuel(Resume),
+    OutOfFuel(Machine),
 }
-impl Resume { pub fn resume(self, v: Value) -> Machine }   // Resume: Clone
+impl Resume {                                             // Resume: Clone
+    pub fn resume(self, v: Value) -> Machine;
+    pub fn addr(&self) -> &Addr;
+    pub fn span(&self) -> Span;
+}
+impl Machine {
+    pub fn new(p: &Program) -> Machine;                    // верхний уровень
+    pub fn start_model(p: &Program, m: &ModelValue) -> Machine;
+}
 
-pub fn run(m: Machine, fuel: &mut u64) -> Step;
+/// `out` принимает вывод `print`: машина сама ничего не печатает, а состояние
+/// остаётся копируемым.
+pub fn run(m: Machine, fuel: &mut u64, out: &mut dyn Write) -> Step;
 pub fn run_program(p: &core::Program, out: &mut dyn Write, fuel: u64)
     -> Result<(), RuntimeError>;
 ```
@@ -370,15 +395,15 @@ pub fn run_program(p: &core::Program, out: &mut dyn Write, fuel: u64)
 | Поле | План 3 | План 4 |
 |---|---|---|
 | `dist: Value` | до распределений сюда дойти нельзя | появляется вариант `Value::Dist(DistRef)`; тип поля прежний |
-| `model: Value` | `Value::Model(Rc<ModelValue>)` уже есть (его создаёт `MkModel`) | без изменений; добавляется `Machine::start_model(&Program, &ModelValue)` |
+| `model: Value` | `Value::Model(Rc<ModelValue>)` уже есть (его создаёт `MkModel`), и `Machine::start_model` умеет его запустить | без изменений |
 | `strategy: Value` | значение prelude-enum `Strategy`, машина его не разбирает | без изменений |
-| `OutOfFuel(Resume)` | `Resume` нужен, чтобы продолжить с новым запасом топлива | без изменений |
+| `OutOfFuel(Machine)` | топливо кончается в середине вычисления, поэтому продолжать нужно не значением, а с того же места: остановка несёт саму машину | без изменений |
 | `Error(RuntimeError)` | коды K0501–K0505 | добавляются коды, связанные с распределениями |
 
 Отличия от § 6.3 основной спецификации (внесены в неё): вместо `DistRef` и
 `Rc<ModelThunk>` в `Step` стоит `Value` — распределение и модель это обычные
 значения машины, поэтому отдельных типов в сигнатуре не нужно; `OutOfFuel`
-несёт `Resume`.
+несёт машину; `run` принимает приёмник вывода.
 
 ## 6. Адреса
 
@@ -467,13 +492,20 @@ kestrel dump  FILE.ksr --stage tokens|ast|hir|core
 или нечитаемый файл. Формат `dump --stage core`:
 
 ```
-(fn fact/1
-  (let n0 (prim int_le %n 1)
-    (if n0 (ret 1)
-           (let n1 (prim int_sub %n 1)
-             (let n2 (call fact %n1)
-               (tail (prim int_mul %n %n2)))))))
+(fn fact/1 (n)
+  (let t0 (prim int_le %n 1)
+    (if %t0
+      (ret 1)
+      (let t1 (prim int_sub %n 1)
+        (let t2 (call @fact %t1)
+          (tail (prim int_mul %n %t2)))))))
 ```
+
+Локальные переменные печатаются отладочными именами (`%n`), временные — `t0`,
+`t1`, … (нумерация своя у каждой функции и у `main`), глобальные — `@fact`,
+встроенные функции как значения — `#to_string`, конструкторы — `Call/1`, места
+— `@site3`. Закрывающие скобки завершают последнюю строку, как в Лиспе.
+Синтетические `map`, `filter` и `fold` печатаются первыми.
 
 ## 10. Тестирование
 
