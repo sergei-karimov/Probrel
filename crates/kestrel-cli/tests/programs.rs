@@ -1,0 +1,104 @@
+//! Golden programs (plan-3 spec § 10, row "golden").
+//!
+//! For every `programs/NAME.ksr`, `kestrel run` must print `NAME.expected`.
+//! A program that is meant to fail also has `NAME.expected-error` with the
+//! expected code, and then `run` must exit with 2.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+fn kestrel(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_kestrel"))
+        .args(args)
+        .output()
+        .expect("run kestrel")
+}
+
+fn programs_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/programs")
+}
+
+/// Every `.ksr` in the directory, in a stable order.
+fn programs() -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = std::fs::read_dir(programs_dir())
+        .expect("read programs")
+        .map(|e| e.expect("directory entry").path())
+        .filter(|p| p.extension().is_some_and(|e| e == "ksr"))
+        .collect();
+    found.sort();
+    assert!(!found.is_empty(), "no golden programs found");
+    found
+}
+
+#[test]
+fn every_golden_program_prints_what_it_should() {
+    for path in programs() {
+        let name = path.file_name().expect("file name").to_string_lossy();
+        let expected = std::fs::read_to_string(path.with_extension("expected"))
+            .unwrap_or_else(|e| panic!("{name}: no .expected file: {e}"));
+        let error_file = path.with_extension("expected-error");
+        let expected_error = std::fs::read_to_string(&error_file).ok();
+        let out = kestrel(&["run", path.to_str().expect("utf-8 path")]);
+        let stdout = String::from_utf8(out.stdout).expect("output is UTF-8");
+        let stderr = String::from_utf8(out.stderr).expect("diagnostics are UTF-8");
+        assert_eq!(stdout, expected, "{name}: output differs\n{stderr}");
+        match expected_error {
+            None => assert_eq!(out.status.code(), Some(0), "{name}: {stderr}"),
+            Some(code) => {
+                assert_eq!(out.status.code(), Some(2), "{name}: {stderr}");
+                assert!(
+                    stderr.contains(code.trim()),
+                    "{name}: expected {code} in\n{stderr}"
+                );
+            }
+        }
+    }
+}
+
+/// Every golden program also passes `check` and lowers to Core.
+#[test]
+fn every_golden_program_checks_and_lowers() {
+    for path in programs() {
+        let file = path.to_str().expect("utf-8 path");
+        let checked = kestrel(&["check", file]);
+        assert_eq!(
+            checked.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&checked.stderr)
+        );
+        let dumped = kestrel(&["dump", file, "--stage", "core"]);
+        assert_eq!(dumped.status.code(), Some(0));
+        let core = String::from_utf8(dumped.stdout).expect("Core is UTF-8");
+        assert!(core.starts_with("(fn map/2"), "{core}");
+        assert!(core.contains("(main"), "{core}");
+    }
+}
+
+/// The showcase in `examples/` belongs to plan 4: every example lowers to Core,
+/// and running it stops at a probabilistic construct (K0505).
+#[test]
+fn every_example_lowers_and_stops_at_a_probabilistic_construct() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    let mut examples: Vec<PathBuf> = std::fs::read_dir(dir)
+        .expect("read examples")
+        .map(|e| e.expect("directory entry").path())
+        .filter(|p| p.extension().is_some_and(|e| e == "ksr"))
+        .collect();
+    examples.sort();
+    assert_eq!(examples.len(), 5, "the showcase has five programs");
+    for path in examples {
+        let file = path.to_str().expect("utf-8 path");
+        let dumped = kestrel(&["dump", file, "--stage", "core"]);
+        assert_eq!(
+            dumped.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&dumped.stderr)
+        );
+        let run = kestrel(&["run", file]);
+        assert_eq!(run.status.code(), Some(2), "{file}");
+        let stderr = String::from_utf8(run.stderr).expect("diagnostics are UTF-8");
+        assert!(stderr.contains("K0505"), "{file}: {stderr}");
+    }
+}

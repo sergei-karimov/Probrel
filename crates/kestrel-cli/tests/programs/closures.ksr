@@ -1,0 +1,12 @@
+// Замыкания захватывают окружение целиком.
+fn adder(k: Int) -> (Int) -> Int {
+    |x| x + k
+}
+
+let step = 100
+let add2 = adder(2)
+print(add2(1))
+print(map([1, 2, 3], add2))
+print(map([1, 2, 3], |x| add2(x) * step))
+let compose = |f: (Int) -> Int| |x: Int| f(f(x))
+print(compose(add2)(10))

@@ -3,12 +3,18 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand, ValueEnum};
+use kestrel_core::{lower, program_to_text};
+use kestrel_machine::run_program;
 use kestrel_syntax::{Diagnostic, TokenKind, lex, parse, program_to_sexpr};
 use kestrel_types::{check, hir, hir_print};
 
 /// Exit codes (spec § 9).
 const EXIT_COMPILE_ERROR: u8 = 1;
+const EXIT_RUNTIME_ERROR: u8 = 2;
 const EXIT_USAGE: u8 = 64;
+
+/// Default step limit of `run` (spec § 8).
+const DEFAULT_FUEL: u64 = 100_000_000;
 
 #[derive(Parser)]
 #[command(
@@ -25,6 +31,13 @@ struct Cli {
 enum Command {
     /// Проверить программу: синтаксис, типы и эффекты.
     Check { file: PathBuf },
+    /// Выполнить программу.
+    Run {
+        file: PathBuf,
+        /// Предел числа шагов машины.
+        #[arg(long, default_value_t = DEFAULT_FUEL)]
+        fuel: u64,
+    },
     /// Показать промежуточное представление.
     Dump {
         file: PathBuf,
@@ -38,6 +51,7 @@ enum Stage {
     Tokens,
     Ast,
     Hir,
+    Core,
 }
 
 fn main() -> ExitCode {
@@ -85,6 +99,34 @@ fn main() -> ExitCode {
             }
             report(name, src, &diags)
         }),
+        Command::Dump {
+            file,
+            stage: Stage::Core,
+        } => with_source(&file, |name, src| {
+            let (hir, diags) = parse_and_check(src);
+            if let Some(hir) = hir {
+                print!("{}", program_to_text(&lower(&hir)));
+            }
+            report(name, src, &diags)
+        }),
+        Command::Run { file, fuel } => with_source(&file, |name, src| {
+            let (hir, diags) = parse_and_check(src);
+            let Some(hir) = hir else {
+                return report(name, src, &diags);
+            };
+            // Warnings are printed before the program runs.
+            print_diags(name, src, &diags);
+            let program = lower(&hir);
+            let mut stdout = std::io::stdout().lock();
+            match run_program(&program, &mut stdout, fuel) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    drop(stdout);
+                    print_diags(name, src, &[error.diagnostic()]);
+                    ExitCode::from(EXIT_RUNTIME_ERROR)
+                }
+            }
+        }),
     }
 }
 
@@ -108,13 +150,17 @@ fn with_source(path: &Path, run: impl FnOnce(&str, &str) -> ExitCode) -> ExitCod
     }
 }
 
-/// Prints diagnostics to stderr; fails only if one of them is an error
-/// (warnings alone keep exit code 0).
-fn report(file: &str, src: &str, diags: &[Diagnostic]) -> ExitCode {
+fn print_diags(file: &str, src: &str, diags: &[Diagnostic]) {
     let color = std::io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none();
     for d in diags {
         eprint!("{}", d.render(file, src, color));
     }
+}
+
+/// Prints diagnostics to stderr; fails only if one of them is an error
+/// (warnings alone keep exit code 0).
+fn report(file: &str, src: &str, diags: &[Diagnostic]) -> ExitCode {
+    print_diags(file, src, diags);
     if diags.iter().any(Diagnostic::is_error) {
         ExitCode::from(EXIT_COMPILE_ERROR)
     } else {

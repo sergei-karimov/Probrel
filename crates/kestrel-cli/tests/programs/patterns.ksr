@@ -1,0 +1,18 @@
+// Образцы, ветвления и циклы.
+enum Signal { Quiet, Call(Int, Bool) }
+
+fn weight(s: Signal) -> Int {
+    match s {
+        Call(n, true) => n * 10
+        Call(n, false) => n
+        Quiet => 0
+    }
+}
+
+let signals = [Quiet, Call(2, false), Call(3, true)]
+for s in signals {
+    print(weight(s))
+}
+let (lo, hi) = (weight(Quiet), weight(Call(4, true)))
+print((lo, hi))
+print(if hi > lo { "рост" } else { "тишина" })

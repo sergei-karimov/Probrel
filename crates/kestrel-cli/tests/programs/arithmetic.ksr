@@ -1,0 +1,11 @@
+// Числа: целые и дробные, деление, приведение типов.
+let a = 6 * 7
+let b = a / 5
+let c = a % 5
+print(a)
+print(b)
+print(c)
+print(to_float(a) / 4.0)
+print(sqrt(2.0))
+print(abs(-7))
+print(max(min(3, 9), 2))

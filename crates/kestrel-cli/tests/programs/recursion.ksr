@@ -1,0 +1,21 @@
+// Рекурсия: обычная, хвостовая и взаимная.
+fn fact(n: Int) -> Int {
+    if n <= 1 { 1 } else { n * fact(n - 1) }
+}
+
+fn sum_to(n: Int, acc: Int) -> Int {
+    if n == 0 { acc } else { sum_to(n - 1, acc + n) }
+}
+
+fn even(n: Int) -> Bool {
+    if n == 0 { true } else { odd(n - 1) }
+}
+
+fn odd(n: Int) -> Bool {
+    if n == 0 { false } else { even(n - 1) }
+}
+
+print(fact(12))
+print(sum_to(100000, 0))
+print(even(1000))
+print(odd(1000))

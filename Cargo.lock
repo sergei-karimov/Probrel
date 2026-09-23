@@ -208,6 +208,8 @@ name = "kestrel-cli"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "kestrel-core",
+ "kestrel-machine",
  "kestrel-syntax",
  "kestrel-types",
 ]

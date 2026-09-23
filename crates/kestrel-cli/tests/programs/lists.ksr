@@ -1,0 +1,13 @@
+// Списки и функции высшего порядка: их выполняет та же машина.
+let xs = range(1, 6)
+print(xs)
+print(xs.map(|x| x * x))
+print(xs.filter(|x| x % 2 == 1))
+print(fold(xs, 0, |acc, x| acc + x))
+print(len(xs))
+print(head(xs))
+print(tail(xs))
+print(reverse(xs))
+print(zip([1, 2], ["a", "b"]))
+print(sum([0.5, 0.25]))
+print(append([], 1))

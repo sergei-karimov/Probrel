@@ -226,3 +226,117 @@ fn every_example_type_checks_cleanly() {
     }
     assert_eq!(checked, 5, "the five example programs of spec § 11");
 }
+
+#[test]
+fn run_prints_to_stdout_and_exits_zero() {
+    let path = source_file(
+        "run_ok.ksr",
+        "let x = 2\nprint(x * 21)\nprint(\"готово\")\n",
+    );
+    let out = kestrel(&["run", path.to_str().unwrap()]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), "42\n\"готово\"\n");
+    assert!(out.stderr.is_empty());
+}
+
+#[test]
+fn run_reports_compile_errors_and_exits_one() {
+    let path = source_file("run_bad.ksr", "let x: Int = true\n");
+    let out = kestrel(&["run", path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+    assert!(String::from_utf8(out.stderr).unwrap().contains("K0201"));
+}
+
+#[test]
+fn run_reports_runtime_errors_and_exits_two() {
+    let path = source_file("run_fail.ksr", "print(1)\nprint(2 / 0)\n");
+    let out = kestrel(&["run", path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(2));
+    // The output produced before the error is kept.
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), "1\n");
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        stderr.contains("[K0501] Error: деление на ноль"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("2 / 0"), "{stderr}");
+}
+
+#[test]
+fn run_warns_and_still_runs() {
+    let path = source_file(
+        "run_warning.ksr",
+        "enum R { A, B }\nlet x = A\nlet n = match x { _ => 1, A => 2 }\nprint(n)\n",
+    );
+    let out = kestrel(&["run", path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), "1\n");
+    assert!(String::from_utf8(out.stderr).unwrap().contains("K0402"));
+}
+
+#[test]
+fn run_respects_the_fuel_limit() {
+    let path = source_file(
+        "run_fuel.ksr",
+        "fn count(n: Int) -> Int { if n == 0 { 0 } else { count(n - 1) } }\nprint(count(10000))\n",
+    );
+    let out = kestrel(&["run", path.to_str().unwrap(), "--fuel", "100"]);
+    assert_eq!(out.status.code(), Some(2));
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        stderr.contains("[K0504] Error: превышен лимит шагов"),
+        "{stderr}"
+    );
+    // The same program finishes with the default limit.
+    let ok = kestrel(&["run", path.to_str().unwrap()]);
+    assert_eq!(ok.status.code(), Some(0));
+    assert_eq!(String::from_utf8(ok.stdout).unwrap(), "0\n");
+}
+
+#[test]
+fn run_rejects_a_bad_fuel_value_and_a_missing_file() {
+    assert_eq!(
+        kestrel(&["run", "x.ksr", "--fuel", "много"]).status.code(),
+        Some(64)
+    );
+    assert_eq!(
+        kestrel(&["run", "/definitely/missing.ksr"]).status.code(),
+        Some(64)
+    );
+}
+
+#[test]
+fn dump_core_prints_the_synthetic_functions_and_main() {
+    let path = source_file(
+        "core.ksr",
+        "fn twice(n: Int) -> Int { n * 2 }\nprint(twice(4))\n",
+    );
+    let out = kestrel(&["dump", path.to_str().unwrap(), "--stage", "core"]);
+    assert_eq!(out.status.code(), Some(0));
+    let core = String::from_utf8(out.stdout).unwrap();
+    assert!(core.starts_with("(fn map/2 (xs f)\n"), "{core}");
+    assert!(
+        core.contains("(fn twice/1 (n)\n  (tail (prim int_mul %n 2)))\n"),
+        "{core}"
+    );
+    assert!(
+        core.contains(
+            "(main\n  (let t0 (call @twice 4)\n    (let t1 (prim print %t0)\n      (ret ()))))\n"
+        ),
+        "{core}"
+    );
+}
+
+#[test]
+fn dump_core_prints_nothing_on_type_errors() {
+    let path = source_file("core_bad.ksr", "let x: Int = true\n");
+    let out = kestrel(&["dump", path.to_str().unwrap(), "--stage", "core"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+}
