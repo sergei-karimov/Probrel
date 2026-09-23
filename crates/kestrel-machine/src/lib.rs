@@ -7,12 +7,11 @@
 pub mod addr;
 pub mod error;
 mod list;
-// Публичный на один шаг: пока машины нет, `eval` иначе не используется вне
-// тестов, и `clippy -D warnings` спотыкается на мёртвом коде. В задаче 5
-// модуль снова становится внутренним.
-pub mod prim;
+mod machine;
+mod prim;
 pub mod value;
 
 pub use addr::Addr;
 pub use error::{RuntimeError, codes};
+pub use machine::{Machine, Resume, Step, run, run_program};
 pub use value::{Closure, ModelValue, Value, print_value};
