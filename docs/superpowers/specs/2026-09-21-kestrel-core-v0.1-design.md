@@ -587,9 +587,15 @@ Addr = [(site₁, i₁), …, (site_k, i_k), (site, n)]
 Общий интерфейс драйвера:
 
 ```rust
-fn infer(prog: &Program, s: &Value, m: &ModelThunk, rng: &mut ChaCha20Rng)
-    -> Result<DistRef, RuntimeError>
-// s декодируется в StrategySpec (enum внутри kestrel-infer) по тегу prelude-enum
+fn infer(prog: &Program, s: &Value, m: &ModelValue,
+         ctx_seed: [u8; 32], addr: &Addr, depth: u32,
+         limits: &Limits, out: &mut dyn Write)
+    -> Result<Rc<Dist>, RuntimeError>
+// s декодируется по имени варианта prelude-enum `Strategy` из таблицы enum-ов
+// программы: kestrel-infer не зависит от kestrel-types.
+// ctx_seed, addr и depth нужны, потому что драйвер рекурсивен (вложенный infer,
+// § 7.5), а генератор создаётся внутри по § 7.4; out — тот же приёмник вывода,
+// что у машины.
 ```
 
 Обозначения ниже. Трасса `x` — отображение `Addr → (v, log p_x(v))` всех `Sample`
@@ -698,14 +704,23 @@ log p + Σ_{Factor} w` — логарифм ненормированной со�
 ### 7.2 Представления `Dist`
 
 ```rust
-// kestrel-machine::dist
-trait Distribution {
+// kestrel-machine::dist — закрытое перечисление, а не трейт: набор распределений
+// в v0.1 фиксирован, поэтому компилятор проверяет полноту обработки, а значение
+// проще копировать, сравнивать и печатать.
+enum Dist<'p> {
+    Builtin(Builtin),                                        // Bernoulli, Normal, …
+    Exact { table: Vec<(Value<'p>, f64)>, log_z: f64 },       // отсортирована, log p
+    Empirical { points: Vec<(Value<'p>, f64)>, log_z: Option<f64> },  // log w
+}
+
+impl Dist<'_> {
     fn sample(&self, rng: &mut dyn RngCore) -> Value;   // вызывает только kestrel-infer
     fn log_prob(&self, v: &Value) -> f64;               // вне носителя → -inf
     fn support(&self) -> Option<Vec<(Value, f64)>>;     // Some — конечный носитель
     fn mean(&self) -> f64;                              // только для Dist<Num>
     fn variance(&self) -> f64;
-    fn log_evidence(&self) -> Result<f64, RuntimeError>;
+    fn log_evidence(&self) -> Option<f64>;              // None — нет у этого вида
+    fn ess(&self) -> Option<f64>;
 }
 ```
 
