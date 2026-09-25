@@ -8,6 +8,7 @@ pub mod addr;
 pub mod error;
 mod list;
 mod machine;
+pub mod num;
 mod prim;
 pub mod value;
 
