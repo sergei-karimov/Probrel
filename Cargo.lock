@@ -224,6 +224,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "kestrel-infer"
+version = "0.1.0"
+dependencies = [
+ "insta",
+ "kestrel-core",
+ "kestrel-machine",
+ "kestrel-syntax",
+ "kestrel-types",
+ "rand_chacha",
+ "rand_core",
+ "siphasher",
+]
+
+[[package]]
 name = "kestrel-machine"
 version = "0.1.0"
 dependencies = [
@@ -398,6 +412,12 @@ name = "similar"
 version = "2.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bbbb5d9659141646ae647b42fe094daf6c6192d1620870b449d9557f748b2daa"
+
+[[package]]
+name = "siphasher"
+version = "1.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "33f4fe9184a62d842c9ef383018f3306d8ba224fd9d836f56d7288308847c256"
 
 [[package]]
 name = "strsim"

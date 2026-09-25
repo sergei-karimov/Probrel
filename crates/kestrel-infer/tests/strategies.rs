@@ -1,0 +1,390 @@
+//! The three strategies of plan 4 against answers derived outside the code
+//! (spec § 10).
+
+mod common;
+
+use common::{close, err, numbers, out, run_with};
+use kestrel_infer::Limits;
+use kestrel_machine::codes;
+
+/// «Жертва или преступник»: a two-point prior and three Poisson observations,
+/// whose posterior and evidence are worked out by hand.
+///
+/// P(Victim | 6,7,9) = 0.5·∏Pois(c|3) / (0.5·∏Pois(c|3) + 0.5·∏Pois(c|8)),
+/// which is 0.0013883588819953744; log Z = −6.850283993215383.
+const VICTIM: &str = "\
+enum Role { Victim, Perpetrator }
+
+model who(calls: List<Int>) -> Role {
+    let role = sample(Categorical([(Victim, 0.5), (Perpetrator, 0.5)]))
+    let rate = match role {
+        Victim => 3.0
+        Perpetrator => 8.0
+    }
+    for c in calls {
+        observe(Poisson(rate), c)
+    }
+    role
+}
+";
+
+/// Three candidate coin biases with equal priors (1/3 each) and the flips
+/// `true, true, false`. Likelihoods p²(1−p): 0.046875, 0.125, 0.140625, summing
+/// to 0.3125. So P(p = 0.75) = 0.45, the posterior mean is 0.575, and the
+/// evidence is (1/3)·0.3125 = 0.10416666… — the prior weights belong in it.
+const COIN: &str = "\
+model coin(flips: List<Bool>) -> Float {
+    let p = sample(Categorical([(0.25, 1.0), (0.5, 1.0), (0.75, 1.0)]))
+    for f in flips {
+        observe(Bernoulli(p), f)
+    }
+    p
+}
+";
+
+#[test]
+fn enumerate_is_exact_on_a_two_point_prior() {
+    let src = format!(
+        "{VICTIM}\
+let post = infer(Enumerate, who([6, 7, 9]))
+print(post.prob(Victim))
+print(post.log_evidence)
+print(post.prob(Perpetrator))
+"
+    );
+    let values = numbers(&out(&src));
+    close(values[0], 0.0013883588819953744, 1e-12, "P(Victim | data)");
+    close(values[1], -6.850283993215383, 1e-12, "log evidence");
+    close(
+        values[2],
+        1.0 - 0.0013883588819953744,
+        1e-12,
+        "P(Perpetrator)",
+    );
+}
+
+#[test]
+fn enumerate_is_exact_on_a_grid_of_biases() {
+    let src = format!(
+        "{COIN}\
+let post = infer(Enumerate, coin([true, true, false]))
+print(post.prob(0.75))
+print(post.mean)
+print(post.log_evidence)
+print(len(post.table))
+"
+    );
+    let values = numbers(&out(&src));
+    close(values[0], 0.45, 1e-12, "P(p = 0.75)");
+    close(values[1], 0.575, 1e-12, "posterior mean");
+    close(values[2], (0.3125 / 3.0_f64).ln(), 1e-12, "log evidence");
+    close(values[3], 3.0, 0.0, "three values in the table");
+}
+
+/// Equal results collapse into one row, and `condition` prunes a branch without
+/// leaving a zero-probability entry behind.
+#[test]
+fn enumerate_aggregates_and_prunes() {
+    let src = "\
+model parity(n: Int) -> Bool {
+    let k = sample(UniformInt(1, 4))
+    k % 2 == 0
+}
+let post = infer(Enumerate, parity(0))
+print(post.prob(true))
+print(len(post.table))
+
+model picky() -> Int {
+    let k = sample(UniformInt(1, 4))
+    condition(k > 2)
+    k
+}
+let kept = infer(Enumerate, picky())
+print(kept.prob(3))
+print(len(kept.table))
+print(kept.log_evidence)
+";
+    let values = numbers(&out(src));
+    close(values[0], 0.5, 1e-12, "two of four are even");
+    close(values[1], 2.0, 0.0, "true and false only");
+    close(values[2], 0.5, 1e-12, "3 and 4 survive equally");
+    close(values[3], 2.0, 0.0, "pruned branches leave no rows");
+    close(
+        values[4],
+        0.5_f64.ln(),
+        1e-12,
+        "half the prior mass survives",
+    );
+}
+
+/// `Importance` estimates what `Enumerate` computes exactly, and its evidence
+/// estimate lands near the exact one.
+#[test]
+fn importance_agrees_with_enumerate() {
+    let src = format!(
+        "{COIN}\
+let exact = infer(Enumerate, coin([true, true, false]))
+let sampled = infer(Importance(20000), coin([true, true, false]))
+print(exact.prob(0.75))
+print(sampled.prob(0.75))
+print(exact.log_evidence)
+print(sampled.log_evidence)
+print(sampled.ess)
+"
+    );
+    let values = numbers(&out(&src));
+    close(values[0], 0.45, 1e-12, "exact P(0.75)");
+    close(values[2], (0.3125 / 3.0_f64).ln(), 1e-12, "exact log Z");
+    let ess = values[4];
+    assert!(
+        ess > 1000.0 && ess <= 20000.0,
+        "effective sample size is {ess}"
+    );
+    // The tolerance comes from the estimator rather than from taste: four
+    // standard errors of a proportion at this effective sample size. A materially
+    // noisier implementation fails even though the numbers stay plausible.
+    let se = (0.45 * 0.55 / ess).sqrt();
+    assert!(
+        (values[1] - 0.45).abs() <= 4.0 * se,
+        "sampled P(0.75) = {} is more than four standard errors ({se:.4}) from 0.45",
+        values[1]
+    );
+    // The evidence estimate is checked the same way, on the log scale.
+    let log_se = (1.0 / ess).sqrt();
+    assert!(
+        (values[3] - (0.3125 / 3.0_f64).ln()).abs() <= 4.0 * log_se,
+        "estimated log Z = {} is too far from the exact value",
+        values[3]
+    );
+}
+
+/// `Forward` ignores the observations, so it reproduces the prior.
+#[test]
+fn forward_ignores_conditioning() {
+    let src = format!(
+        "{COIN}\
+let prior = infer(Forward(20000), coin([true, true, false]))
+print(prior.prob(0.75))
+print(prior.mean)
+print(prior.ess)
+"
+    );
+    let values = numbers(&out(&src));
+    close(values[0], 1.0 / 3.0, 0.02, "prior P(0.75)");
+    close(values[1], 0.5, 0.02, "prior mean");
+    close(values[2], 20000.0, 1.0, "equal weights, so ESS = n");
+    // Forward reports no evidence at all.
+    let evidence = err(&format!(
+        "{COIN}\
+let prior = infer(Forward(10), coin([true]))
+print(prior.log_evidence)
+"
+    ));
+    assert_eq!(evidence.code, codes::NOT_APPLICABLE);
+    assert!(
+        evidence.message.contains("log_evidence") && evidence.message.contains("выборочного"),
+        "{}",
+        evidence.message
+    );
+}
+
+#[test]
+fn enumerate_needs_a_finite_support() {
+    let counted = err("\
+model m() -> Int {
+    sample(Poisson(2.0))
+}
+let d = infer(Enumerate, m())
+print(d.mean)
+");
+    assert_eq!(counted.code, codes::NO_SUPPORT);
+    assert!(
+        counted.message.contains("Enumerate") && counted.message.contains("Poisson"),
+        "the message must name the distribution: {}",
+        counted.message
+    );
+    let continuous = err("\
+model m() -> Float {
+    sample(Normal(0.0, 1.0))
+}
+let d = infer(Enumerate, m())
+print(d.mean)
+");
+    assert_eq!(continuous.code, codes::NO_SUPPORT);
+    assert!(
+        continuous.message.contains("Normal"),
+        "the message must name the distribution: {}",
+        continuous.message
+    );
+}
+
+/// A support too large to expand fails immediately, before it is built, and so
+/// does a model with more paths than the budget allows.
+#[test]
+fn enumerate_respects_the_path_budget() {
+    let huge = err("\
+model m() -> Int {
+    sample(UniformInt(0, 1000000000000))
+}
+let d = infer(Enumerate, m())
+print(d.mean)
+");
+    assert_eq!(huge.code, codes::TOO_MANY_PATHS);
+    assert!(
+        huge.message.contains("1000000000001"),
+        "the message names the support size: {}",
+        huge.message
+    );
+
+    // Two dice have 36 paths, which a budget of ten cannot hold.
+    let src = "\
+model dice() -> Int {
+    let a = sample(UniformInt(1, 6))
+    let b = sample(UniformInt(1, 6))
+    a + b
+}
+let d = infer(Enumerate, dice())
+print(d.mean)
+";
+    let limits = Limits {
+        max_paths: 10,
+        ..Limits::default()
+    };
+    let (_, error) = run_with(src, &limits, 0);
+    let error = error.expect("ten paths are not enough");
+    assert_eq!(error.code, codes::TOO_MANY_PATHS);
+    // With room for all of them the answer is the exact mean of two dice.
+    let values = numbers(&out(src));
+    close(values[0], 7.0, 1e-12, "mean of two dice");
+}
+
+/// A posterior that conditions everything away does not exist, and that is
+/// K0512 — not a failure of the program's own arithmetic.
+#[test]
+fn everything_rejected_is_k0512() {
+    let exact = err("\
+model m() -> Int {
+    let k = sample(UniformInt(1, 4))
+    condition(k > 10)
+    k
+}
+let d = infer(Enumerate, m())
+print(d.mean)
+");
+    assert_eq!(exact.code, codes::ZERO_LIKELIHOOD);
+    // Four values of `k`, four rejections: the number counts branches that
+    // actually died, not the branchings the walk opened along the way.
+    assert!(
+        exact.message.contains("Enumerate") && exact.message.contains("4 отброшено"),
+        "the message must name the strategy and count what it rejected: {}",
+        exact.message
+    );
+    let sampled = err("\
+model m() -> Int {
+    let k = sample(UniformInt(1, 4))
+    condition(k > 10)
+    k
+}
+let d = infer(Importance(100), m())
+print(d.mean)
+");
+    assert_eq!(sampled.code, codes::ZERO_LIKELIHOOD);
+    assert!(
+        sampled.message.contains("Importance") && sampled.message.contains("100"),
+        "the message must name the strategy and the number of executions: {}",
+        sampled.message
+    );
+    // `Forward` has no weights, so nothing it does can be rejected — the same
+    // model simply returns the prior.
+    let forward = out("\
+model m() -> Int {
+    let k = sample(UniformInt(1, 4))
+    condition(k > 10)
+    k
+}
+let d = infer(Forward(50), m())
+print(d.mean)
+");
+    close(numbers(&forward)[0], 2.5, 0.6, "the prior mean of 1..4");
+}
+
+#[test]
+fn strategy_parameters_are_validated() {
+    for (strategy, what) in [
+        ("Forward(0)", "n"),
+        ("Importance(0)", "n"),
+        ("Importance(-5)", "n"),
+        ("MH(0, 10)", "n"),
+        ("MH(10, -1)", "burn"),
+        ("SMC(0)", "n"),
+    ] {
+        let src = format!(
+            "\
+model m() -> Int {{
+    1
+}}
+let d = infer({strategy}, m())
+print(1)
+"
+        );
+        let error = err(&src);
+        assert_eq!(error.code, codes::BAD_PARAMETER, "{strategy}");
+        assert!(
+            error.message.contains(what),
+            "{strategy}: {}",
+            error.message
+        );
+    }
+}
+
+#[test]
+fn mh_and_smc_are_still_missing() {
+    for strategy in ["MH(100, 10)", "SMC(100)"] {
+        let src = format!(
+            "\
+model m() -> Int {{
+    1
+}}
+let d = infer({strategy}, m())
+print(1)
+"
+        );
+        let error = err(&src);
+        assert_eq!(error.code, codes::NO_STRATEGY, "{strategy}");
+        let name = strategy.split('(').next().expect("a name");
+        assert!(error.message.contains(name), "{}", error.message);
+    }
+}
+
+/// The step limit is per execution and spans every stop the model makes, so a
+/// model with many observations exhausts a small budget instead of resetting it
+/// at each stop (§ 7.6).
+#[test]
+fn fuel_spans_a_whole_execution() {
+    let src = "\
+model chatty(data: List<Int>) -> Int {
+    let rate = sample(UniformInt(1, 2))
+    for d in data {
+        observe(Poisson(to_float(rate)), d)
+    }
+    rate
+}
+let d = infer(Enumerate, chatty(range(0, 40)))
+print(d.mean)
+";
+    // Forty observations take far more than 200 steps in one execution.
+    let limits = Limits {
+        fuel: 200,
+        ..Limits::default()
+    };
+    let (_, error) = run_with(src, &limits, 0);
+    let error = error.expect("200 steps cannot cover forty observations");
+    assert_eq!(error.code, codes::OUT_OF_FUEL);
+    // With the default budget the same model finishes.
+    let values = numbers(&out(src));
+    assert!(
+        (1.0..=2.0).contains(&values[0]),
+        "the posterior mean of a two-point prior is {}",
+        values[0]
+    );
+}

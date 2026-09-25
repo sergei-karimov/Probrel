@@ -1,0 +1,18 @@
+[package]
+name = "kestrel-infer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+kestrel-core.workspace = true
+kestrel-machine.workspace = true
+kestrel-syntax.workspace = true
+rand_chacha.workspace = true
+rand_core.workspace = true
+siphasher.workspace = true
+
+[dev-dependencies]
+# The tests compile Kestrel programs; the driver itself never looks at types.
+kestrel-types.workspace = true
+insta.workspace = true

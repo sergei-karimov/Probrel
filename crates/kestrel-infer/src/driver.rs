@@ -1,0 +1,356 @@
+//! The three strategies of plan 4 (spec § 5) over one shared execution loop.
+//!
+//! Every strategy runs the same machine and differs only in what it does at a
+//! `Sample` and at an `Observe`/`Factor`, exactly as § 7.1 of the main spec
+//! tabulates it.
+
+use std::io::Write;
+use std::rc::Rc;
+
+use kestrel_core::ir::Program;
+use kestrel_machine::num::{logmeanexp, logsumexp};
+use kestrel_machine::value::ModelValue;
+use kestrel_machine::{Dist, Machine, RuntimeError, Step, Value, codes, run};
+use kestrel_syntax::Span;
+use rand_chacha::ChaCha20Rng;
+use rand_core::SeedableRng;
+
+use crate::{Limits, Strategy, infer_seed};
+
+pub struct Driver<'p, 'l, 'o> {
+    pub program: &'p Program,
+    pub limits: &'l Limits,
+    pub out: &'o mut dyn Write,
+}
+
+/// What one execution produced: its result and the log weight it accumulated.
+struct Outcome<'p> {
+    value: Value<'p>,
+    log_w: f64,
+}
+
+impl<'p> Driver<'p, '_, '_> {
+    /// The program's top-level statements, with every `infer` resolved.
+    pub fn run_main(&mut self, seed: &[u8; 32]) -> Result<(), RuntimeError> {
+        let mut machine = Machine::new(self.program);
+        let mut fuel = self.limits.fuel;
+        loop {
+            match run(machine, &mut fuel, self.out) {
+                Step::Done(_) => return Ok(()),
+                Step::Error(e) => return Err(e),
+                Step::OutOfFuel(m) => return Err(out_of_fuel(m.span())),
+                Step::Infer {
+                    strategy,
+                    model,
+                    addr,
+                    k,
+                } => {
+                    let model = model_of(&model);
+                    let dist = self.nested(&strategy, &model, &addr, seed, 0, k.span())?;
+                    machine = k.resume(Value::Dist(dist));
+                }
+                // The type checker keeps `sample`, `observe` and `factor` inside
+                // models, and a model only runs under `infer`.
+                other => unreachable!("{} at the top level", step_name(&other)),
+            }
+        }
+    }
+
+    pub fn dispatch(
+        &mut self,
+        strategy: Strategy,
+        model: &ModelValue<'p>,
+        seed: [u8; 32],
+        depth: u32,
+        span: Span,
+    ) -> Result<Rc<Dist<'p>>, RuntimeError> {
+        match strategy {
+            Strategy::Forward(n) => self.sampling(model, seed, depth, span, n, false),
+            Strategy::Importance(n) => self.sampling(model, seed, depth, span, n, true),
+            Strategy::Enumerate => self.enumerate(model, seed, depth, span),
+            Strategy::Mh(..) | Strategy::Smc(_) => Err(RuntimeError::new(
+                codes::NO_STRATEGY,
+                format!(
+                    "стратегия `{}` появится в следующей версии",
+                    strategy.name()
+                ),
+                span,
+            )),
+        }
+    }
+
+    /// `Forward(n)` and `Importance(n)`: n independent executions, sampling at
+    /// every `Sample`. They differ only in whether the weight is kept.
+    fn sampling(
+        &mut self,
+        model: &ModelValue<'p>,
+        seed: [u8; 32],
+        depth: u32,
+        span: Span,
+        n: usize,
+        weighted: bool,
+    ) -> Result<Rc<Dist<'p>>, RuntimeError> {
+        let mut rng = ChaCha20Rng::from_seed(seed);
+        let mut points = Vec::with_capacity(n);
+        for _ in 0..n {
+            let outcome = self.execute(model, &mut rng, &seed, depth, weighted)?;
+            points.push((outcome.value, outcome.log_w));
+        }
+        let weights: Vec<f64> = points.iter().map(|(_, w)| *w).collect();
+        if logsumexp(&weights) == f64::NEG_INFINITY {
+            let name = if weighted { "Importance" } else { "Forward" };
+            return Err(zero_likelihood(
+                span,
+                format!("стратегия `{name}` получила вес `-inf` на всех {n} выполнениях"),
+            ));
+        }
+        // `Forward` ignores weights entirely, so it reports no evidence; for
+        // `Importance` the evidence is the mean of the raw weights, taken before
+        // the points are normalized.
+        let log_z = weighted.then(|| logmeanexp(&weights));
+        let points = if weighted {
+            points
+        } else {
+            points.into_iter().map(|(v, _)| (v, 0.0)).collect()
+        };
+        Dist::empirical(points, log_z)
+            .map(Rc::new)
+            .map_err(|message| RuntimeError::new(codes::NOT_COMPARABLE, message, span))
+    }
+
+    /// One execution: sample at every `Sample`, accumulate the weight when the
+    /// strategy keeps it, resolve nested `infer` calls on the way.
+    fn execute(
+        &mut self,
+        model: &ModelValue<'p>,
+        rng: &mut ChaCha20Rng,
+        seed: &[u8; 32],
+        depth: u32,
+        weighted: bool,
+    ) -> Result<Outcome<'p>, RuntimeError> {
+        let mut machine = Machine::start_model(self.program, model);
+        // The step limit is per execution (§ 7.6), so one budget spans the whole
+        // run of this model, not each segment between stops.
+        let mut fuel = self.limits.fuel;
+        let mut log_w = 0.0;
+        loop {
+            match run(machine, &mut fuel, self.out) {
+                Step::Done(value) => return Ok(Outcome { value, log_w }),
+                Step::Error(e) => return Err(e),
+                Step::OutOfFuel(m) => return Err(out_of_fuel(m.span())),
+                Step::Sample { dist, k, .. } => {
+                    let value = dist_of(&dist).sample(rng);
+                    machine = k.resume(value);
+                }
+                Step::Observe { dist, value, k, .. } => {
+                    if weighted {
+                        log_w += dist_of(&dist).log_prob(&value);
+                    }
+                    machine = k.resume(Value::Unit);
+                }
+                Step::Factor { log_w: w, k } => {
+                    if weighted {
+                        log_w += w;
+                    }
+                    machine = k.resume(Value::Unit);
+                }
+                Step::Infer {
+                    strategy,
+                    model,
+                    addr,
+                    k,
+                } => {
+                    let inner = model_of(&model);
+                    let dist = self.nested(&strategy, &inner, &addr, seed, depth, k.span())?;
+                    machine = k.resume(Value::Dist(dist));
+                }
+            }
+        }
+    }
+
+    /// `Enumerate`: depth-first over the support of every `Sample`, with the
+    /// weight carried along each path (§ 5).
+    fn enumerate(
+        &mut self,
+        model: &ModelValue<'p>,
+        seed: [u8; 32],
+        depth: u32,
+        span: Span,
+    ) -> Result<Rc<Dist<'p>>, RuntimeError> {
+        // Each entry is a suspended execution with its accumulated weight and its
+        // own remaining fuel, because the limit is per execution.
+        let mut stack = vec![(
+            Machine::start_model(self.program, model),
+            0.0_f64,
+            self.limits.fuel,
+        )];
+        let mut done: Vec<(Value<'p>, f64)> = Vec::new();
+        // Branches the walk cut off, for the K0512 message. Counted where a
+        // branch dies, so the number matches what was actually rejected.
+        let mut pruned = 0usize;
+        while let Some((machine, log_w, mut fuel)) = stack.pop() {
+            match run(machine, &mut fuel, self.out) {
+                Step::Done(value) => {
+                    done.push((value, log_w));
+                    if done.len() as u64 > self.limits.max_paths {
+                        return Err(RuntimeError::new(
+                            codes::TOO_MANY_PATHS,
+                            format!(
+                                "`Enumerate` прошёл больше {} путей: увеличьте `--max-paths` или сузьте модель",
+                                self.limits.max_paths
+                            ),
+                            span,
+                        ));
+                    }
+                }
+                Step::Error(e) => return Err(e),
+                Step::OutOfFuel(m) => return Err(out_of_fuel(m.span())),
+                Step::Sample { dist, addr, k } => {
+                    let d = dist_of(&dist);
+                    let Some(len) = d.support_len() else {
+                        return Err(RuntimeError::new(
+                            codes::NO_SUPPORT,
+                            format!(
+                                "`Enumerate` встретил `sample` распределения `{}` без конечного носителя по адресу {addr}",
+                                d.name()
+                            ),
+                            k.span(),
+                        ));
+                    };
+                    // Checked before the support is built: a range of 10^12 values
+                    // must fail here rather than exhaust memory.
+                    let room = self
+                        .limits
+                        .max_paths
+                        .saturating_sub(done.len() as u64 + stack.len() as u64);
+                    if len > room as u128 {
+                        return Err(RuntimeError::new(
+                            codes::TOO_MANY_PATHS,
+                            format!(
+                                "`Enumerate` не может перебрать носитель из {len} значений: осталось {room} путей из `--max-paths`"
+                            ),
+                            k.span(),
+                        ));
+                    }
+                    let support = d.support().expect("a finite support was just measured");
+                    // Pushed in reverse so the walk visits the support in order,
+                    // which makes the output of `print` inside a model predictable.
+                    for (value, log_p) in support.into_iter().rev() {
+                        if log_p == f64::NEG_INFINITY {
+                            pruned += 1;
+                            continue;
+                        }
+                        stack.push((k.clone().resume(value), log_w + log_p, fuel));
+                    }
+                }
+                Step::Observe { dist, value, k, .. } => {
+                    let log_p = dist_of(&dist).log_prob(&value);
+                    if log_p > f64::NEG_INFINITY {
+                        stack.push((k.resume(Value::Unit), log_w + log_p, fuel));
+                    } else {
+                        pruned += 1;
+                    }
+                }
+                Step::Factor { log_w: w, k } => {
+                    if w > f64::NEG_INFINITY {
+                        stack.push((k.resume(Value::Unit), log_w + w, fuel));
+                    } else {
+                        pruned += 1;
+                    }
+                }
+                Step::Infer {
+                    strategy,
+                    model,
+                    addr,
+                    k,
+                } => {
+                    let inner = model_of(&model);
+                    let dist = self.nested(&strategy, &inner, &addr, &seed, depth, k.span())?;
+                    stack.push((k.resume(Value::Dist(dist)), log_w, fuel));
+                }
+            }
+        }
+        if done.is_empty() {
+            // Nothing completed, so what the message can honestly report is how
+            // many branches the walk cut off: a count of support expansions would
+            // exceed the number of executions and mislead.
+            return Err(zero_likelihood(
+                span,
+                format!("стратегия `Enumerate` отсекла все ветви: {pruned} отброшено"),
+            ));
+        }
+        Dist::exact(done)
+            .map(Rc::new)
+            .map_err(|message| RuntimeError::new(codes::NOT_COMPARABLE, message, span))
+    }
+
+    /// A nested `infer`: its own deterministic seed from this context and the
+    /// call's address, one level deeper.
+    fn nested(
+        &mut self,
+        strategy: &Value<'p>,
+        model: &ModelValue<'p>,
+        addr: &kestrel_machine::Addr,
+        context: &[u8; 32],
+        depth: u32,
+        span: Span,
+    ) -> Result<Rc<Dist<'p>>, RuntimeError> {
+        if depth + 1 > self.limits.max_depth {
+            return Err(RuntimeError::new(
+                codes::TOO_DEEP,
+                format!(
+                    "вложенный `infer` глубже {} уровней по адресу {addr}",
+                    self.limits.max_depth
+                ),
+                span,
+            ));
+        }
+        let strategy = crate::decode_strategy(self.program, strategy, span)?;
+        let seed = infer_seed(context, addr);
+        self.dispatch(strategy, model, seed, depth + 1, span)
+    }
+}
+
+fn dist_of<'a, 'p>(v: &'a Value<'p>) -> &'a Dist<'p> {
+    match v {
+        Value::Dist(d) => d,
+        _ => unreachable!("the type checker guarantees a Dist"),
+    }
+}
+
+fn model_of<'p>(v: &Value<'p>) -> Rc<ModelValue<'p>> {
+    match v {
+        Value::Model(m) => m.clone(),
+        _ => unreachable!("`infer` takes a Model"),
+    }
+}
+
+fn out_of_fuel(span: Span) -> RuntimeError {
+    RuntimeError::new(
+        codes::OUT_OF_FUEL,
+        "превышен лимит шагов: увеличьте `--fuel`",
+        span,
+    )
+}
+
+/// K0512: the program is fine, but nothing survived conditioning. § 8 asks the
+/// message to name the strategy and how much it tried.
+fn zero_likelihood(span: Span, detail: String) -> RuntimeError {
+    RuntimeError::new(
+        codes::ZERO_LIKELIHOOD,
+        format!("апостериорное распределение не определено: {detail}"),
+        span,
+    )
+}
+
+fn step_name(step: &Step<'_>) -> &'static str {
+    match step {
+        Step::Done(_) => "done",
+        Step::Sample { .. } => "sample",
+        Step::Observe { .. } => "observe",
+        Step::Factor { .. } => "factor",
+        Step::Infer { .. } => "infer",
+        Step::Error(_) => "error",
+        Step::OutOfFuel(_) => "out of fuel",
+    }
+}
