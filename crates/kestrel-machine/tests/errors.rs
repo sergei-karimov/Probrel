@@ -184,6 +184,29 @@ fn step_name(step: &Step<'_>) -> &'static str {
     }
 }
 
+/// A distribution is a value, but not a comparable one: a table of distributions
+/// has no meaning, and the program that asks for one gets K0503 at the comparison
+/// rather than a silent answer.
+#[test]
+fn comparing_two_distributions_is_k0503() {
+    let error = err("let a = Normal(0.0, 1.0)\nlet b = Normal(0.0, 1.0)\nprint(a == b)\n");
+    assert_eq!(error.code, codes::NOT_COMPARABLE);
+    // The same holds inside a structure, where the check has to look deeper.
+    let nested = err("let a = [Bernoulli(0.5)]\nlet b = [Bernoulli(0.5)]\nprint(a == b)\n");
+    assert_eq!(nested.code, codes::NOT_COMPARABLE);
+}
+
+/// A distribution prints as itself (§ 7), not as a placeholder — the printing of
+/// results is covered by the inference tests, this is the built-in case.
+#[test]
+fn a_distribution_prints_as_its_constructor() {
+    assert_eq!(out("print(Normal(0.0, 1.0))\n"), "Normal(0.0, 1.0)\n");
+    assert_eq!(
+        out("print(Categorical([(1, 1.0), (2, 3.0)]))\n"),
+        "Categorical([(1, 0.25), (2, 0.75)])\n"
+    );
+}
+
 /// A program is allowed to build a model value and print it; only running the
 /// model needs the inference driver.
 #[test]
