@@ -5,6 +5,7 @@
 //! built-in functions into `PrimOp`, so the machine knows nothing about types.
 
 pub mod addr;
+pub mod dist;
 pub mod error;
 mod list;
 mod machine;
@@ -13,6 +14,7 @@ mod prim;
 pub mod value;
 
 pub use addr::Addr;
+pub use dist::{Builtin, Dist};
 pub use error::{RuntimeError, codes};
 pub use machine::{Machine, Resume, Step, run, run_program};
 pub use value::{Closure, ModelValue, Value, print_value};

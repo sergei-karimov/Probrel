@@ -16,3 +16,5 @@ logos = "0.16"
 ariadne = "0.6"
 clap = { version = "4.6", features = ["derive"] }
 insta = "1.48"
+rand_core = "0.10"
+rand_chacha = "0.10"

@@ -3,6 +3,7 @@
 //! `'p` is the lifetime of the `Program` being run: a closure borrows its `Lam`
 //! from the program, so no part of the Core IR is reference-counted.
 
+use std::cmp::Ordering;
 use std::fmt;
 use std::rc::Rc;
 
@@ -98,6 +99,74 @@ impl fmt::Debug for Value<'_> {
             Value::Model(m) => write!(f, "model @{}", m.global),
         }
     }
+}
+
+/// Total order on values, used to keep distribution tables canonical: two runs
+/// that enumerate the same support in a different order print the same table,
+/// and `log_prob` can binary-search it.
+///
+/// `None` means the values cannot be ordered, which the caller turns into K0503
+/// — the same rule `values_equal` follows, because a table has to compare its
+/// entries to aggregate them.
+pub fn compare_values(a: &Value<'_>, b: &Value<'_>) -> Option<Ordering> {
+    if !a.comparable() || !b.comparable() {
+        return None;
+    }
+    // Different kinds never mix in a well-typed program, but a stable rank keeps
+    // the order total even so.
+    let rank = |v: &Value<'_>| match v {
+        Value::Unit => 0,
+        Value::Bool(_) => 1,
+        Value::Int(_) => 2,
+        Value::Float(_) => 3,
+        Value::Str(_) => 4,
+        Value::Tuple(_) => 5,
+        Value::List(_) => 6,
+        Value::Ctor(..) => 7,
+        Value::Closure(_) | Value::Builtin(_) | Value::CtorFn(..) | Value::Model(_) => 8,
+    };
+    match rank(a).cmp(&rank(b)) {
+        Ordering::Equal => {}
+        other => return Some(other),
+    }
+    Some(match (a, b) {
+        (Value::Unit, Value::Unit) => Ordering::Equal,
+        (Value::Bool(x), Value::Bool(y)) => x.cmp(y),
+        (Value::Int(x), Value::Int(y)) => x.cmp(y),
+        (Value::Float(x), Value::Float(y)) => x.total_cmp(y),
+        (Value::Str(x), Value::Str(y)) => x.as_ref().cmp(y.as_ref()),
+        (Value::Tuple(x), Value::Tuple(y)) => return compare_slices(x, y),
+        (Value::List(x), Value::List(y)) => {
+            let xs: Vec<&Value<'_>> = x.iter().collect();
+            let ys: Vec<&Value<'_>> = y.iter().collect();
+            return compare_refs(&xs, &ys);
+        }
+        (Value::Ctor(ta, xs), Value::Ctor(tb, ys)) => {
+            match (ta.enum_id, ta.variant).cmp(&(tb.enum_id, tb.variant)) {
+                Ordering::Equal => return compare_slices(xs, ys),
+                other => other,
+            }
+        }
+        _ => unreachable!("ranks are equal, so the kinds match"),
+    })
+}
+
+fn compare_slices(xs: &[Value<'_>], ys: &[Value<'_>]) -> Option<Ordering> {
+    let xs: Vec<&Value<'_>> = xs.iter().collect();
+    let ys: Vec<&Value<'_>> = ys.iter().collect();
+    compare_refs(&xs, &ys)
+}
+
+/// Lexicographic order: the first differing element decides, otherwise the
+/// shorter sequence comes first.
+fn compare_refs(xs: &[&Value<'_>], ys: &[&Value<'_>]) -> Option<Ordering> {
+    for (x, y) in xs.iter().zip(ys) {
+        match compare_values(x, y)? {
+            Ordering::Equal => continue,
+            other => return Some(other),
+        }
+    }
+    Some(xs.len().cmp(&ys.len()))
 }
 
 /// Structural equality. `None` means the values cannot be compared, which the
