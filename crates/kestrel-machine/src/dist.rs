@@ -73,6 +73,15 @@ fn require(cond: bool, message: impl Into<BuildError>) -> Result<(), BuildError>
     if cond { Ok(()) } else { Err(message.into()) }
 }
 
+/// The largest integer an `f64` still tells apart from its neighbour: `2^53`.
+/// The counts of `Poisson` and `Binomial` are bounded by it, because every one of
+/// their formulas — the mode, the pmf through `lgamma`, the outward walk — reads
+/// the parameter as an `f64`, and `λ as i64` would saturate beyond `i64::MAX`.
+///
+/// Sampling still costs `O(√λ)` pmf terms, so a λ near the bound is slow though
+/// finite; a rejection sampler for that regime belongs to a later plan.
+const EXACT_INT: f64 = 9_007_199_254_740_992.0;
+
 impl<'p> Builtin<'p> {
     pub fn bernoulli(p: f64) -> Result<Self, BuildError> {
         ok_param("Bernoulli", "p", p)?;
@@ -166,6 +175,13 @@ impl<'p> Builtin<'p> {
             (0.0..=1.0).contains(&p),
             format!("у `Binomial` параметр `p` должен лежать в [0, 1], а не {p}"),
         )?;
+        require(
+            (n as f64) <= EXACT_INT,
+            format!(
+                "у `Binomial` параметр `n` не может превышать 2^53, а не {n}: \
+                 выше этой границы соседние счётчики неразличимы в `f64`"
+            ),
+        )?;
         Ok(Builtin::Binomial(n, p))
     }
 
@@ -174,6 +190,13 @@ impl<'p> Builtin<'p> {
         require(
             lambda > 0.0,
             format!("у `Poisson` параметр `λ` должен быть положительным, а не {lambda}"),
+        )?;
+        require(
+            lambda <= EXACT_INT,
+            format!(
+                "у `Poisson` параметр `λ` не может превышать 2^53, а не {lambda}: \
+                 выше этой границы соседние счётчики неразличимы в `f64`"
+            ),
         )?;
         Ok(Builtin::Poisson(lambda))
     }
@@ -1226,14 +1249,23 @@ fn histogram(points: &[(Value<'_>, f64)], bins: usize) -> String {
     if !(lo.is_finite() && hi.is_finite()) {
         return out;
     }
-    let step = if hi > lo {
+    // A span as wide as f64 overflows in `hi - lo`, and then the bin width and
+    // every `x - lo` become `inf`. Halved arithmetic keeps such a range
+    // placeable, while an ordinary one takes exactly the path it took before, so
+    // no printed bound shifts by a bit.
+    let wide = hi > lo && !(hi - lo).is_finite();
+    let step = if wide {
+        (hi / 2.0 - lo / 2.0) / bins as f64
+    } else if hi > lo {
         (hi - lo) / bins as f64
     } else {
         1.0
     };
     let mut mass = vec![0.0; bins];
     for (x, w) in &xs {
-        let slot = if hi > lo {
+        let slot = if wide {
+            (((x / 2.0 - lo / 2.0) / step).floor() as usize).min(bins - 1)
+        } else if hi > lo {
             (((x - lo) / step).floor() as usize).min(bins - 1)
         } else {
             0
@@ -1244,8 +1276,16 @@ fn histogram(points: &[(Value<'_>, f64)], bins: usize) -> String {
     // Every bin is printed, including the empty ones: skipping them would leave
     // an invisible gap and misrepresent the shape.
     for (i, m) in mass.iter().enumerate() {
-        let from = lo + step * i as f64;
-        let to = from + step;
+        // Interpolated for a wide range, where `lo + step * i` would overflow.
+        let (from, to) = if wide {
+            (
+                lerp(lo, hi, i as f64 / bins as f64),
+                lerp(lo, hi, (i + 1) as f64 / bins as f64),
+            )
+        } else {
+            let from = lo + step * i as f64;
+            (from, from + step)
+        };
         let blocks = if peak > 0.0 {
             (m / peak * 20.0).round() as usize
         } else {
@@ -1465,27 +1505,71 @@ mod tests {
         // Functions cannot be values of a distribution.
         let f: Value<'static> = Value::Builtin(kestrel_core::ir::PrimOp::Len);
         assert!(Builtin::categorical(&[(f, 1.0)]).is_err());
+        // Nor can a function hidden inside one: a table of a single entry never
+        // compares anything, so the check has to look all the way down.
+        let hidden: Value<'static> = Value::Tuple(Rc::new([
+            int(1),
+            Value::Builtin(kestrel_core::ir::PrimOp::Len),
+        ]));
+        assert!(Builtin::categorical(&[(hidden.clone(), 1.0)]).is_err());
+        assert!(Dist::exact(vec![(hidden.clone(), 1.0)]).is_err());
+        assert!(Dist::empirical(vec![(hidden, 0.0)], None).is_err());
+        // Counts beyond 2^53 are not representable in the arithmetic every
+        // formula of these two distributions uses.
+        assert!(Builtin::poisson(1e300).is_err());
+        assert!(Builtin::poisson(EXACT_INT).is_ok());
+        assert!(Builtin::binomial(i64::MAX, 0.5).is_err());
+        assert!(Builtin::binomial(EXACT_INT as i64, 0.5).is_ok());
+    }
+
+    /// A sample spread over a range as wide as f64: the histogram must still
+    /// print finite bounds and place every point in a bin.
+    #[test]
+    fn a_histogram_survives_a_range_as_wide_as_f64() {
+        // Three equal weights, so the bins must add up to one.
+        let w = -(3.0_f64).ln();
+        let points = vec![(float(-1.7e308), w), (float(0.0), w), (float(1.7e308), w)];
+        let text = histogram(&points, 20);
+        assert!(
+            !text.contains("inf") && !text.contains("NaN"),
+            "the histogram is not finite:\n{text}"
+        );
+        // Each row's weight is its fourth field; all of it is accounted for, to
+        // the four decimals the rows are printed with.
+        let mass: f64 = text
+            .lines()
+            .filter_map(|line| line.split_whitespace().nth(3))
+            .filter_map(|field| field.parse::<f64>().ok())
+            .sum();
+        assert!(
+            (mass - 1.0).abs() < 1e-3,
+            "the bins hold {mass} of the weight:\n{text}"
+        );
     }
 
     /// Sampling is checked statistically: the mean of many draws must land near
     /// the closed-form mean, and every draw must be inside the support.
     #[test]
     fn sampling_follows_the_distribution() {
-        let cases: Vec<(Builtin<'static>, f64, f64)> = vec![
-            (Builtin::bernoulli(0.3).unwrap(), 0.3, 0.02),
-            (Builtin::uniform_int(1, 6).unwrap(), 3.5, 0.06),
-            (Builtin::binomial(10, 0.4).unwrap(), 4.0, 0.06),
-            (Builtin::poisson(3.0).unwrap(), 3.0, 0.06),
-            (Builtin::poisson(40.0).unwrap(), 40.0, 0.3),
-            (Builtin::normal(2.0, 1.0).unwrap(), 2.0, 0.05),
-            (Builtin::uniform(0.0, 1.0).unwrap(), 0.5, 0.02),
-            (Builtin::beta(2.0, 3.0).unwrap(), 0.4, 0.02),
-            (Builtin::gamma(2.0, 1.0).unwrap(), 2.0, 0.08),
-            (Builtin::gamma(0.5, 2.0).unwrap(), 0.25, 0.03),
-            (Builtin::exponential(2.0).unwrap(), 0.5, 0.03),
+        // No tolerance column: the tolerance is what the distribution's own
+        // variance implies for the mean of `n` draws, four standard errors, so a
+        // sampler with the wrong spread cannot hide behind a round number.
+        let cases: Vec<(Builtin<'static>, f64)> = vec![
+            (Builtin::bernoulli(0.3).unwrap(), 0.3),
+            (Builtin::uniform_int(1, 6).unwrap(), 3.5),
+            (Builtin::binomial(10, 0.4).unwrap(), 4.0),
+            (Builtin::poisson(3.0).unwrap(), 3.0),
+            (Builtin::poisson(40.0).unwrap(), 40.0),
+            (Builtin::normal(2.0, 1.0).unwrap(), 2.0),
+            (Builtin::uniform(0.0, 1.0).unwrap(), 0.5),
+            (Builtin::beta(2.0, 3.0).unwrap(), 0.4),
+            (Builtin::gamma(2.0, 1.0).unwrap(), 2.0),
+            (Builtin::gamma(0.5, 2.0).unwrap(), 0.25),
+            (Builtin::exponential(2.0).unwrap(), 0.5),
         ];
         let n = 20_000;
-        for (d, mean, tol) in cases {
+        for (d, mean) in cases {
+            let tol = 4.0 * (d.variance() / n as f64).sqrt();
             let mut rng = rng();
             let mut sum = 0.0;
             for _ in 0..n {
@@ -1749,12 +1833,10 @@ mod tests {
                 let want = d.log_prob(&int(k)).exp();
                 if want > 0.01 {
                     let got = *counts.get(&k).unwrap_or(&0) as f64 / n as f64;
-                    close(
-                        got,
-                        want,
-                        0.01 + 0.05 * want,
-                        &format!("{} frequency at {k}", d.name()),
-                    );
+                    // The count of one outcome is binomial, so four standard
+                    // errors of that is the tolerance.
+                    let tol = 4.0 * (want * (1.0 - want) / n as f64).sqrt();
+                    close(got, want, tol, &format!("{} frequency at {k}", d.name()));
                 }
             }
         }

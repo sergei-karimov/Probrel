@@ -70,17 +70,23 @@ impl<'p> Value<'p> {
         }
     }
 
-    /// Whether comparing this value is meaningful (`eq`, `ne`): functions and
-    /// models are not comparable and raise K0503.
+    /// Whether comparing this value is meaningful (`eq`, `ne`): functions,
+    /// models and distributions are not comparable and raise K0503.
+    ///
+    /// The check goes all the way down. A table of one entry never compares
+    /// anything, so a tuple or list that hides a function would otherwise be
+    /// accepted and only misbehave later, when `log_prob` failed to find it.
     pub fn comparable(&self) -> bool {
-        !matches!(
-            self,
+        match self {
             Value::Closure(_)
-                | Value::Builtin(_)
-                | Value::CtorFn(..)
-                | Value::Model(_)
-                | Value::Dist(_)
-        )
+            | Value::Builtin(_)
+            | Value::CtorFn(..)
+            | Value::Model(_)
+            | Value::Dist(_) => false,
+            Value::Tuple(xs) | Value::Ctor(_, xs) => xs.iter().all(Value::comparable),
+            Value::List(xs) => xs.iter().all(Value::comparable),
+            Value::Unit | Value::Bool(_) | Value::Int(_) | Value::Float(_) | Value::Str(_) => true,
+        }
     }
 }
 
