@@ -82,11 +82,12 @@ fn the_step_limit_is_k0504() {
     assert_eq!(out, "0\n");
 }
 
-/// Distributions are ordinary values now: they are built, printed and queried
-/// like anything else. Only inference itself is still missing, so `infer`
-/// remains K0505 until the driver arrives.
+/// Distributions are ordinary values: they are built, printed and queried like
+/// anything else. Inference is not the machine's job — the driver lives in
+/// `kestrel-infer` — so running a program through the machine alone, as this
+/// crate's tests do, still answers K0505 at an `infer`.
 #[test]
-fn distributions_are_values_and_only_infer_is_missing() {
+fn distributions_are_values_and_the_machine_alone_does_not_infer() {
     // Building and printing a distribution succeeds.
     assert_eq!(out("print(Bernoulli(0.25))\n"), "Bernoulli(0.25)\n");
     assert_eq!(out("print(Normal(0.0, 1.0).mean)\n"), "0.0\n");
@@ -108,12 +109,12 @@ fn distributions_are_values_and_only_infer_is_missing() {
     assert_eq!(bad.code, codes::BAD_PARAMETER);
     assert!(bad.message.contains("σ"), "{}", bad.message);
 
-    // `infer` is what still stops the machine.
+    // `infer` is what the machine hands over rather than doing itself.
     let inference = err("model m() -> Int {\n    1\n}\nlet d = infer(Enumerate, m())\nprint(1)\n");
     assert_eq!(inference.code, codes::PROBABILISTIC);
     assert_eq!(
         inference.message,
-        "`infer` требует вывода: он появится позже"
+        "`infer` требует драйвера вывода: сама машина его не выполняет"
     );
 }
 

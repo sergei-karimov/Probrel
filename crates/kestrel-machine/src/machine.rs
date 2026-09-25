@@ -516,15 +516,17 @@ pub fn run<'p>(mut machine: Machine<'p>, fuel: &mut u64, out: &mut dyn Write) ->
     }
 }
 
-/// Runs a whole program. Plan 3 has no inference driver, so a probabilistic
-/// stop is reported as K0505; plan 4 replaces this loop without touching the
-/// machine.
+/// Runs a whole program with no inference driver: every probabilistic stop is
+/// reported as K0505. This is the machine on its own, which is what the machine's
+/// own tests exercise; the driver that answers those stops lives in
+/// `kestrel-infer`, and `kestrel run` goes through it
+/// (`kestrel_infer::run_program`).
 pub fn run_program(program: &Program, out: &mut dyn Write, fuel: u64) -> Result<(), RuntimeError> {
     let mut fuel = fuel;
     let probabilistic = |name: &str, span| {
         RuntimeError::new(
             codes::PROBABILISTIC,
-            format!("`{name}` требует вывода: он появится позже"),
+            format!("`{name}` требует драйвера вывода: сама машина его не выполняет"),
             span,
         )
     };
