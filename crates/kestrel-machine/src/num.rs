@@ -71,7 +71,14 @@ pub fn logsumexp(xs: &[f64]) -> f64 {
 }
 
 /// `log(mean(exp(xs)))` — the log evidence of importance sampling.
+///
+/// The mean of nothing is undefined, so an empty slice gives `NaN` rather than a
+/// number that would quietly pass for evidence. Callers never hit it: a strategy
+/// is validated to run at least once.
 pub fn logmeanexp(xs: &[f64]) -> f64 {
+    if xs.is_empty() {
+        return f64::NAN;
+    }
     logsumexp(xs) - (xs.len() as f64).ln()
 }
 
@@ -185,15 +192,40 @@ pub fn norm_inv(p: f64) -> f64 {
     // is already accurate to ~1e-3 even at p = 1e-300, where the plain
     // √(-2 ln p) is off by 0.12.
     let t = (-2.0 * p.ln()).sqrt();
-    let mut x = -(t - (t.ln() + 0.5 * std::f64::consts::TAU.ln()) / t);
-    // The bracket covers every p a f64 can hold: Φ(-40) is below the smallest
-    // subnormal.
-    let (mut lo, mut hi) = (-40.0, 0.0);
-    if !(x > lo && x < hi) {
-        x = 0.5 * (lo + hi);
+    let guess = -(t - (t.ln() + 0.5 * std::f64::consts::TAU.ln()) / t);
+    // The bracket goes around the guess rather than around the whole axis. Deep
+    // in the tail the density underflows and bisection is the only tool left, and
+    // bisecting (-40, 0) from there would throw the guess away — at p = 1e-315
+    // the first midpoint is -19, from which Newton crawls back by 0.05 a step and
+    // never arrives. Φ(-40) underflows to zero, so -40 still brackets every
+    // probability a f64 can hold, and Φ(0) = 0.5 > p because p < 0.5 here.
+    let mut lo = (guess - 1.0).max(-40.0);
+    for _ in 0..64 {
+        if lo <= -40.0 || norm_cdf(lo) < p {
+            break;
+        }
+        lo = (lo - 1.0).max(-40.0);
     }
+    let mut hi = (guess + 1.0).min(0.0);
+    for _ in 0..64 {
+        if hi >= 0.0 || norm_cdf(hi) > p {
+            break;
+        }
+        hi = (hi + 1.0).min(0.0);
+    }
+    let mut x = if guess > lo && guess < hi {
+        guess
+    } else {
+        0.5 * (lo + hi)
+    };
     for _ in 0..200 {
         let err = norm_cdf(x) - p;
+        // An exact hit is the answer; bisection would only walk away from it, and
+        // deep in the tail — where the density underflows and only bisection is
+        // left — few values of `p` are representable, so this case is common.
+        if err == 0.0 {
+            return x;
+        }
         if err > 0.0 {
             hi = x;
         } else {
@@ -282,6 +314,11 @@ mod tests {
         let big = [1000.0, 1000.0];
         assert!((logsumexp(&big) - (1000.0 + 2f64.ln())).abs() < 1e-12);
         assert!((logmeanexp(&[0.0, 0.0]) - 0.0).abs() < 1e-15);
+        // All weights zero: no evidence, but a definite answer.
+        assert_eq!(logmeanexp(&[f64::NEG_INFINITY; 4]), f64::NEG_INFINITY);
+        // The mean of nothing is undefined, and says so instead of returning a
+        // number that would pass for evidence.
+        assert!(logmeanexp(&[]).is_nan());
     }
 
     #[test]
@@ -339,5 +376,31 @@ mod tests {
         }
         assert_eq!(norm_inv(0.0), f64::NEG_INFINITY);
         assert_eq!(norm_inv(1.0), f64::INFINITY);
+    }
+
+    /// Below about `1e-308` the density at the answer underflows, so Newton has
+    /// nothing to work with and only bisection is left. There is no reference
+    /// table down here — subnormal probabilities are too coarse for one — so the
+    /// check is the defining relation `Φ(Φ⁻¹(p)) = p` plus monotonicity.
+    #[test]
+    fn norm_inv_survives_where_the_density_underflows() {
+        let mut previous = norm_inv(1e-300);
+        for p in [1e-310, 1e-315, 1e-320, 5e-324] {
+            let x = norm_inv(p);
+            assert!(
+                norm_pdf(x) <= f64::MIN_POSITIVE,
+                "p = {p}: the density has not underflowed, this is not the bisection path"
+            );
+            assert!(x < previous, "p = {p}: the quantile must keep falling");
+            assert!((-40.0..-37.0).contains(&x), "p = {p}: x = {x}");
+            let round = norm_cdf(x);
+            // A subnormal `p` has only a handful of significant bits, so the round
+            // trip is checked within a factor, not to the last ulp.
+            assert!(
+                round > 0.0 && (round / p).ln().abs() < 0.1,
+                "p = {p}: round trip gave {round}"
+            );
+            previous = x;
+        }
     }
 }
