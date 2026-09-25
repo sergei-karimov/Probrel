@@ -1249,24 +1249,18 @@ fn histogram(points: &[(Value<'_>, f64)], bins: usize) -> String {
     if !(lo.is_finite() && hi.is_finite()) {
         return out;
     }
-    // A span as wide as f64 overflows in `hi - lo`, and then the bin width and
-    // every `x - lo` become `inf`. Halved arithmetic keeps such a range
-    // placeable, while an ordinary one takes exactly the path it took before, so
-    // no printed bound shifts by a bit.
-    let wide = hi > lo && !(hi - lo).is_finite();
-    let step = if wide {
-        (hi / 2.0 - lo / 2.0) / bins as f64
-    } else if hi > lo {
-        (hi - lo) / bins as f64
-    } else {
-        1.0
-    };
+    // The edges are interpolated rather than stepped: `lo + step * i` overflows
+    // for a span as wide as f64, where the width itself is `inf`.
+    let edges: Vec<f64> = (0..=bins)
+        .map(|i| lerp(lo, hi, i as f64 / bins as f64))
+        .collect();
     let mut mass = vec![0.0; bins];
     for (x, w) in &xs {
-        let slot = if wide {
-            (((x / 2.0 - lo / 2.0) / step).floor() as usize).min(bins - 1)
-        } else if hi > lo {
-            (((x - lo) / step).floor() as usize).min(bins - 1)
+        // The bin is decided by the numbers that get printed — how many interior
+        // edges the point is past — so a point exactly on a boundary can never be
+        // counted in one bin and shown in another.
+        let slot = if hi > lo {
+            edges[1..bins].partition_point(|edge| *edge <= *x)
         } else {
             0
         };
@@ -1276,16 +1270,7 @@ fn histogram(points: &[(Value<'_>, f64)], bins: usize) -> String {
     // Every bin is printed, including the empty ones: skipping them would leave
     // an invisible gap and misrepresent the shape.
     for (i, m) in mass.iter().enumerate() {
-        // Interpolated for a wide range, where `lo + step * i` would overflow.
-        let (from, to) = if wide {
-            (
-                lerp(lo, hi, i as f64 / bins as f64),
-                lerp(lo, hi, (i + 1) as f64 / bins as f64),
-            )
-        } else {
-            let from = lo + step * i as f64;
-            (from, from + step)
-        };
+        let (from, to) = (edges[i], edges[i + 1]);
         let blocks = if peak > 0.0 {
             (m / peak * 20.0).round() as usize
         } else {
@@ -1707,18 +1692,48 @@ mod tests {
         );
     }
 
-    /// Sampling from a table reproduces its probabilities.
+    /// Sampling from a table reproduces its probabilities — the exact kind, whose
+    /// weights come from enumeration, and the empirical kind, whose weights are a
+    /// resampling of unequal importance weights.
     #[test]
     fn sampling_a_table_follows_its_weights() {
-        let d = Dist::exact(vec![(int(0), 0.0), (int(1), std::f64::consts::LN_2)]).unwrap();
-        let mut rng = rng();
-        let mut ones = 0;
-        for _ in 0..20_000 {
-            if matches!(d.sample(&mut rng), Value::Int(1)) {
-                ones += 1;
+        let n = 20_000;
+        // p(1) = 2/3 by construction: the weights are 1 and 2.
+        let exact = Dist::exact(vec![(int(0), 0.0), (int(1), std::f64::consts::LN_2)]).unwrap();
+        // The same two probabilities reached the other way: three particles with
+        // raw weights 2, 1 and 3, normalized at construction, so the weights of
+        // the two particles that agree are not equal either.
+        let empirical = Dist::empirical(
+            vec![
+                (int(0), (2.0_f64).ln()),
+                (int(1), 0.0),
+                (int(1), (3.0_f64).ln()),
+            ],
+            None,
+        )
+        .unwrap();
+        for (name, d) in [("exact", exact), ("empirical", empirical)] {
+            let want = d.log_prob(&int(1)).exp();
+            assert!(
+                (want - 2.0 / 3.0).abs() < 1e-12,
+                "{name}: the table itself says p(1) = {want}"
+            );
+            let mut rng = rng();
+            let mut ones = 0;
+            for _ in 0..n {
+                if matches!(d.sample(&mut rng), Value::Int(1)) {
+                    ones += 1;
+                }
             }
+            // The count of one outcome is binomial: four of its standard errors.
+            let tol = 4.0 * (want * (1.0 - want) / n as f64).sqrt();
+            close(
+                ones as f64 / n as f64,
+                want,
+                tol,
+                &format!("{name}: resampled p(1)"),
+            );
         }
-        close(ones as f64 / 20_000.0, 2.0 / 3.0, 0.02, "resampled p(1)");
     }
 
     /// Weights near the top of the f64 range are each valid; their sum is not,
