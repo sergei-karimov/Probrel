@@ -2,8 +2,8 @@
 
 mod common;
 
-use common::{err, run_with_fuel};
-use kestrel_machine::codes;
+use common::{err, out, run_with_fuel};
+use kestrel_machine::{Machine, Step, Value, codes, run};
 
 #[test]
 fn division_by_zero_and_overflow_are_k0501() {
@@ -82,32 +82,106 @@ fn the_step_limit_is_k0504() {
     assert_eq!(out, "0\n");
 }
 
-/// Everything probabilistic stops the machine, and plan 3 reports that as
-/// K0505: distributions and the inference driver arrive in plan 4.
+/// Distributions are ordinary values now: they are built, printed and queried
+/// like anything else. Only inference itself is still missing, so `infer`
+/// remains K0505 until the driver arrives.
 #[test]
-fn probabilistic_constructs_are_k0505() {
-    let distribution = err("print(Bernoulli(0.5))\n");
-    assert_eq!(distribution.code, codes::PROBABILISTIC);
+fn distributions_are_values_and_only_infer_is_missing() {
+    // Building and printing a distribution succeeds.
+    assert_eq!(out("print(Bernoulli(0.25))\n"), "Bernoulli(0.25)\n");
+    assert_eq!(out("print(Normal(0.0, 1.0).mean)\n"), "0.0\n");
     assert_eq!(
-        distribution.message,
-        "`Bernoulli` работает с распределениями: они появятся позже"
+        out("print(UniformInt(1, 6).variance)\n"),
+        "2.9166666666666665\n"
     );
-    let query = err(
-        "model m() -> Int {\n    factor(0.0)\n    1\n}\nlet d = infer(Forward(1), m())\nprint(d.mean)\n",
+    assert_eq!(out("print(Bernoulli(0.25).prob(true))\n"), "0.25\n");
+    // A query that does not apply to a built-in distribution is K0510.
+    let evidence = err("print(Normal(0.0, 1.0).log_evidence)\n");
+    assert_eq!(evidence.code, codes::NOT_APPLICABLE);
+    assert!(
+        evidence.message.contains("log_evidence") && evidence.message.contains("встроенного"),
+        "{}",
+        evidence.message
     );
-    assert_eq!(query.code, codes::PROBABILISTIC);
-    // `infer` itself stops the machine before any distribution is built.
+    // An invalid parameter is K0506 at the constructor's span.
+    let bad = err("print(Normal(0.0, 0.0))\n");
+    assert_eq!(bad.code, codes::BAD_PARAMETER);
+    assert!(bad.message.contains("σ"), "{}", bad.message);
+
+    // `infer` is what still stops the machine.
     let inference = err("model m() -> Int {\n    1\n}\nlet d = infer(Enumerate, m())\nprint(1)\n");
     assert_eq!(inference.code, codes::PROBABILISTIC);
     assert_eq!(
         inference.message,
         "`infer` требует вывода: он появится позже"
     );
-    // A model that runs `factor` outside inference stops the same way.
-    let factor = err(
-        "model m() -> Int {\n    factor(-0.5)\n    1\n}\nlet d = infer(Enumerate, m())\nprint(1)\n",
+}
+
+/// `observe` and `factor` validate their arguments in the machine, before any
+/// driver sees them (§ 4.9). The model has to be started directly: until the
+/// inference driver exists, `infer` stops the program before its model runs.
+#[test]
+fn observe_and_factor_reject_nan_and_positive_infinity() {
+    fn error_inside_model(src: &str) -> kestrel_machine::RuntimeError {
+        let program = common::compile(src);
+        let mut fuel = common::FUEL;
+        let mut sink = Vec::new();
+        // The program's own `infer` hands over the model it was given.
+        let model = match run(Machine::new(&program), &mut fuel, &mut sink) {
+            Step::Infer { model, .. } => match model {
+                Value::Model(model) => model,
+                _ => panic!("`infer` takes a model"),
+            },
+            _ => panic!("the program must reach `infer`"),
+        };
+        match run(Machine::start_model(&program, &model), &mut fuel, &mut sink) {
+            Step::Error(e) => e,
+            _ => panic!("the model was expected to fail"),
+        }
+    }
+
+    let observe = error_inside_model(
+        "model m() -> Int {\n    observe(Normal(0.0, 1.0), 0.0 / 0.0)\n    1\n}\nlet d = infer(Enumerate, m())\nprint(1)\n",
     );
-    assert_eq!(factor.code, codes::PROBABILISTIC);
+    assert_eq!(observe.code, codes::BAD_PARAMETER);
+    assert!(observe.message.contains("NaN"), "{}", observe.message);
+
+    let factor = error_inside_model(
+        "model m() -> Int {\n    factor(1.0 / 0.0)\n    1\n}\nlet d = infer(Enumerate, m())\nprint(1)\n",
+    );
+    assert_eq!(factor.code, codes::BAD_PARAMETER);
+    assert!(factor.message.contains("factor"), "{}", factor.message);
+
+    // `-inf` is how a program rejects a trace, so it must NOT be an error: the
+    // machine stops with a factor of -inf and lets the driver decide.
+    let program = common::compile(
+        "model m() -> Int {\n    condition(false)\n    1\n}\nlet d = infer(Enumerate, m())\nprint(1)\n",
+    );
+    let mut fuel = common::FUEL;
+    let mut sink = Vec::new();
+    let model = match run(Machine::new(&program), &mut fuel, &mut sink) {
+        Step::Infer {
+            model: Value::Model(model),
+            ..
+        } => model,
+        _ => panic!("the program must reach `infer`"),
+    };
+    match run(Machine::start_model(&program, &model), &mut fuel, &mut sink) {
+        Step::Factor { log_w, .. } => assert_eq!(log_w, f64::NEG_INFINITY),
+        other => panic!("expected a factor stop, got {}", step_name(&other)),
+    }
+}
+
+fn step_name(step: &Step<'_>) -> &'static str {
+    match step {
+        Step::Done(_) => "done",
+        Step::Sample { .. } => "sample",
+        Step::Observe { .. } => "observe",
+        Step::Factor { .. } => "factor",
+        Step::Infer { .. } => "infer",
+        Step::Error(_) => "error",
+        Step::OutOfFuel(_) => "out of fuel",
+    }
 }
 
 /// A program is allowed to build a model value and print it; only running the

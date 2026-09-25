@@ -163,31 +163,4 @@ impl PrimOp {
             Ess => "ess",
         }
     }
-
-    /// Whether the operation needs distributions, which arrive in plan 4.
-    pub fn needs_distributions(self) -> bool {
-        use PrimOp::*;
-        matches!(
-            self,
-            Bernoulli
-                | Categorical
-                | UniformInt
-                | Binomial
-                | Poisson
-                | Normal
-                | Uniform
-                | Beta
-                | Gamma
-                | Exponential
-                | Prob
-                | LogProb
-                | Mean
-                | Variance
-                | Quantile
-                | Table
-                | Samples
-                | LogEvidence
-                | Ess
-        )
-    }
 }

@@ -12,8 +12,23 @@ pub mod codes {
     pub const NOT_COMPARABLE: &str = "K0503";
     /// The step limit (`--fuel`) is exhausted.
     pub const OUT_OF_FUEL: &str = "K0504";
-    /// A probabilistic construct: distributions and inference arrive in plan 4.
+    /// A probabilistic construct that is still missing.
     pub const PROBABILISTIC: &str = "K0505";
+    /// An invalid parameter of a distribution or of a strategy, `NaN` in an
+    /// observation, `NaN`/`+∞` in a weight, a quantile outside `[0, 1]`.
+    pub const BAD_PARAMETER: &str = "K0506";
+    /// `Enumerate` met a `sample` of a distribution without a finite support.
+    pub const NO_SUPPORT: &str = "K0507";
+    /// `Enumerate` exceeded its path budget (`--max-paths`).
+    pub const TOO_MANY_PATHS: &str = "K0508";
+    /// Nested `infer` went deeper than the limit.
+    pub const TOO_DEEP: &str = "K0509";
+    /// The query does not apply to this kind of distribution.
+    pub const NOT_APPLICABLE: &str = "K0510";
+    /// The strategy is not implemented yet (`MH`, `SMC`).
+    pub const NO_STRATEGY: &str = "K0511";
+    /// Every execution got zero weight, so there is no posterior.
+    pub const ZERO_LIKELIHOOD: &str = "K0512";
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

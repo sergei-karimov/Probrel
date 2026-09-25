@@ -8,6 +8,7 @@ use std::rc::Rc;
 use kestrel_core::ir::{PrimOp, Program};
 use kestrel_syntax::Span;
 
+use crate::dist::{BuildError, Builtin, Dist};
 use crate::error::{RuntimeError, codes};
 use crate::value::{Value, ValueList, print_value, values_equal};
 
@@ -22,16 +23,6 @@ pub fn eval<'p>(
     out: &mut dyn Write,
 ) -> Res<'p> {
     use PrimOp::*;
-    if op.needs_distributions() {
-        return Err(RuntimeError::new(
-            codes::PROBABILISTIC,
-            format!(
-                "`{}` работает с распределениями: они появятся позже",
-                op.name()
-            ),
-            span,
-        ));
-    }
     let err = |message: &str, code: &'static str| RuntimeError::new(code, message, span);
     let overflow = || err("переполнение Int", codes::ARITHMETIC);
     match op {
@@ -167,10 +158,129 @@ pub fn eval<'p>(
             Ok(Value::Unit)
         }
 
-        // --- plan 4 ---------------------------------------------------------
-        Bernoulli | Categorical | UniformInt | Binomial | Poisson | Normal | Uniform | Beta
-        | Gamma | Exponential | Prob | LogProb | Mean | Variance | Quantile | Table | Samples
-        | LogEvidence | Ess => unreachable!("rejected above by `needs_distributions`"),
+        // --- distributions --------------------------------------------------
+        Bernoulli => dist(Builtin::bernoulli(float_of(&args[0])), span),
+        Categorical => {
+            let items = categorical_items(&args[0]);
+            dist(Builtin::categorical(&items), span)
+        }
+        UniformInt => dist(
+            Builtin::uniform_int(int_of(&args[0]), int_of(&args[1])),
+            span,
+        ),
+        Binomial => dist(
+            Builtin::binomial(int_of(&args[0]), float_of(&args[1])),
+            span,
+        ),
+        Poisson => dist(Builtin::poisson(float_of(&args[0])), span),
+        Normal => dist(
+            Builtin::normal(float_of(&args[0]), float_of(&args[1])),
+            span,
+        ),
+        Uniform => dist(
+            Builtin::uniform(float_of(&args[0]), float_of(&args[1])),
+            span,
+        ),
+        Beta => dist(Builtin::beta(float_of(&args[0]), float_of(&args[1])), span),
+        Gamma => dist(Builtin::gamma(float_of(&args[0]), float_of(&args[1])), span),
+        Exponential => dist(Builtin::exponential(float_of(&args[0])), span),
+
+        // --- queries ---------------------------------------------------------
+        Prob => float(dist_of(&args[0]).log_prob(&args[1]).exp()),
+        LogProb => float(dist_of(&args[0]).log_prob(&args[1])),
+        Mean => float(dist_of(&args[0]).mean()),
+        Variance => float(dist_of(&args[0]).variance()),
+        Quantile => {
+            let d = dist_of(&args[0]);
+            let q = float_of(&args[1]);
+            if q.is_nan() || !(0.0..=1.0).contains(&q) {
+                return Err(RuntimeError::new(
+                    codes::BAD_PARAMETER,
+                    format!("`quantile` ожидает вероятность в [0, 1], а не {q}"),
+                    span,
+                ));
+            }
+            match d.quantile(q) {
+                Some(x) => float(x),
+                None => Err(not_applicable("quantile", d, span)),
+            }
+        }
+        Table => {
+            let d = dist_of(&args[0]);
+            match d.table() {
+                Some(Ok(table)) => Ok(pairs(table)),
+                // A table has to compare its values in order to aggregate them.
+                Some(Err(message)) => Err(RuntimeError::new(codes::NOT_COMPARABLE, message, span)),
+                None => Err(not_applicable("table", d, span)),
+            }
+        }
+        Samples => {
+            let d = dist_of(&args[0]);
+            match d.samples() {
+                Some(points) => Ok(pairs(points)),
+                None => Err(not_applicable("samples", d, span)),
+            }
+        }
+        LogEvidence => {
+            let d = dist_of(&args[0]);
+            match d.log_evidence() {
+                Some(z) => float(z),
+                None => Err(not_applicable("log_evidence", d, span)),
+            }
+        }
+        Ess => {
+            let d = dist_of(&args[0]);
+            match d.ess() {
+                Some(n) => float(n),
+                None => Err(not_applicable("ess", d, span)),
+            }
+        }
+    }
+}
+
+/// Wraps a freshly built distribution, turning an invalid parameter into K0506
+/// with the span of the constructor call.
+fn dist<'p>(built: Result<Builtin<'p>, BuildError>, span: Span) -> Res<'p> {
+    match built {
+        Ok(b) => Ok(Value::Dist(Rc::new(Dist::Builtin(b)))),
+        Err(message) => Err(RuntimeError::new(codes::BAD_PARAMETER, message, span)),
+    }
+}
+
+/// K0510 names both the query and the kind of distribution it was asked of.
+fn not_applicable(query: &str, d: &Dist<'_>, span: Span) -> RuntimeError {
+    RuntimeError::new(
+        codes::NOT_APPLICABLE,
+        format!("`{query}` не определён для {} распределения", d.kind()),
+        span,
+    )
+}
+
+/// `List<(T, Float)>` as the pairs `Categorical` expects.
+fn categorical_items<'p>(v: &Value<'p>) -> Vec<(Value<'p>, f64)> {
+    list_of(v)
+        .iter()
+        .map(|item| match item {
+            Value::Tuple(fields) => (fields[0].clone(), float_of(&fields[1])),
+            _ => unreachable!("the type checker guarantees a list of pairs"),
+        })
+        .collect()
+}
+
+/// Value–number pairs as the `List<(T, Float)>` the language sees.
+fn pairs<'p>(points: Vec<(Value<'p>, f64)>) -> Value<'p> {
+    Value::List(
+        points
+            .into_iter()
+            .map(|(v, p)| Value::Tuple(Rc::from([v, Value::Float(p)])))
+            .collect(),
+    )
+}
+
+fn dist_of<'a, 'p>(v: &'a Value<'p>) -> &'a Dist<'p> {
+    match v {
+        Value::Dist(d) => d,
+        _ => unreachable!("the type checker guarantees a Dist"),
     }
 }
 
@@ -223,6 +333,8 @@ fn list_of<'a, 'p>(v: &'a Value<'p>) -> &'a ValueList<'p> {
 
 #[cfg(test)]
 mod tests {
+    use std::rc::Rc;
+
     use kestrel_core::ir::{Atom, EnumInfo, Expr, Program, Tag, VariantInfo};
     use kestrel_syntax::ast::Lit;
 
@@ -357,14 +469,109 @@ mod tests {
         assert_eq!(String::from_utf8(sink).expect("UTF-8"), "Call(3)\n");
     }
 
-    /// Everything that needs a distribution is K0505 until plan 4.
+    /// Constructors now build distributions, and a bad parameter is K0506 with
+    /// the span of the call.
     #[test]
-    fn distributions_are_not_here_yet() {
+    fn constructors_build_distributions_or_report_k0506() {
+        // σ = 0.1 puts the density at the mean above one, which is exactly the
+        // case that proves `log_prob` may be positive: it is a log density, not a
+        // log probability.
+        let d = call(PrimOp::Normal, &[Value::Float(0.0), Value::Float(0.1)]).expect("valid");
+        match &d {
+            Value::Dist(_) => {}
+            other => panic!("expected a distribution, got {}", other.kind_name()),
+        }
+        let at_mean = call(PrimOp::LogProb, &[d.clone(), Value::Float(0.0)]).expect("log_prob");
+        match at_mean {
+            Value::Float(x) => assert!(x > 0.0, "log density at the mean is positive: {x}"),
+            other => panic!("expected a Float, got {}", other.kind_name()),
+        }
         assert_eq!(
-            code(PrimOp::Bernoulli, &[Value::Float(0.5)]),
-            codes::PROBABILISTIC
+            code(PrimOp::Normal, &[Value::Float(0.0), Value::Float(0.0)]),
+            codes::BAD_PARAMETER,
+            "σ must be positive"
         );
-        assert_eq!(code(PrimOp::Mean, &[Value::Unit]), codes::PROBABILISTIC);
-        assert!(!PrimOp::Len.needs_distributions());
+        assert_eq!(
+            code(PrimOp::Poisson, &[Value::Float(f64::NAN)]),
+            codes::BAD_PARAMETER
+        );
+        assert_eq!(
+            code(PrimOp::Bernoulli, &[Value::Float(f64::INFINITY)]),
+            codes::BAD_PARAMETER
+        );
+        // `Categorical` takes the list of pairs the language builds.
+        let items = list([
+            Value::Tuple(Rc::from([Value::Int(1), Value::Float(1.0)])),
+            Value::Tuple(Rc::from([Value::Int(2), Value::Float(3.0)])),
+        ]);
+        let categorical = call(PrimOp::Categorical, &[items]).expect("valid");
+        match call(PrimOp::Prob, &[categorical, Value::Int(2)]).expect("prob") {
+            Value::Float(p) => assert!((p - 0.75).abs() < 1e-12, "p(2) = {p}"),
+            other => panic!("expected a Float, got {}", other.kind_name()),
+        }
+    }
+
+    /// A query that does not apply to this kind of distribution is K0510, and
+    /// the message names both the query and the kind.
+    #[test]
+    fn inapplicable_queries_report_k0510() {
+        let normal = call(PrimOp::Normal, &[Value::Float(0.0), Value::Float(1.0)]).expect("valid");
+        for query in [PrimOp::LogEvidence, PrimOp::Ess, PrimOp::Samples] {
+            let error = call(query, std::slice::from_ref(&normal)).expect_err("not applicable");
+            assert_eq!(error.code, codes::NOT_APPLICABLE, "{}", query.name());
+            assert!(
+                error.message.contains(query.name()) && error.message.contains("встроенного"),
+                "{}",
+                error.message
+            );
+        }
+        // `table` needs a finite support, which a normal distribution has not.
+        assert_eq!(
+            code(PrimOp::Table, std::slice::from_ref(&normal)),
+            codes::NOT_APPLICABLE
+        );
+        // Beta and Gamma quantiles are the two v0.1 leaves out.
+        let beta = call(PrimOp::Beta, &[Value::Float(2.0), Value::Float(3.0)]).expect("valid");
+        assert_eq!(
+            code(PrimOp::Quantile, &[beta, Value::Float(0.5)]),
+            codes::NOT_APPLICABLE
+        );
+        // A probability outside [0, 1] is a bad argument, not an inapplicable one.
+        assert_eq!(
+            code(PrimOp::Quantile, &[normal, Value::Float(1.5)]),
+            codes::BAD_PARAMETER
+        );
+    }
+
+    /// The queries that do apply return what the language expects.
+    #[test]
+    fn applicable_queries_answer() {
+        let die = call(PrimOp::UniformInt, &[Value::Int(1), Value::Int(6)]).expect("valid");
+        match call(PrimOp::Mean, std::slice::from_ref(&die)).expect("mean") {
+            Value::Float(x) => assert!((x - 3.5).abs() < 1e-12, "mean = {x}"),
+            other => panic!("expected a Float, got {}", other.kind_name()),
+        }
+        match call(PrimOp::Quantile, &[die.clone(), Value::Float(0.5)]).expect("quantile") {
+            Value::Float(x) => assert!((x - 3.0).abs() < 1e-12, "median = {x}"),
+            other => panic!("expected a Float, got {}", other.kind_name()),
+        }
+        // `table` of a finite support is a list of value–probability pairs.
+        match call(PrimOp::Table, &[die]).expect("table") {
+            Value::List(items) => {
+                assert_eq!(items.len(), 6);
+                let total: f64 = items
+                    .iter()
+                    .map(|item| match item {
+                        Value::Tuple(fields) => match fields[1] {
+                            Value::Float(p) => p,
+                            _ => panic!("the second field is a probability"),
+                        },
+                        _ => panic!("pairs"),
+                    })
+                    .sum();
+                assert!((total - 1.0).abs() < 1e-12, "probabilities sum to {total}");
+            }
+            other => panic!("expected a list, got {}", other.kind_name()),
+        }
     }
 }

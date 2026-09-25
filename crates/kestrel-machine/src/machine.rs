@@ -290,6 +290,17 @@ impl<'p> Machine<'p> {
             CompKind::Observe(d, v, site) => {
                 let dist = self.atom(d);
                 let value = self.atom(v);
+                // § 4.9: `NaN` in an observation is an error, while `±∞` is just
+                // a value outside the support and leaves that to `log_prob`.
+                if let Value::Float(x) = &value {
+                    if x.is_nan() {
+                        return Some(Step::Error(RuntimeError::new(
+                            codes::BAD_PARAMETER,
+                            "`observe` получил `NaN` вместо наблюдения",
+                            c.span,
+                        )));
+                    }
+                }
                 let (addr, next) = self.addr.choice(*site);
                 self.addr = next;
                 Some(Step::Observe {
@@ -304,6 +315,15 @@ impl<'p> Machine<'p> {
                     Value::Float(x) => x,
                     _ => unreachable!("`factor` takes a Float"),
                 };
+                // § 4.9: `NaN` and `+∞` are errors; `-∞` is how a program rejects
+                // a trace, and `condition(false)` relies on it.
+                if log_w.is_nan() || log_w == f64::INFINITY {
+                    return Some(Step::Error(RuntimeError::new(
+                        codes::BAD_PARAMETER,
+                        format!("`factor` получил недопустимый вес {log_w}"),
+                        c.span,
+                    )));
+                }
                 Some(Step::Factor {
                     log_w,
                     k: self.resume(),

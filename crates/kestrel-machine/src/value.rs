@@ -9,6 +9,7 @@ use std::rc::Rc;
 
 use kestrel_core::ir::{GlobalId, Lam, PrimOp, Program, Tag};
 
+use crate::dist::{Dist, print_dist};
 use crate::list::List;
 
 pub type Env<'p> = List<Value<'p>>;
@@ -31,6 +32,8 @@ pub enum Value<'p> {
     CtorFn(Tag, u32),
     /// A model call that has not been run: `infer` takes it from here.
     Model(Rc<ModelValue<'p>>),
+    /// A distribution: either built-in or the result of `infer`.
+    Dist(Rc<Dist<'p>>),
 }
 
 pub struct Closure<'p> {
@@ -63,6 +66,7 @@ impl<'p> Value<'p> {
             Value::Ctor(..) => "значение enum",
             Value::Closure(_) | Value::Builtin(_) | Value::CtorFn(..) => "функция",
             Value::Model(_) => "модель",
+            Value::Dist(_) => "распределение",
         }
     }
 
@@ -71,7 +75,11 @@ impl<'p> Value<'p> {
     pub fn comparable(&self) -> bool {
         !matches!(
             self,
-            Value::Closure(_) | Value::Builtin(_) | Value::CtorFn(..) | Value::Model(_)
+            Value::Closure(_)
+                | Value::Builtin(_)
+                | Value::CtorFn(..)
+                | Value::Model(_)
+                | Value::Dist(_)
         )
     }
 }
@@ -97,6 +105,7 @@ impl fmt::Debug for Value<'_> {
                 write!(f, "ctor enum{}.{}/{arity}", tag.enum_id, tag.variant)
             }
             Value::Model(m) => write!(f, "model @{}", m.global),
+            Value::Dist(_) => f.write_str("dist"),
         }
     }
 }
@@ -123,7 +132,11 @@ pub fn compare_values(a: &Value<'_>, b: &Value<'_>) -> Option<Ordering> {
         Value::Tuple(_) => 5,
         Value::List(_) => 6,
         Value::Ctor(..) => 7,
-        Value::Closure(_) | Value::Builtin(_) | Value::CtorFn(..) | Value::Model(_) => 8,
+        Value::Closure(_)
+        | Value::Builtin(_)
+        | Value::CtorFn(..)
+        | Value::Model(_)
+        | Value::Dist(_) => 8,
     };
     match rank(a).cmp(&rank(b)) {
         Ordering::Equal => {}
@@ -254,6 +267,9 @@ fn write_value(v: &Value<'_>, p: &Program, out: &mut String) {
         }
         Value::Closure(_) | Value::Builtin(_) | Value::CtorFn(..) => out.push_str("<функция>"),
         Value::Model(_) => out.push_str("<модель>"),
+        // A distribution is what the user wants to look at, so it prints in full
+        // (plan-4 spec § 7) rather than as a placeholder.
+        Value::Dist(d) => out.push_str(print_dist(d, p).trim_end()),
     }
 }
 
