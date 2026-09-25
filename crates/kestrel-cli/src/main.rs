@@ -4,7 +4,7 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use kestrel_core::{lower, program_to_text};
-use kestrel_machine::run_program;
+use kestrel_infer::{Limits, run_program};
 use kestrel_syntax::{Diagnostic, TokenKind, lex, parse, program_to_sexpr};
 use kestrel_types::{check, hir, hir_print};
 
@@ -15,6 +15,12 @@ const EXIT_USAGE: u8 = 64;
 
 /// Default step limit of `run` (spec § 8).
 const DEFAULT_FUEL: u64 = 100_000_000;
+
+/// Default limit on the paths `Enumerate` may complete (spec § 7.6).
+const DEFAULT_MAX_PATHS: u64 = 1_000_000;
+
+/// How deeply `infer` may nest (spec § 7.6).
+const MAX_DEPTH: u32 = 16;
 
 #[derive(Parser)]
 #[command(
@@ -34,9 +40,15 @@ enum Command {
     /// Выполнить программу.
     Run {
         file: PathBuf,
-        /// Предел числа шагов машины.
+        /// Предел числа шагов машины на одно выполнение.
         #[arg(long, default_value_t = DEFAULT_FUEL)]
         fuel: u64,
+        /// Seed генератора: один и тот же seed даёт тот же вывод.
+        #[arg(long, default_value_t = 0)]
+        seed: u64,
+        /// Предел числа путей, которые перебирает `Enumerate`.
+        #[arg(long, default_value_t = DEFAULT_MAX_PATHS)]
+        max_paths: u64,
     },
     /// Показать промежуточное представление.
     Dump {
@@ -109,7 +121,12 @@ fn main() -> ExitCode {
             }
             report(name, src, &diags)
         }),
-        Command::Run { file, fuel } => with_source(&file, |name, src| {
+        Command::Run {
+            file,
+            fuel,
+            seed,
+            max_paths,
+        } => with_source(&file, |name, src| {
             let (hir, diags) = parse_and_check(src);
             let Some(hir) = hir else {
                 return report(name, src, &diags);
@@ -117,8 +134,13 @@ fn main() -> ExitCode {
             // Warnings are printed before the program runs.
             print_diags(name, src, &diags);
             let program = lower(&hir);
+            let limits = Limits {
+                fuel,
+                max_paths,
+                max_depth: MAX_DEPTH,
+            };
             let mut stdout = std::io::stdout().lock();
-            match run_program(&program, &mut stdout, fuel) {
+            match run_program(&program, &mut stdout, &limits, seed) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => {
                     drop(stdout);

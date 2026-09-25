@@ -340,3 +340,84 @@ fn dump_core_prints_nothing_on_type_errors() {
     assert_eq!(out.status.code(), Some(1));
     assert!(out.stdout.is_empty());
 }
+
+#[test]
+fn run_is_reproducible_and_seed_changes_the_answer() {
+    let path = source_file(
+        "seeded.ksr",
+        "model noisy() -> Float {\n    sample(Normal(0.0, 1.0))\n}\nprint(infer(Importance(500), noisy()).mean)\n",
+    );
+    let file = path.to_str().unwrap();
+    let first = kestrel(&["run", file]);
+    assert_eq!(
+        first.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let again = kestrel(&["run", file]);
+    assert_eq!(first.stdout, again.stdout, "the default seed is fixed");
+    let explicit = kestrel(&["run", file, "--seed", "0"]);
+    assert_eq!(first.stdout, explicit.stdout, "--seed 0 is the default");
+    let other = kestrel(&["run", file, "--seed", "12345"]);
+    assert_eq!(other.status.code(), Some(0));
+    assert_ne!(first.stdout, other.stdout, "another seed, another answer");
+}
+
+#[test]
+fn run_respects_the_path_budget() {
+    let path = source_file(
+        "paths.ksr",
+        "model dice() -> Int {\n    let a = sample(UniformInt(1, 6))\n    let b = sample(UniformInt(1, 6))\n    a + b\n}\nprint(infer(Enumerate, dice()).mean)\n",
+    );
+    let file = path.to_str().unwrap();
+    let tight = kestrel(&["run", file, "--max-paths", "10"]);
+    assert_eq!(tight.status.code(), Some(2));
+    let stderr = String::from_utf8(tight.stderr).unwrap();
+    assert!(stderr.contains("[K0508]"), "{stderr}");
+    // The default budget is ample. The mean of two dice is 7; the printed value
+    // carries the rounding of summing thirty-six weighted terms, so it is
+    // compared as a number rather than as text.
+    let ok = kestrel(&["run", file]);
+    assert_eq!(ok.status.code(), Some(0));
+    let printed = String::from_utf8(ok.stdout).unwrap();
+    let mean: f64 = printed.trim().parse().expect("a number");
+    assert!((mean - 7.0).abs() < 1e-12, "mean of two dice is {printed}");
+}
+
+#[test]
+fn run_rejects_bad_values_for_the_new_flags() {
+    assert_eq!(
+        kestrel(&["run", "x.ksr", "--seed", "позже"]).status.code(),
+        Some(64)
+    );
+    assert_eq!(
+        kestrel(&["run", "x.ksr", "--max-paths", "-1"])
+            .status
+            .code(),
+        Some(64)
+    );
+}
+
+#[test]
+fn run_prints_an_inferred_distribution() {
+    let path = source_file(
+        "posterior.ksr",
+        "model coin() -> Bool {\n    let flip = sample(Bernoulli(0.25))\n    observe(Bernoulli(0.9), flip)\n    flip\n}\nprint(infer(Enumerate, coin()))\n",
+    );
+    let out = kestrel(&["run", path.to_str().unwrap()]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = String::from_utf8(out.stdout).unwrap();
+    // P(true) = 0.25·0.9 / (0.25·0.9 + 0.75·0.1) = 0.75.
+    assert!(
+        text.starts_with("точное распределение: 2 значений, log Z = "),
+        "{text}"
+    );
+    assert!(text.contains("true   0.7500"), "{text}");
+    assert!(text.contains("false  0.2500"), "{text}");
+}

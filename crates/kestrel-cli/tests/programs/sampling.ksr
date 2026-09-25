@@ -1,0 +1,16 @@
+// Сэмплирующие стратегии при сеeде по умолчанию: вывод воспроизводим.
+model biased(bias: Float) -> Bool {
+    sample(Bernoulli(bias))
+}
+
+model conditioned(bias: Float) -> Bool {
+    let flip = sample(Bernoulli(bias))
+    observe(Bernoulli(0.9), flip)
+    flip
+}
+
+let prior = infer(Forward(2000), biased(0.25))
+print(prior.prob(true))
+let posterior = infer(Importance(2000), conditioned(0.25))
+print(posterior.prob(true))
+print(posterior.log_evidence)

@@ -209,6 +209,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "kestrel-core",
+ "kestrel-infer",
  "kestrel-machine",
  "kestrel-syntax",
  "kestrel-types",

@@ -1,0 +1,11 @@
+// Ошибка выполнения: MH появится в следующей версии (K0511).
+model coin(flips: List<Bool>) -> Float {
+    let p = sample(Beta(1.0, 1.0))
+    for f in flips {
+        observe(Bernoulli(p), f)
+    }
+    p
+}
+
+let d = infer(MH(1000, 100), coin([true, false, true]))
+print(d.mean)

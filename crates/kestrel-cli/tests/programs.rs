@@ -105,10 +105,10 @@ fn every_golden_program_checks_and_lowers() {
     }
 }
 
-/// The showcase in `examples/` belongs to plan 4: every example lowers to Core,
-/// and running it stops at a probabilistic construct (K0505).
+/// The showcase in `examples/`: three of the five run now, and the two that ask
+/// for `MH` or `SMC` stop with K0511 until plan 5.
 #[test]
-fn every_example_lowers_and_stops_at_a_probabilistic_construct() {
+fn every_example_runs_or_names_the_missing_strategy() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
     let mut examples: Vec<PathBuf> = std::fs::read_dir(dir)
         .expect("read examples")
@@ -117,18 +117,33 @@ fn every_example_lowers_and_stops_at_a_probabilistic_construct() {
         .collect();
     examples.sort();
     assert_eq!(examples.len(), 5, "the showcase has five programs");
+    // `coin` asks for MH, `surveillance_hmm` for SMC.
+    let awaiting_plan_5 = ["coin.ksr", "surveillance_hmm.ksr"];
     for path in examples {
+        let name = path
+            .file_name()
+            .expect("file name")
+            .to_string_lossy()
+            .to_string();
         let file = path.to_str().expect("utf-8 path");
         let dumped = kestrel(&["dump", file, "--stage", "core"]);
         assert_eq!(
             dumped.status.code(),
             Some(0),
-            "{}",
+            "{name}: {}",
             String::from_utf8_lossy(&dumped.stderr)
         );
         let run = kestrel(&["run", file]);
-        assert_eq!(run.status.code(), Some(2), "{file}");
         let stderr = String::from_utf8(run.stderr).expect("diagnostics are UTF-8");
-        assert!(stderr.contains("K0505"), "{file}: {stderr}");
+        if awaiting_plan_5.contains(&name.as_str()) {
+            assert_eq!(run.status.code(), Some(2), "{name}: {stderr}");
+            assert!(stderr.contains("K0511"), "{name}: {stderr}");
+        } else {
+            assert_eq!(run.status.code(), Some(0), "{name}: {stderr}");
+            assert!(
+                !String::from_utf8_lossy(&run.stdout).is_empty(),
+                "{name} printed nothing"
+            );
+        }
     }
 }

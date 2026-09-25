@@ -13,4 +13,5 @@ kestrel-syntax.workspace = true
 kestrel-types.workspace = true
 kestrel-core.workspace = true
 kestrel-machine.workspace = true
+kestrel-infer.workspace = true
 clap.workspace = true
