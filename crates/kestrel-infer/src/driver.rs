@@ -295,7 +295,10 @@ impl<'p> Driver<'p, '_, '_> {
         depth: u32,
         span: Span,
     ) -> Result<Rc<Dist<'p>>, RuntimeError> {
-        if depth + 1 > self.limits.max_depth {
+        // Compared before incrementing, and saturating below: `depth + 1` would
+        // overflow for a depth near `u32::MAX`, panicking in debug and wrapping
+        // past the limit in release — the one way K0509 could be bypassed.
+        if depth >= self.limits.max_depth {
             return Err(RuntimeError::new(
                 codes::TOO_DEEP,
                 format!(
@@ -307,7 +310,7 @@ impl<'p> Driver<'p, '_, '_> {
         }
         let strategy = crate::decode_strategy(self.program, strategy, span)?;
         let seed = infer_seed(context, addr);
-        self.dispatch(strategy, model, seed, depth + 1, span)
+        self.dispatch(strategy, model, seed, depth.saturating_add(1), span)
     }
 }
 

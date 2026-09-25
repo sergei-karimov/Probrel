@@ -170,9 +170,20 @@ print(prior.ess)
 "
     );
     let values = numbers(&out(&src));
-    close(values[0], 1.0 / 3.0, 0.02, "prior P(0.75)");
-    close(values[1], 0.5, 0.02, "prior mean");
-    close(values[2], 20000.0, 1.0, "equal weights, so ESS = n");
+    let ess = values[2];
+    close(ess, 20000.0, 1.0, "equal weights, so ESS = n");
+    // Four standard errors at that ESS, from the prior itself: it is uniform over
+    // three values, so P(0.75) = 1/3 and the mean has variance
+    // (0.25² + 0.5² + 0.75²)/3 − 0.5².
+    let p = 1.0 / 3.0;
+    close(
+        values[0],
+        p,
+        4.0 * (p * (1.0 - p) / ess).sqrt(),
+        "prior P(0.75)",
+    );
+    let var = (0.0625 + 0.25 + 0.5625) / 3.0 - 0.25;
+    close(values[1], 0.5, 4.0 * (var / ess).sqrt(), "prior mean");
     // Forward reports no evidence at all.
     let evidence = err(&format!(
         "{COIN}\

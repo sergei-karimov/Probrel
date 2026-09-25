@@ -2,9 +2,10 @@
 
 mod common;
 
-use common::{close, err, numbers, out, out_seeded, run_with};
+use common::{close, compile, err, numbers, out, out_seeded, run_with};
 use kestrel_infer::{Limits, infer_seed, program_seed};
-use kestrel_machine::{Addr, codes};
+use kestrel_machine::{Addr, Machine, Step, Value, codes, run};
+use kestrel_syntax::Span;
 use siphasher::sip::SipHasher13;
 
 /// Two independent judgements, each an exact posterior, combined by an outer
@@ -62,11 +63,69 @@ fn nested_inference_under_a_sampling_strategy() {
 let d = infer(Importance(4000), team(4, 9))
 print(d.mean)
 print(d.prob(1))
+print(d.ess)
 "
     );
     let values = numbers(&out(&src));
-    close(values[0], 0.767166899154295, 0.05, "mean");
-    close(values[1], 0.7353913134306811, 0.05, "P(exactly one)");
+    let ess = values[2];
+    // Four standard errors at the ESS this run reports, with the spread taken
+    // from the exact posterior above: the answer is the sum of two indicators, so
+    // its variance is P(1) + 4·P(2) − mean².
+    let (mean, p1, p2) = (0.767166899154295, 0.7353913134306811, 0.015887792861806985);
+    let var = p1 + 4.0 * p2 - mean * mean;
+    close(values[0], mean, 4.0 * (var / ess).sqrt(), "mean");
+    close(
+        values[1],
+        p1,
+        4.0 * (p1 * (1.0 - p1) / ess).sqrt(),
+        "P(exactly one)",
+    );
+}
+
+/// The depth limit is a comparison, not an addition. No program can nest deep
+/// enough to overflow a `u32`, but the public `infer` takes the depth from its
+/// caller, and `depth + 1` panicked there in debug and wrapped past the limit in
+/// release — the one way K0509 could be bypassed.
+#[test]
+fn an_absurd_depth_is_k0509_rather_than_an_overflow() {
+    let src = "\
+model chain(k: Int) -> Int {
+    if k == 0 {
+        0
+    } else {
+        sample(infer(Enumerate, chain(k - 1)))
+    }
+}
+let d = infer(Enumerate, chain(1))
+print(d.mean)
+";
+    let program = compile(src);
+    let mut sink = Vec::new();
+    let mut fuel = 1_000_000u64;
+    // The machine stops at the outer `infer` and hands over its strategy, its model
+    // and its address; that is exactly what the public entry point takes.
+    let (strategy, model, addr) = match run(Machine::new(&program), &mut fuel, &mut sink) {
+        Step::Infer {
+            strategy,
+            model: Value::Model(model),
+            addr,
+            ..
+        } => (strategy, model, addr),
+        _ => panic!("the program must reach `infer`"),
+    };
+    let error = kestrel_infer::infer(
+        &program,
+        &strategy,
+        &model,
+        &program_seed(0),
+        &addr,
+        u32::MAX,
+        &Limits::default(),
+        Span::new(0, 1),
+        &mut sink,
+    )
+    .expect_err("a depth of u32::MAX is past every limit");
+    assert_eq!(error.code, codes::TOO_DEEP);
 }
 
 /// Nesting is bounded: sixteen levels are allowed, the seventeenth is K0509.
