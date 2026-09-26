@@ -411,8 +411,8 @@ pub fn ks_p_value(d: f64, n: usize) -> f64 {
 ///
 /// A chain that never moved has zero variance and gets `1`: one point, repeated.
 /// Reaching the lag limit only shows that every pair evaluated up to it was
-/// positive, not that the next one would be too; if positive autocorrelation
-/// does persist past the cap, the truncation understates `Σρ` and biases the
+/// positive, not that the next one would be too; if positive pair totals
+/// persist past the cap, the truncation understates `Σρ` and biases the
 /// estimate upward, so a chain that hits the cap may be mixing worse than the
 /// number returned suggests.
 pub fn chain_ess(xs: &[f64]) -> f64 {
@@ -435,8 +435,10 @@ pub fn chain_ess(xs: &[f64]) -> f64 {
     if g0 <= 0.0 {
         return 1.0;
     }
-    // Lags beyond a quarter of the chain are estimated from a quarter of the
-    // data, and 2000 of them already cost `n · 2000` multiplications.
+    // At large lags the true autocorrelation is near zero while the
+    // estimator's error is not, so further terms add noise rather than
+    // information; running to `n` lags would also cost O(n²), where 2000
+    // already cost `n · 2000` multiplications.
     let lag_max = (n / 4).min(2000);
     let mut sum = 0.0;
     let mut t = 1;
@@ -876,15 +878,20 @@ mod tests {
     /// Separately, `chain_ess(&chain)` itself is checked against the ESS this
     /// test's own capped sum gives by the same formula `chain_ess` uses,
     /// `n / (1 + 2·capped_sum/γ(0))` clamped to `[1, n]` — this is what ties
-    /// the implementation to the reference, and it is strictly stronger than
-    /// the inversion it replaces: a wrong `γ(0)` (or any other arithmetic
-    /// slip) inside `chain_ess` now fails *this* comparison directly, instead
-    /// of a chance of being absorbed by the inversion. Measured on this
-    /// chain, the two sides came back bit-identical (both are the same
-    /// computation, transcribed twice); the tolerance below, a relative
-    /// `1e-9`, is far looser than that measurement, to allow for the
-    /// possibility that a future change reorders the arithmetic slightly
-    /// without being a bug.
+    /// the implementation to the reference. What that pins is the ratio
+    /// `Σρ/γ(0)`, which is exactly what the ESS formula depends on: a `γ(0)`
+    /// wrong *relative* to the `γ(t)` changes that ratio and fails this
+    /// assertion — that is the only way a wrong `γ(0)` can change an ESS in
+    /// the first place. A uniform rescaling of every autocovariance, `γ(0)`
+    /// included, leaves `Σρ/γ(0)` and so every ESS unchanged; such an
+    /// implementation is not wrong, and this assertion does not, and should
+    /// not, tell it apart from the reference. Measured on this chain across
+    /// the three seeds below, the two sides came back bit-identical (both
+    /// accumulate the same sums in the same order here, though neither side
+    /// promises to keep doing so); the tolerance below, a relative `1e-12`,
+    /// is comfortably above that measured zero, to allow for the possibility
+    /// that a future change reorders the arithmetic slightly without being a
+    /// bug.
     #[test]
     fn chain_ess_is_bounded_below_by_the_uncapped_walk_when_the_cap_binds() {
         use rand_chacha::ChaCha20Rng;
@@ -978,7 +985,7 @@ mod tests {
             // test's own capped estimate, computed independently above.
             let got = chain_ess(&chain);
             assert!(
-                (got - capped_ess).abs() <= 1e-9 * capped_ess,
+                (got - capped_ess).abs() <= 1e-12 * capped_ess,
                 "seed {seed}: chain_ess(&chain) = {got}, this test's own \
                  capped estimate from the same chain is {capped_ess}"
             );
