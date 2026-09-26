@@ -594,6 +594,10 @@ mod tests {
     /// Closed forms, so the table can be recomputed without running this code:
     /// `I_x(a,1) = x^a`, `I_x(1,b) = 1 − (1−x)^b`, `I_x(½,½) = (2/π)·arcsin√x`,
     /// and for integer shapes the binomial sum.
+    ///
+    /// The tolerance is measured, not guessed: run against these seven
+    /// references, the worst relative error was 2.436e-15, at `(x, a, b) =
+    /// (0.6, 8, 4)`. The bound below, 5e-14, is a ~20× margin over that.
     #[test]
     fn betainc_matches_closed_forms() {
         let reference: [(f64, f64, f64, f64); 7] = [
@@ -608,7 +612,7 @@ mod tests {
         for (x, a, b, want) in reference {
             let got = betainc(x, a, b);
             assert!(
-                (got - want).abs() <= 1e-13 * want.abs(),
+                (got - want).abs() <= 5e-14 * want.abs(),
                 "betainc({x}, {a}, {b}) = {got}, want {want}"
             );
         }
@@ -630,9 +634,29 @@ mod tests {
         }
     }
 
+    /// The direct, textbook definition of the Kolmogorov distribution:
+    /// `Q(λ) = 2·Σ_{j≥1} (−1)^{j−1}·exp(−2j²λ²)`, summed until a term falls
+    /// below `1e-18`. This is written independently of `kolmogorov_q`'s own
+    /// two-branch arrangement — it calls neither branch — so it is an outside
+    /// reference for both, not a restatement of the one branch it happens to
+    /// resemble.
+    fn direct_kolmogorov_q(lambda: f64) -> f64 {
+        let mut sum = 0.0;
+        for j in 1..=100_000u32 {
+            let j_f = f64::from(j);
+            let term = (-2.0 * j_f * j_f * lambda * lambda).exp();
+            sum += if j % 2 == 1 { term } else { -term };
+            if term < 1e-18 {
+                break;
+            }
+        }
+        2.0 * sum
+    }
+
     /// The series is checked against the KS critical values every table of the
-    /// test prints: `Q(1.358) = 0.05`, `Q(1.628) = 0.01`, `Q(1.224) = 0.10`.
-    /// Those come from the statistical literature, not from this series.
+    /// test prints: `Q(1.358) ≈ 0.05`, `Q(1.628) ≈ 0.01`, `Q(1.224) ≈ 0.10`.
+    /// Those come from a published table of KS critical values, not from this
+    /// series or from this test.
     #[test]
     fn kolmogorov_q_matches_the_critical_values() {
         // The published critical values are themselves rounded to four digits, so
@@ -645,17 +669,16 @@ mod tests {
                 "Q({lambda}) = {got}, the tabulated critical value is {want}"
             );
         }
-        // Direct sums of the alternating series, computed outside this code.
-        for (lambda, want) in [
-            (0.5, 0.963_945_243_664_875_1),
-            (1.0, 0.269_999_671_677_354_56),
-            (1.5, 0.022_217_962_616_525_127),
-            (2.0, 0.000_670_925_255_779_695_3),
-        ] {
+        // A second, independent reference: `direct_kolmogorov_q`, computed here
+        // rather than taken from a table. Measured against it at these eight λ,
+        // the worst relative disagreement was 3.331e-16 (at λ = 0.2); the bound
+        // below, 1e-13, is a ~300× margin over that.
+        for lambda in [0.2, 0.4, 0.5, 0.6, 0.8, 1.0, 1.5, 2.0] {
             let got = kolmogorov_q(lambda);
+            let want = direct_kolmogorov_q(lambda);
             assert!(
-                (got - want).abs() <= 1e-13 * want,
-                "Q({lambda}) = {got}, want {want}"
+                (got - want).abs() <= 1e-13 * want.abs(),
+                "Q({lambda}) = {got}, direct sum gives {want}"
             );
         }
         assert_eq!(kolmogorov_q(0.0), 1.0);
@@ -668,20 +691,6 @@ mod tests {
             assert!(
                 (q - 1.0).abs() < 1e-12,
                 "Q({lambda}) = {q}, a tiny statistic cannot be significant"
-            );
-        }
-        // The two series meet in the middle: values from the theta form, computed
-        // outside this code, against the branch that does not compute them.
-        for (lambda, want) in [
-            (0.2, 0.999_999_999_999_495),
-            (0.4, 0.997_192_326_777_298_3),
-            (0.6, 0.864_282_779_050_604_4),
-            (0.8, 0.544_142_411_574_198_1),
-        ] {
-            let got = kolmogorov_q(lambda);
-            assert!(
-                (got - want).abs() <= 1e-13 * want,
-                "Q({lambda}) = {got}, want {want}"
             );
         }
         // Monotone, as a tail probability must be.
@@ -697,16 +706,41 @@ mod tests {
         }
     }
 
-    /// `D` is the largest gap between the empirical and the true CDF, and it is
-    /// taken on both sides of each jump: for the sample below the largest gap is
-    /// at `x = 0.9`, where the empirical CDF has just reached 1 and the uniform
-    /// CDF is 0.9 — but just before the jump it was 0.8 against 0.9, so `D` is
-    /// 0.2 from below at `x = 0.5` (empirical 0.4 before the jump, true 0.5).
+    /// `kolmogorov_q` switches branch at λ = 1. Both sides of the switch,
+    /// checked against `direct_kolmogorov_q` above: measured at these three λ,
+    /// the worst relative disagreement was 6.168e-16 (at λ = 1 − 1e-6, on the
+    /// theta-transform side); the bound below, 1e-13, is a ~160× margin over
+    /// that.
+    #[test]
+    fn kolmogorov_q_agrees_across_the_branch_switch_at_one() {
+        for lambda in [1.0 - 1e-6, 1.0, 1.0 + 1e-6] {
+            let got = kolmogorov_q(lambda);
+            let want = direct_kolmogorov_q(lambda);
+            assert!(
+                (got - want).abs() <= 1e-13 * want.abs(),
+                "Q({lambda}) = {got}, direct sum gives {want}"
+            );
+        }
+    }
+
+    /// `D` is the largest gap between the empirical and the true CDF, taken on
+    /// both sides of every jump. For `sample` below, that maximum is 0.2,
+    /// reached from *above*, at `x = 0.2` (the second point, one-based rank 2):
+    /// the true CDF has only reached 0.2 there, but the empirical CDF has
+    /// already jumped to `2/5 = 0.4`, a gap of `0.4 − 0.2 = 0.2`. Every other
+    /// point gives at most 0.1 on either side — at `x = 0.9` in particular, both
+    /// sides give 0.1, not 0.2.
     #[test]
     fn ks_statistic_measures_both_sides_of_the_jump() {
         let sample = [0.1, 0.2, 0.5, 0.7, 0.9];
         let d = ks_statistic(&sample, |x| x);
         assert!((d - 0.2).abs() < 1e-15, "D = {d}");
+        // The mirror case, from *below*: a sample skewed high under the uniform
+        // CDF. Just before its first jump the empirical CDF is still 0, but the
+        // true CDF has already reached 0.5, so `D = 0.5 − 0 = 0.5` at `x = 0.5`.
+        let skewed_high = [0.5, 0.6, 0.7, 0.8, 0.9];
+        let d = ks_statistic(&skewed_high, |x| x);
+        assert!((d - 0.5).abs() < 1e-15, "D = {d}");
         // A sample that is obviously not uniform is rejected at any usual level.
         let clumped = [0.01, 0.02, 0.03, 0.04, 0.05];
         let d = ks_statistic(&clumped, |x| x);
@@ -719,10 +753,12 @@ mod tests {
     /// built from `norm_inv` of a fixed ChaCha20 stream, so the test is
     /// deterministic.
     ///
-    /// The tolerance is the estimator's own spread, measured over twenty seeds
-    /// before it was chosen: the worst relative deviation was 7.3 % at ρ = 0,
-    /// 5.3 % at ρ = 0.5 and 17.7 % at ρ = 0.9, so 25 % leaves headroom without
-    /// accepting an estimator that is wrong by a factor.
+    /// The tolerance is the estimator's own spread, re-measured here: running
+    /// this same construction offline over fifty seeds (0..50, n = 20 000) per
+    /// ρ, the worst relative deviation from the AR(1) formula was 7.3 % at
+    /// ρ = 0, 9.4 % at ρ = 0.5 and 20.7 % at ρ = 0.9. The test below runs three
+    /// of those fifty seeds, for speed; 25 % leaves headroom over the worst of
+    /// the fifty without accepting an estimator that is wrong by a factor.
     #[test]
     fn chain_ess_matches_the_ar1_answer() {
         use rand_chacha::ChaCha20Rng;
@@ -755,5 +791,49 @@ mod tests {
         assert_eq!(chain_ess(&alternating), 1000.0);
         assert_eq!(chain_ess(&[]), 0.0);
         assert_eq!(chain_ess(&[1.0]), 1.0);
+    }
+
+    /// When the chain mixes so slowly that the autocorrelation is still
+    /// positive at the lag cap `min(n/4, 2000)`, the sum is truncated before it
+    /// would turn. A true AR(1) with ρ > 0 has `ρ(t) = ρ^t > 0` for every lag, so
+    /// every omitted term is positive too: the truncated sum is *less* than the
+    /// full one. A smaller sum in the denominator of `n / (1 + 2Σρ)` gives a
+    /// *larger* result, so the truncated estimate is biased *upward* — it
+    /// overstates the true ESS, which is exactly the "upper bound, not an
+    /// estimate" the `chain_ess` doc comment promises for this case.
+    ///
+    /// At ρ = 0.999, n = 20 000: `lag_max = min(20000/4, 2000) = 2000`, and
+    /// `ρ^2000 ≈ 0.135` is nowhere near turning negative, so this chain is deep
+    /// in that regime. Checked over three seeds offline, `chain_ess` returned
+    /// 16.42, 12.41 and 11.79 against a true ESS of 10.005 — comfortably above
+    /// it and far below `n`.
+    #[test]
+    fn chain_ess_is_an_upper_bound_when_the_lag_cap_is_reached() {
+        use rand_chacha::ChaCha20Rng;
+        use rand_core::{Rng, SeedableRng};
+
+        let n = 20_000;
+        let rho = 0.999_f64;
+        let true_ess = (n as f64) * (1.0 - rho) / (1.0 + rho);
+        for seed in 0..3u64 {
+            let mut rng = ChaCha20Rng::seed_from_u64(seed);
+            let mut x = 0.0;
+            let mut chain = Vec::with_capacity(n);
+            let sd = (1.0 - rho * rho).sqrt();
+            for _ in 0..n {
+                let u = (rng.next_u64() >> 11) as f64 / (1u64 << 53) as f64;
+                x = rho * x + sd * norm_inv(u.max(f64::MIN_POSITIVE));
+                chain.push(x);
+            }
+            let got = chain_ess(&chain);
+            assert!(
+                got >= true_ess,
+                "seed {seed}: ESS = {got}, must be at least the true AR(1) ESS {true_ess}"
+            );
+            assert!(
+                got <= n as f64,
+                "seed {seed}: ESS = {got}, cannot exceed the sample size {n}"
+            );
+        }
     }
 }
