@@ -76,7 +76,7 @@ README.md        все пять стратегий; обе команды пр�
 
 **Interfaces:**
 - Consumes: `crate::num::{lgamma, logsumexp}` — уже есть в `main`.
-- Produces: `kestrel_machine::num::{betainc, kolmogorov_q, ks_statistic, ks_p_value, chain_ess}`. `betainc(a, b, x) -> f64` — регуляризованная неполная бета-функция (CDF `Beta`); `kolmogorov_q(lambda) -> f64` — функция выживания распределения Колмогорова; `ks_statistic(sorted: &[f64], cdf: impl Fn(f64) -> f64) -> f64` и `ks_p_value(d: f64, n: usize) -> f64` — статистика и p-значение Колмогорова–Смирнова с поправкой Стефенса; `chain_ess(values: &[f64]) -> f64` — ESS цепи по начальной положительной последовательности. Задача 3 берёт `chain_ess`, задача 5 — остальные.
+- Produces: `kestrel_machine::num::{betainc, kolmogorov_q, ks_statistic, ks_p_value, chain_ess}`. `betainc(x, a, b) -> f64` — регуляризованная неполная бета-функция `I_x(a, b)`, то есть CDF `Beta(a, b)` в точке `x` (аргумент первый, как в коде); `kolmogorov_q(lambda) -> f64` — функция выживания распределения Колмогорова; `ks_statistic(sorted: &[f64], cdf: impl Fn(f64) -> f64) -> f64` и `ks_p_value(d: f64, n: usize) -> f64` — статистика и p-значение Колмогорова–Смирнова с поправкой Стефенса; `chain_ess(xs: &[f64]) -> f64` — ESS цепи по начальной положительной последовательности. Задача 3 берёт `chain_ess`, задача 5 — остальные.
 
 - [ ] **Шаг 1: Дописать числовое ядро**
 
