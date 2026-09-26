@@ -410,8 +410,10 @@ pub fn ks_p_value(d: f64, n: usize) -> f64 {
 /// number `MH` reports from `.ess` (plan-5 spec § 4.4).
 ///
 /// A chain that never moved has zero variance and gets `1`: one point, repeated.
-/// If the sum runs to the lag limit without turning, the chain mixes so slowly
-/// that the result is an upper bound on its ESS, not an estimate.
+/// If the sum runs to the lag limit without turning, the truncation has cut off
+/// autocorrelation lags that were still positive, understating `Σρ` and so
+/// biasing the estimate upward: a chain that hits the cap may be mixing worse
+/// than the number returned suggests.
 pub fn chain_ess(xs: &[f64]) -> f64 {
     let n = xs.len();
     if n < 2 {
@@ -839,32 +841,35 @@ mod tests {
     }
 
     /// `chain_ess` sums *sample* autocorrelations up to a lag cap of
-    /// `min(n/4, 2000)`. The reasoning for why that cap makes the result an
-    /// "upper bound, not an estimate" runs on the *population* autocorrelation:
-    /// a true AR(1) with ρ > 0 has `ρ(t) = ρ^t > 0` at every lag, so every lag
-    /// the cap omits would only ever add a positive term, and a smaller `Σρ`
-    /// gives a larger `n / (1 + 2Σρ)`. But `chain_ess` sums the *sample*
-    /// autocorrelation, which is noisy — on one realization a capped estimate
-    /// could in principle land on either side of the population ESS, so
-    /// asserting `chain_ess ≥ true_ess` is not actually guaranteed by anything
-    /// checked here.
+    /// `min(n/4, 2000)`. The reasoning for why that cap biases the result
+    /// upward runs on the *population* autocorrelation: a true AR(1) with
+    /// ρ > 0 has `ρ(t) = ρ^t > 0` at every lag, so every lag the cap omits
+    /// would only ever add a positive term, and a smaller `Σρ` gives a larger
+    /// `n / (1 + 2Σρ)`. But `chain_ess` sums the *sample* autocorrelation,
+    /// which is noisy — on one realization a capped estimate could in
+    /// principle land on either side of the population ESS, so asserting
+    /// `chain_ess ≥ true_ess` is not actually guaranteed by anything checked
+    /// here.
     ///
-    /// What *is* exact on a single realization, no statistics involved, is the
-    /// comparison between the capped sum and the same walk carried on with the
-    /// cap lifted: the pairing and stopping rule are unchanged, so lifting the
-    /// cap can only let the walk *add more* positive pairs (never remove or
-    /// negate the ones already summed) before it stops on its own. So
-    /// `Σρ_capped ≤ Σρ_uncapped` on this chain by construction, and therefore
-    /// `ESS_capped ≥ ESS_uncapped` — arithmetic on one array, not a property of
-    /// AR(1). That comparison only says something if the cap is what actually
-    /// stopped the capped walk (rather than a negative pair doing it first, in
-    /// which case both walks would stop at the same lag and have the same
-    /// sum); the first assertion below checks that the uncapped walk does keep
-    /// finding positive pairs past the cap, so the two walks are genuinely
-    /// different computations on this chain, and once that holds the omitted
-    /// pairs are strictly positive, so the second assertion is the strict
-    /// `ESS_capped > ESS_uncapped`, not just `≥`. `true_ess`, the population
-    /// formula, is kept only as context in the failure message, not as a
+    /// What *is* exact on a single realization, no statistics involved, is a
+    /// direct comparison of the two sums `Σρ` themselves: the capped one
+    /// `chain_ess` actually used, and the same walk's sum with the cap lifted.
+    /// The lag at which the uncapped walk stops is not enough to establish
+    /// that comparison by itself — the walk advances two lags at a time, so
+    /// it can stop just past the cap having *rejected* the very next pair,
+    /// contributing nothing beyond what the capped walk already had, and the
+    /// two sums would then be equal despite the stop lag being larger. So the
+    /// stop lag below is used only for what it does show, that the uncapped
+    /// walk kept going past the cap rather than stopping at or before it; the
+    /// sum comparison that follows is the actual evidence, and it is asserted
+    /// directly rather than inferred from where either walk stopped.
+    ///
+    /// Given `Σρ_uncapped > Σρ_capped` and neither of the two ESS values
+    /// sitting on `chain_ess`'s `clamp(1.0, n)`, `ESS_capped > ESS_uncapped`
+    /// then follows from `n / (1 + 2Σρ)` being strictly decreasing in `Σρ` —
+    /// so that strictness cannot be an artifact of both sides having merely
+    /// saturated to the same clamp boundary. `true_ess`, the population
+    /// formula, is kept only as context in the failure messages, not as a
     /// bound.
     #[test]
     fn chain_ess_is_bounded_below_by_the_uncapped_walk_when_the_cap_binds() {
@@ -872,13 +877,16 @@ mod tests {
         use rand_core::{Rng, SeedableRng};
 
         /// The same Geyer initial-positive-sequence walk as `chain_ess` —
-        /// identical pairing and stopping rule — except the lag cap
-        /// `min(n/4, 2000)` is lifted: the walk runs until a pair turns
-        /// non-positive or the chain runs out. Returns the ESS this walk gives
-        /// and the lag at which it stopped, so the caller can tell whether the
-        /// stop was forced by a negative pair (or running out of chain) rather
-        /// than by the ordinary cap.
-        fn uncapped_ess_and_stop(xs: &[f64]) -> (f64, usize) {
+        /// identical pairing and stopping rule, identical `g0` — except the
+        /// lag cap `min(n/4, 2000)` is lifted: the walk runs until a pair
+        /// turns non-positive or the chain runs out. Returns the sum `Σρ` it
+        /// accumulated, `g0` (so the caller can turn either sum into an ESS
+        /// with `chain_ess`'s own formula), and the lag at which the walk
+        /// stopped. The stop lag shows only that the walk continued past the
+        /// ordinary cap or did not; it does not by itself show that the sum
+        /// grew — a rejected pair just past the cap would advance the stop
+        /// lag without adding anything.
+        fn uncapped_sum_and_stop(xs: &[f64]) -> (f64, f64, usize) {
             let n = xs.len();
             let n_f = n as f64;
             let mean = xs.iter().sum::<f64>() / n_f;
@@ -890,9 +898,6 @@ mod tests {
                 acc / n_f
             };
             let g0 = gamma(0);
-            if g0 <= 0.0 {
-                return (1.0, 0);
-            }
             let mut sum = 0.0;
             let mut t = 1;
             while t + 1 < n {
@@ -903,17 +908,18 @@ mod tests {
                 sum += pair;
                 t += 2;
             }
-            ((n_f / (1.0 + 2.0 * sum / g0)).clamp(1.0, n_f), t)
+            (sum, g0, t)
         }
 
         let n = 20_000;
-        // ρ = 0.999 (used in the previous round of this test) turned out not to
+        // ρ = 0.999 (used in an earlier round of this test) turned out not to
         // reliably bind the cap: measured over ten seeds, its uncapped walk
         // stopped past lag 2000 on only 2 of them — the *sample* autocorrelation
         // is noisy enough to turn negative well before the *population* one
         // would, which is exactly this test's point. ρ = 0.9999 measured 10/10.
         let rho = 0.9999_f64;
-        let true_ess = (n as f64) * (1.0 - rho) / (1.0 + rho);
+        let n_f = n as f64;
+        let true_ess = n_f * (1.0 - rho) / (1.0 + rho);
         // The same cap `chain_ess` computes internally, for this `n`.
         let lag_max = (n / 4).min(2000);
         for seed in 0..3u64 {
@@ -926,27 +932,52 @@ mod tests {
                 x = rho * x + sd * norm_inv(u.max(f64::MIN_POSITIVE));
                 chain.push(x);
             }
-            let capped = chain_ess(&chain);
-            let (uncapped, stopped_at) = uncapped_ess_and_stop(&chain);
-            // Without this, the comparison below would be vacuous: the two
-            // walks would have stopped at the same lag and have the same sum.
+            let capped_ess = chain_ess(&chain);
+            let (uncapped_sum, g0, stopped_at) = uncapped_sum_and_stop(&chain);
+            let uncapped_ess = (n_f / (1.0 + 2.0 * uncapped_sum / g0)).clamp(1.0, n_f);
+            // Only shows the uncapped walk kept going past the cap; the sum
+            // comparison below is what shows it actually added something.
             assert!(
                 stopped_at > lag_max,
                 "seed {seed}: the uncapped walk stopped at lag {stopped_at}, \
                  at or before the cap {lag_max} — the cap never bound on this \
                  chain, so it does not exercise the case under test"
             );
+            // Recover the sum `chain_ess` itself accumulated by inverting its
+            // own formula `ess = n / (1 + 2·sum/g0)`; the inversion is exact
+            // only when `capped_ess` is not clamped, which the assertion after
+            // this one checks. `g0` is recomputed identically above, so this
+            // is the actual number the capped walk used, not a second guess.
+            let capped_sum = g0 * (n_f / capped_ess - 1.0) / 2.0;
             assert!(
-                capped > uncapped,
-                "seed {seed}: capped ESS {capped} is not strictly greater than \
-                 the uncapped ESS {uncapped} on the same chain, although the \
-                 previous assertion established the uncapped walk summed \
-                 strictly more positive pairs (population ESS, for reference \
-                 only: {true_ess})"
+                uncapped_sum > capped_sum,
+                "seed {seed}: the uncapped Σρ {uncapped_sum} is not strictly \
+                 greater than the capped Σρ {capped_sum} recovered from \
+                 chain_ess's own output — lifting the cap did not add a \
+                 strictly positive contribution on this chain"
             );
             assert!(
-                (1.0..=n as f64).contains(&capped),
-                "seed {seed}: ESS = {capped}, outside [1, {n}]"
+                capped_ess > 1.0 && capped_ess < n_f,
+                "seed {seed}: capped ESS {capped_ess} sits on the clamp \
+                 boundary [1, {n}], so recovering Σρ from it above is not valid"
+            );
+            assert!(
+                uncapped_ess > 1.0 && uncapped_ess < n_f,
+                "seed {seed}: uncapped ESS {uncapped_ess} sits on the clamp \
+                 boundary [1, {n}]"
+            );
+            // Follows from the two assertions above: a strictly smaller Σρ,
+            // neither side clamped, and n / (1 + 2Σρ) strictly decreasing in Σρ.
+            assert!(
+                capped_ess > uncapped_ess,
+                "seed {seed}: capped ESS {capped_ess} is not strictly greater \
+                 than uncapped ESS {uncapped_ess}, although Σρ_capped < \
+                 Σρ_uncapped and neither is clamped (population ESS, for \
+                 reference only: {true_ess})"
+            );
+            assert!(
+                (1.0..=n_f).contains(&capped_ess),
+                "seed {seed}: ESS = {capped_ess}, outside [1, {n}]"
             );
         }
     }
