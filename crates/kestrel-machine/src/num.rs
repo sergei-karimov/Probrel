@@ -653,6 +653,29 @@ mod tests {
         2.0 * sum
     }
 
+    /// The theta-transformed form of the same distribution:
+    /// `Q(λ) = 1 − (√(2π)/λ)·Σ_{k≥1} exp(−(2k−1)²π²/(8λ²))`. `kolmogorov_q`
+    /// uses this exact form for λ < 1 and the alternating sum above for λ ≥ 1,
+    /// so this helper is the oracle for the branch that does *not* compute
+    /// it — the λ ≥ 1 branch — the same way `direct_kolmogorov_q` is the
+    /// oracle for λ < 1. Checking a branch against a transcription of its own
+    /// formula would not catch a bug in that formula; checking it against the
+    /// other series would.
+    fn direct_theta_kolmogorov_q(lambda: f64) -> f64 {
+        let mut sum = 0.0;
+        for k in 1..=1000u32 {
+            let odd = f64::from(2 * k - 1);
+            let term = (-odd * odd * std::f64::consts::PI * std::f64::consts::PI
+                / (8.0 * lambda * lambda))
+                .exp();
+            sum += term;
+            if term < 1e-18 {
+                break;
+            }
+        }
+        (1.0 - (std::f64::consts::TAU).sqrt() / lambda * sum).clamp(0.0, 1.0)
+    }
+
     /// The series is checked against the KS critical values every table of the
     /// test prints: `Q(1.358) ≈ 0.05`, `Q(1.628) ≈ 0.01`, `Q(1.224) ≈ 0.10`.
     /// Those come from a published table of KS critical values, not from this
@@ -669,16 +692,34 @@ mod tests {
                 "Q({lambda}) = {got}, the tabulated critical value is {want}"
             );
         }
-        // A second, independent reference: `direct_kolmogorov_q`, computed here
-        // rather than taken from a table. Measured against it at these eight λ,
-        // the worst relative disagreement was 3.331e-16 (at λ = 0.2); the bound
-        // below, 1e-13, is a ~300× margin over that.
-        for lambda in [0.2, 0.4, 0.5, 0.6, 0.8, 1.0, 1.5, 2.0] {
+        // `kolmogorov_q` computes the alternating sum itself for λ < 1 (it uses
+        // the theta form there instead), so `direct_kolmogorov_q` is a genuine
+        // outside reference for this branch. Measured against it at these five
+        // λ, the worst relative disagreement was 3.331e-16 (at λ = 0.2); the
+        // bound below, 1e-13, is a ~300× margin over that.
+        for lambda in [0.2, 0.4, 0.5, 0.6, 0.8] {
             let got = kolmogorov_q(lambda);
             let want = direct_kolmogorov_q(lambda);
             assert!(
                 (got - want).abs() <= 1e-13 * want.abs(),
                 "Q({lambda}) = {got}, direct sum gives {want}"
+            );
+        }
+        // Symmetrically, `kolmogorov_q` computes the theta form itself for
+        // λ ≥ 1 (it uses the alternating sum there instead), so
+        // `direct_theta_kolmogorov_q` is the outside reference for this branch
+        // — checking it against `direct_kolmogorov_q` instead would just be
+        // comparing the implementation's own alternating sum to a second copy
+        // of it. Measured against the theta form at these three λ, the worst
+        // relative disagreement was 3.620e-14 (at λ = 2.0, where `Q` itself is
+        // tiny and more sensitive to cancellation); the bound below, 1e-12, is
+        // a ~28× margin over that.
+        for lambda in [1.0, 1.5, 2.0] {
+            let got = kolmogorov_q(lambda);
+            let want = direct_theta_kolmogorov_q(lambda);
+            assert!(
+                (got - want).abs() <= 1e-12 * want.abs(),
+                "Q({lambda}) = {got}, theta sum gives {want}"
             );
         }
         assert_eq!(kolmogorov_q(0.0), 1.0);
@@ -706,19 +747,23 @@ mod tests {
         }
     }
 
-    /// `kolmogorov_q` switches branch at λ = 1. Both sides of the switch,
-    /// checked against `direct_kolmogorov_q` above: measured at these three λ,
-    /// the worst relative disagreement was 6.168e-16 (at λ = 1 − 1e-6, on the
-    /// theta-transform side); the bound below, 1e-13, is a ~160× margin over
-    /// that.
+    /// `kolmogorov_q` switches branch at λ = 1: below it, the theta form; at
+    /// and above it, the alternating sum. Each side is checked against the
+    /// *other* series, for the same reason as in the test above — measured at
+    /// these three λ, the worst relative disagreement was 6.168e-16 (at
+    /// λ = 1 − 1e-6, against the alternating sum); the bound below, 1e-13, is
+    /// a ~160× margin over that.
     #[test]
     fn kolmogorov_q_agrees_across_the_branch_switch_at_one() {
-        for lambda in [1.0 - 1e-6, 1.0, 1.0 + 1e-6] {
+        for (lambda, want) in [
+            (1.0 - 1e-6, direct_kolmogorov_q(1.0 - 1e-6)),
+            (1.0, direct_theta_kolmogorov_q(1.0)),
+            (1.0 + 1e-6, direct_theta_kolmogorov_q(1.0 + 1e-6)),
+        ] {
             let got = kolmogorov_q(lambda);
-            let want = direct_kolmogorov_q(lambda);
             assert!(
                 (got - want).abs() <= 1e-13 * want.abs(),
-                "Q({lambda}) = {got}, direct sum gives {want}"
+                "Q({lambda}) = {got}, the other series gives {want}"
             );
         }
     }
@@ -793,28 +838,84 @@ mod tests {
         assert_eq!(chain_ess(&[1.0]), 1.0);
     }
 
-    /// When the chain mixes so slowly that the autocorrelation is still
-    /// positive at the lag cap `min(n/4, 2000)`, the sum is truncated before it
-    /// would turn. A true AR(1) with ρ > 0 has `ρ(t) = ρ^t > 0` for every lag, so
-    /// every omitted term is positive too: the truncated sum is *less* than the
-    /// full one. A smaller sum in the denominator of `n / (1 + 2Σρ)` gives a
-    /// *larger* result, so the truncated estimate is biased *upward* — it
-    /// overstates the true ESS, which is exactly the "upper bound, not an
-    /// estimate" the `chain_ess` doc comment promises for this case.
+    /// `chain_ess` sums *sample* autocorrelations up to a lag cap of
+    /// `min(n/4, 2000)`. The reasoning for why that cap makes the result an
+    /// "upper bound, not an estimate" runs on the *population* autocorrelation:
+    /// a true AR(1) with ρ > 0 has `ρ(t) = ρ^t > 0` at every lag, so every lag
+    /// the cap omits would only ever add a positive term, and a smaller `Σρ`
+    /// gives a larger `n / (1 + 2Σρ)`. But `chain_ess` sums the *sample*
+    /// autocorrelation, which is noisy — on one realization a capped estimate
+    /// could in principle land on either side of the population ESS, so
+    /// asserting `chain_ess ≥ true_ess` is not actually guaranteed by anything
+    /// checked here.
     ///
-    /// At ρ = 0.999, n = 20 000: `lag_max = min(20000/4, 2000) = 2000`, and
-    /// `ρ^2000 ≈ 0.135` is nowhere near turning negative, so this chain is deep
-    /// in that regime. Checked over three seeds offline, `chain_ess` returned
-    /// 16.42, 12.41 and 11.79 against a true ESS of 10.005 — comfortably above
-    /// it and far below `n`.
+    /// What *is* exact on a single realization, no statistics involved, is the
+    /// comparison between the capped sum and the same walk carried on with the
+    /// cap lifted: the pairing and stopping rule are unchanged, so lifting the
+    /// cap can only let the walk *add more* positive pairs (never remove or
+    /// negate the ones already summed) before it stops on its own. So
+    /// `Σρ_capped ≤ Σρ_uncapped` on this chain by construction, and therefore
+    /// `ESS_capped ≥ ESS_uncapped` — arithmetic on one array, not a property of
+    /// AR(1). That comparison only says something if the cap is what actually
+    /// stopped the capped walk (rather than a negative pair doing it first, in
+    /// which case both walks would stop at the same lag and have the same
+    /// sum); the first assertion below checks that the uncapped walk does keep
+    /// finding positive pairs past the cap, so the two walks are genuinely
+    /// different computations on this chain, and once that holds the omitted
+    /// pairs are strictly positive, so the second assertion is the strict
+    /// `ESS_capped > ESS_uncapped`, not just `≥`. `true_ess`, the population
+    /// formula, is kept only as context in the failure message, not as a
+    /// bound.
     #[test]
-    fn chain_ess_is_an_upper_bound_when_the_lag_cap_is_reached() {
+    fn chain_ess_is_bounded_below_by_the_uncapped_walk_when_the_cap_binds() {
         use rand_chacha::ChaCha20Rng;
         use rand_core::{Rng, SeedableRng};
 
+        /// The same Geyer initial-positive-sequence walk as `chain_ess` —
+        /// identical pairing and stopping rule — except the lag cap
+        /// `min(n/4, 2000)` is lifted: the walk runs until a pair turns
+        /// non-positive or the chain runs out. Returns the ESS this walk gives
+        /// and the lag at which it stopped, so the caller can tell whether the
+        /// stop was forced by a negative pair (or running out of chain) rather
+        /// than by the ordinary cap.
+        fn uncapped_ess_and_stop(xs: &[f64]) -> (f64, usize) {
+            let n = xs.len();
+            let n_f = n as f64;
+            let mean = xs.iter().sum::<f64>() / n_f;
+            let gamma = |t: usize| -> f64 {
+                let mut acc = 0.0;
+                for i in 0..n - t {
+                    acc += (xs[i] - mean) * (xs[i + t] - mean);
+                }
+                acc / n_f
+            };
+            let g0 = gamma(0);
+            if g0 <= 0.0 {
+                return (1.0, 0);
+            }
+            let mut sum = 0.0;
+            let mut t = 1;
+            while t + 1 < n {
+                let pair = gamma(t) + gamma(t + 1);
+                if pair <= 0.0 {
+                    break;
+                }
+                sum += pair;
+                t += 2;
+            }
+            ((n_f / (1.0 + 2.0 * sum / g0)).clamp(1.0, n_f), t)
+        }
+
         let n = 20_000;
-        let rho = 0.999_f64;
+        // ρ = 0.999 (used in the previous round of this test) turned out not to
+        // reliably bind the cap: measured over ten seeds, its uncapped walk
+        // stopped past lag 2000 on only 2 of them — the *sample* autocorrelation
+        // is noisy enough to turn negative well before the *population* one
+        // would, which is exactly this test's point. ρ = 0.9999 measured 10/10.
+        let rho = 0.9999_f64;
         let true_ess = (n as f64) * (1.0 - rho) / (1.0 + rho);
+        // The same cap `chain_ess` computes internally, for this `n`.
+        let lag_max = (n / 4).min(2000);
         for seed in 0..3u64 {
             let mut rng = ChaCha20Rng::seed_from_u64(seed);
             let mut x = 0.0;
@@ -825,14 +926,27 @@ mod tests {
                 x = rho * x + sd * norm_inv(u.max(f64::MIN_POSITIVE));
                 chain.push(x);
             }
-            let got = chain_ess(&chain);
+            let capped = chain_ess(&chain);
+            let (uncapped, stopped_at) = uncapped_ess_and_stop(&chain);
+            // Without this, the comparison below would be vacuous: the two
+            // walks would have stopped at the same lag and have the same sum.
             assert!(
-                got >= true_ess,
-                "seed {seed}: ESS = {got}, must be at least the true AR(1) ESS {true_ess}"
+                stopped_at > lag_max,
+                "seed {seed}: the uncapped walk stopped at lag {stopped_at}, \
+                 at or before the cap {lag_max} — the cap never bound on this \
+                 chain, so it does not exercise the case under test"
             );
             assert!(
-                got <= n as f64,
-                "seed {seed}: ESS = {got}, cannot exceed the sample size {n}"
+                capped > uncapped,
+                "seed {seed}: capped ESS {capped} is not strictly greater than \
+                 the uncapped ESS {uncapped} on the same chain, although the \
+                 previous assertion established the uncapped walk summed \
+                 strictly more positive pairs (population ESS, for reference \
+                 only: {true_ess})"
+            );
+            assert!(
+                (1.0..=n as f64).contains(&capped),
+                "seed {seed}: ESS = {capped}, outside [1, {n}]"
             );
         }
     }
