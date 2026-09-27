@@ -128,16 +128,28 @@ fn criterion_1_exact_inference_matches_analysis() {
 /// `statistical.rs::every_sampling_strategy_matches_a_conjugate_posterior`, which
 /// judges both strategies at four standard errors of their reported ESS, and
 /// `mh_matches_the_beta_posterior_by_kolmogorov_smirnov`, which compares the whole
-/// distribution. This asserts the example still prints two estimates of that mean.
+/// distribution. This asserts the example still prints two estimates of that mean,
+/// at a tolerance that is derived rather than guessed.
+///
+/// `Beta(8, 4)` has sd `√(8·4 / (12²·13)) ≈ 0.1307`. The defect this criterion
+/// must catch is an implementation that answers with the *prior*'s mean `0.5`
+/// instead of the posterior's `8/12`, a distance of `1/6 ≈ 0.1667`. The noise it
+/// must tolerate is each strategy's own run-to-run spread on this example: measured
+/// over seeds `0..19`, sd = 0.001396 for `MH(20000, 2000)` and sd = 0.000947 for
+/// `Importance(20000)`. `TOLERANCE = 0.02` sits about fourteen times above the
+/// larger of those two — far enough that a single seed's own sampling noise cannot
+/// trip it — and about eight times below `1/6`, so the prior-mean defect still
+/// fails by a wide margin.
 #[test]
 fn criterion_2_the_coin_reaches_its_conjugate_posterior() {
+    const TOLERANCE: f64 = 0.02;
     let lines = run("coin.ksr");
     let (by_mh, by_importance) = (number(&lines[0]), number(&lines[1]));
     let want = 8.0 / 12.0;
     for (what, got) in [("MH", by_mh), ("Importance", by_importance)] {
         assert!(
-            (got - want).abs() < 0.05,
-            "{what} prints {got}, the posterior mean is {want}"
+            (got - want).abs() < TOLERANCE,
+            "{what} prints {got}, the posterior mean is {want}, tolerance {TOLERANCE}"
         );
     }
 }

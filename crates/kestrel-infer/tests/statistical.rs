@@ -266,6 +266,34 @@ let calls = [1, 0, 2, 5, 4, 8, 11]
 
     // And the filter, over fifty runs, on the scale where its estimator is
     // unbiased.
+    //
+    // The tolerance is **not** derived from these fifty runs. An implementation
+    // that is right on average and noisier than it should be would inflate its
+    // own self-reported spread right along with its bias, and a bound built from
+    // that spread would widen to match — hiding the very defect it exists to
+    // catch. This is exactly what criteria 3 and 5
+    // (`crates/kestrel-cli/tests/criteria.rs`) were rebuilt to avoid, and the fix
+    // here is the same shape: two constants, measured once, offline, from a pilot
+    // of fifty runs on seeds `1000..1049` — disjoint from the `0..49` checked
+    // below — with `SMC(1000)` on this exact model:
+    //
+    //     P(Imminent): sd = 0.001932
+    //     r = exp(log Ẑ − log Z): sd = 0.08467
+    //
+    // Each is used twice: the mean of the fifty checked runs against four
+    // standard errors of that mean (`sd / √50`), and the fifty checked runs' own
+    // spread against `1.4 · sd`. That factor keeps a false alarm at
+    // `P(χ² > 1.4² · 49) ≈ 6.8·10⁻⁵` on forty-nine degrees of freedom — tighter
+    // than the `2.2·10⁻⁴` criteria 3 and 5 accept on seven, because fifty runs
+    // resolve their own noise far better than eight do — while still catching a
+    // threefold inflation of the noise with probability > 0.999999. Retuning
+    // either `sd` when this test fails would erase the signal it exists to
+    // report; the pilot is rerun only if the model, the particle count, or the
+    // number of checked runs changes.
+    const SD_P_IMMINENT: f64 = 0.001932;
+    const SD_RATIO: f64 = 0.08467;
+    const SPREAD_FACTOR: f64 = 1.4;
+
     let smc = format!(
         "{src}let d = infer(SMC(1000), watch(calls))\nprint(d.prob(Imminent))\nprint(d.log_evidence)\n"
     );
@@ -273,27 +301,47 @@ let calls = [1, 0, 2, 5, 4, 8, 11]
         .map(|seed| numbers(&out_seeded(&smc, seed)))
         .collect();
     let n = runs.len() as f64;
-    let average = |i: usize| runs.iter().map(|r| r[i]).sum::<f64>() / n;
-    let spread = |i: usize, m: f64| {
-        (runs.iter().map(|r| (r[i] - m) * (r[i] - m)).sum::<f64>() / (n - 1.0)).sqrt() / n.sqrt()
+    let mean = |i: usize| runs.iter().map(|r| r[i]).sum::<f64>() / n;
+    let sample_sd = |i: usize, m: f64| {
+        (runs.iter().map(|r| (r[i] - m) * (r[i] - m)).sum::<f64>() / (n - 1.0)).sqrt()
     };
-    let p = average(0);
+
+    let p = mean(0);
+    let se_p = SD_P_IMMINENT / n.sqrt();
     assert!(
-        (p - posterior_imminent).abs() < 4.0 * spread(0, p),
-        "SMC says P(Imminent) = {p}, the forward algorithm says {posterior_imminent}"
+        (p - posterior_imminent).abs() < 4.0 * se_p,
+        "SMC says P(Imminent) = {p}, the forward algorithm says {posterior_imminent}, \
+         four standard errors at the pilot-measured sd is {}",
+        4.0 * se_p
     );
+    let spread_p = sample_sd(0, p);
+    assert!(
+        spread_p <= SPREAD_FACTOR * SD_P_IMMINENT,
+        "P(Imminent): fifty runs spread by {spread_p}, {SPREAD_FACTOR} times the \
+         pilot-measured spread is {}",
+        SPREAD_FACTOR * SD_P_IMMINENT
+    );
+
     let ratios: Vec<f64> = runs.iter().map(|r| (r[1] - evidence.ln()).exp()).collect();
     let mean_ratio = ratios.iter().sum::<f64>() / n;
-    let se = (ratios
+    let se_r = SD_RATIO / n.sqrt();
+    assert!(
+        (mean_ratio - 1.0).abs() < 4.0 * se_r,
+        "SMC's evidence averages a ratio of {mean_ratio} to the forward algorithm's, \
+         four standard errors at the pilot-measured sd is {}",
+        4.0 * se_r
+    );
+    let spread_r = (ratios
         .iter()
         .map(|r| (r - mean_ratio) * (r - mean_ratio))
         .sum::<f64>()
         / (n - 1.0))
-        .sqrt()
-        / n.sqrt();
+        .sqrt();
     assert!(
-        (mean_ratio - 1.0).abs() < 4.0 * se,
-        "SMC's evidence averages a ratio of {mean_ratio} to the forward algorithm's"
+        spread_r <= SPREAD_FACTOR * SD_RATIO,
+        "the evidence ratio: fifty runs spread by {spread_r}, {SPREAD_FACTOR} times the \
+         pilot-measured spread is {}",
+        SPREAD_FACTOR * SD_RATIO
     );
 }
 
@@ -301,6 +349,15 @@ let calls = [1, 0, 2, 5, 4, 8, 11]
 /// posterior whose mean is `8/12` exactly, and whose variance is known, so the
 /// tolerance is `4·σ/√ESS` with both numbers coming from the mathematics rather
 /// than from the run.
+///
+/// The ESS itself is the one number here that the run reports about itself — one
+/// of the three forms § 10 sanctions, not a violation of the discipline the rest
+/// of this file follows. But the risk is real: an ESS a strategy *understates*
+/// would only tighten this bound, while one it *overstates* would loosen it and
+/// let a wrong estimate hide behind a falsely generous tolerance.
+/// `mh_matches_the_beta_posterior_by_kolmogorov_smirnov` above is the check beside
+/// it that depends on no ESS any run reports — it judges the chain's whole
+/// distribution against the exact CDF instead.
 #[test]
 #[ignore = "statistical validation; run with --release -- --ignored"]
 fn every_sampling_strategy_matches_a_conjugate_posterior() {
