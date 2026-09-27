@@ -203,10 +203,19 @@ print(d.mean)
 print(d.ess)
 ");
     let v = numbers(&text);
-    // A weighted mean of five hundred identical sevens is seven, up to the last
-    // bit of the summation — the value is exact, its arithmetic is not.
+    // The value is exactly 7 mathematically (five hundred identical sevens), but
+    // the machine gets there by `Kahan-summing` five hundred terms of
+    // `7.0 * exp(-ln(500))`: each weight round-trips through one `ln` and one
+    // `exp`, each accurate to about half a ULP, so a term is off from the exact
+    // `7/500` by a relative error of a few times `f64::EPSILON` (2.22e-16), i.e.
+    // an absolute error of a few times 1.55e-18. Kahan summation of five hundred
+    // such terms keeps the *total* error to a small constant times `EPSILON`
+    // times the sum's own magnitude (about 7), not `n` times that — so the bound
+    // is comfortably `1e-13`, three orders of magnitude above any single term's
+    // own error. Measured: the actual deviation is 1.78e-15, about 56x inside
+    // this bound.
     assert!(
-        (v[0] - 7.0).abs() < 1e-12,
+        (v[0] - 7.0).abs() < 1e-13,
         "the only value the model can return: {}",
         v[0]
     );
@@ -214,24 +223,55 @@ print(d.ess)
 }
 
 /// The chain has to move and to stay: a chain that accepted everything would not
-/// be sampling the posterior, and one that accepted nothing would not be a chain.
-/// The acceptance rate itself is not a query, so this is its visible consequence.
+/// be exploring by rejection at all, which is not MH, and one that accepted
+/// nothing would not be a chain. Counted as transitions `x_i != x_{i+1}` over the
+/// chain's own points, exactly as the design states it: strictly more than zero
+/// (the chain is not stuck) and strictly less than `n - 1` (the chain does not
+/// accept every proposal).
+///
+/// The posterior here is continuous (`Beta(1, 1)`, not `COIN`'s three-point
+/// categorical) so the count is unambiguous: two independent draws from a
+/// continuous distribution collide with probability zero, so "accepts
+/// everything" would show up as `transitions == n - 1` up to a coincidence that
+/// never happens in `f64`, and a categorical prior's occasional same-value
+/// redraw could not be mistaken for "stayed by rejection".
+///
+/// Mutation-checked both ways by forcing `propose`'s `accept` to a constant:
+/// always `true` fails the upper bound (`1999 transitions in 1999 steps, no
+/// rejection ever happened`), always `false` fails the lower bound (`0
+/// transitions in 1999 steps, the chain never moved`).
 #[test]
 fn the_chain_both_moves_and_stays() {
+    const CONTINUOUS: &str = "\
+model beta_coin(flips: List<Bool>) -> Float {
+    let p = sample(Beta(1.0, 1.0))
+    for f in flips {
+        observe(Bernoulli(p), f)
+    }
+    p
+}
+let data = [true, true, false, true, true, false, true, true, true, false]
+";
     let src = format!(
-        "{COIN}\
-let chain = infer(MH(2000, 100), coin(data))
-let xs = chain.samples
-print(len(xs))
-print(len(chain.table))
+        "{CONTINUOUS}\
+let chain = infer(MH(2000, 100), beta_coin(data))
+for (x, _) in chain.samples {{
+    print(x)
+}}
 "
     );
-    let v = numbers(&out(&src));
-    assert_eq!(v[0], 2000.0, "every state is kept");
-    // The posterior has three values; a chain that never moved would show one, a
-    // chain that moved every step would still show three — so this checks the
-    // weaker half, and the agreement test above checks the rest.
-    assert!(v[1] > 1.0, "the chain never left its starting value");
+    let xs = numbers(&out(&src));
+    assert_eq!(xs.len(), 2000, "every state is kept");
+    let transitions = xs.windows(2).filter(|w| w[0] != w[1]).count();
+    let steps = xs.len() - 1;
+    assert!(
+        transitions > 0,
+        "the chain never left its starting value: 0 transitions in {steps} steps"
+    );
+    assert!(
+        transitions < steps,
+        "the chain accepted every proposal: {transitions} transitions in {steps} steps"
+    );
 }
 
 /// Conditioning everything away leaves no posterior, and the message says which
@@ -286,9 +326,20 @@ print(chain.prob(0.75))
     let other = out_seeded(&src, 8);
     assert_ne!(first, other, "another seed must give another chain");
     let (a, b) = (numbers(&first), numbers(&other));
-    // Different chains, same posterior: their means cannot be far apart.
+    // Different chains, same posterior: their means cannot be far apart. The
+    // bound is measured, not guessed: offline, over twenty independent seed
+    // pairs `(0, 1), (2, 3), ..., (38, 39)` run through this same model and
+    // strategy, the standard deviation of `mean(seed_2i) - mean(seed_2i+1)` was
+    // 4.95e-3 (the largest of the twenty was 9.92e-3). Four times that standard
+    // deviation is 1.98e-2, rounded up to 0.02 — the same four-standard-error
+    // convention the rest of this file uses, but taken from the chains'
+    // observed spread rather than from either chain's own reported ESS, since an
+    // ESS a chain understates would loosen exactly this bound (see the
+    // `independent_chains_agree_with_the_exact_posterior` test above). Seeds 7
+    // and 8, the pair this test actually runs, differ by 1.83e-3 — about 11x
+    // inside the bound.
     assert!(
-        (a[0] - b[0]).abs() < 0.05,
+        (a[0] - b[0]).abs() < 0.02,
         "two chains of the same posterior: {} against {}",
         a[0],
         b[0]
