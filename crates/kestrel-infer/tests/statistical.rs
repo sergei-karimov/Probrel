@@ -158,6 +158,13 @@ let seen = [true, true, false, true, true, true, false, false, true, true, false
     // with probability 0.95. If this fails the test is not sensitive enough to be
     // trusted, which is a failure of the test rather than of the estimator — and
     // it must be said out loud rather than passed over.
+    //
+    // This assertion is also what keeps the bias bound below honest. That bound is
+    // four standard errors of these same fifty runs, and a self-derived bound is
+    // normally the thing this file refuses: a noisier implementation would widen
+    // it. Here it cannot, because a wider spread raises `SE` and fails this check
+    // first — and this check's bound is a fixed number, `δ/5.645`, that no run can
+    // move.
     assert!(
         se <= SENSITIVITY / 5.645,
         "the test cannot detect a {SENSITIVITY} bias: SE = {se} over {RUNS} runs \
