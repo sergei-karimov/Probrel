@@ -82,6 +82,70 @@ print(d.ess)
     );
 }
 
+/// Nested inference inside `MH`: every proposal that resamples `x` or `y` reuses
+/// the *same* inner posterior at that address (§ 7.5 makes a nested `infer` a
+/// function of its address alone), which is what lets `Source::Reuse` treat a
+/// value drawn from one as an ordinary trace entry. Neither `mh.rs` nor the test
+/// above exercises a nested `infer` from inside a chain; this does.
+#[test]
+fn nested_inference_under_mh() {
+    let src = format!(
+        "{TEAM}\
+let d = infer(MH(4000, 400), team(4, 9))
+print(d.mean)
+print(d.prob(1))
+print(d.ess)
+"
+    );
+    let values = numbers(&out(&src));
+    let ess = values[2];
+    // Same analytic variance as the test above, at this chain's own reported ESS.
+    let (mean, p1, p2) = (0.767166899154295, 0.7353913134306811, 0.015887792861806985);
+    let var = p1 + 4.0 * p2 - mean * mean;
+    close(values[0], mean, 4.0 * (var / ess).sqrt(), "mean");
+    close(
+        values[1],
+        p1,
+        4.0 * (p1 * (1.0 - p1) / ess).sqrt(),
+        "P(exactly one)",
+    );
+}
+
+/// Nested inference inside `SMC`: every particle performs its own two nested
+/// `infer` calls independently. `team` has no top-level `observe`/`factor` — both
+/// live inside the nested `Enumerate` calls, invisible to the outer particle loop
+/// — so every particle runs straight to `Done` and resampling never triggers; the
+/// interesting thing this exercises is a nested `infer` called from inside `SMC`'s
+/// particle loop at all, which no test before this one did.
+#[test]
+fn nested_inference_under_smc() {
+    let src = format!(
+        "{TEAM}\
+let d = infer(SMC(4000), team(4, 9))
+print(d.mean)
+print(d.prob(1))
+print(d.ess)
+"
+    );
+    let values = numbers(&out(&src));
+    let ess = values[2];
+    close(
+        ess,
+        4000.0,
+        1e-9,
+        "no barrier crossed, so every weight stayed equal",
+    );
+    let (mean, p1, p2) = (0.767166899154295, 0.7353913134306811, 0.015887792861806985);
+    let var = p1 + 4.0 * p2 - mean * mean;
+    close(values[0], mean, 4.0 * (var / ess).sqrt(), "mean");
+    close(
+        values[1],
+        p1,
+        4.0 * (p1 * (1.0 - p1) / ess).sqrt(),
+        "P(exactly one)",
+    );
+}
+
 /// The depth limit is a comparison, not an addition. No program can nest deep
 /// enough to overflow a `u32`, but the public `infer` takes the depth from its
 /// caller, and `depth + 1` panicked there in debug and wrapped past the limit in

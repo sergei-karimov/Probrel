@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{assert_matches_pilot, err, numbers, out, out_seeded, run_with};
+use common::{assert_matches_pilot, close, err, numbers, out, out_seeded, run_with};
 use kestrel_infer::Limits;
 use kestrel_machine::codes;
 
@@ -394,4 +394,71 @@ print(d.mean)
         values[0], 300.0,
         "chatty never samples, so the mean is exact"
     );
+}
+
+/// The other barrier `SMC` stops at: `Step::Factor` returns `Halt::Barrier` with
+/// `log_alpha` set to the factor's own weight directly (`driver.rs`), where
+/// `Step::Observe`'s arm instead computes `log_alpha` by calling `log_prob` on a
+/// distribution and a value. Every other test in this file crosses barriers made
+/// of `observe`; this is the only one that crosses a barrier made of `factor`, so
+/// it is the only test that would fail to notice a bug confined to that arm — for
+/// example, the weight not being read at all, or being read from the wrong
+/// field.
+///
+/// The model ties the factor's weight to the sampled value, so a bug in the
+/// factor arm shows up in the posterior, not only in the evidence: `P(k = 1)` and
+/// `log_evidence` are both computed here from the closed form of the model
+/// (`Z = Σ_k Prior(k) · exp(w(k))`, `w(k) = −k/2`), independent of `SMC`, of
+/// `Enumerate`, and of each other. `Enumerate`'s own numbers are checked against
+/// that closed form to twelve digits before `SMC`'s are checked against either.
+///
+/// `TILT_P_SD`/`TILT_RATIO_SD` were measured offline the same way as the other
+/// pairs in this file, on two disjoint fifty-seed pilots of `tilt` through
+/// `SMC(500)` against the closed form above, larger of the two kept:
+///
+///     seeds 1000..1050: sd(P(k=1)) = 0.022122, sd(ratio) = 0.015351
+///     seeds 2000..2050: sd(P(k=1)) = 0.025497, sd(ratio) = 0.018923
+#[test]
+fn particles_stop_at_a_factor_barrier_too() {
+    const TILT_P_SD: f64 = 0.025497;
+    const TILT_RATIO_SD: f64 = 0.018923;
+    const TILT: &str = "\
+model tilt() -> Int {
+    let k = sample(UniformInt(1, 3))
+    factor(-0.5 * to_float(k))
+    k
+}
+";
+    // The closed form: a uniform prior on {1, 2, 3} and a factor of `−k/2`, so
+    // `Z = (1/3) · Σ_k exp(−k/2)` and `P(k) ∝ exp(−k/2)`.
+    let weights: Vec<f64> = (1..=3).map(|k| (-0.5 * f64::from(k)).exp() / 3.0).collect();
+    let z: f64 = weights.iter().sum();
+    let closed_p1 = weights[0] / z;
+    let closed_log_z = z.ln();
+
+    let exact = numbers(&out(&format!(
+        "{TILT}let d = infer(Enumerate, tilt())\nprint(d.prob(1))\nprint(d.log_evidence)\n"
+    )));
+    close(
+        exact[0],
+        closed_p1,
+        1e-12,
+        "Enumerate P(k=1) against the closed form",
+    );
+    close(
+        exact[1],
+        closed_log_z,
+        1e-12,
+        "Enumerate log Z against the closed form",
+    );
+
+    let src =
+        format!("{TILT}let d = infer(SMC(500), tilt())\nprint(d.prob(1))\nprint(d.log_evidence)\n");
+    let runs: Vec<Vec<f64>> = (0..12u64)
+        .map(|seed| numbers(&out_seeded(&src, seed)))
+        .collect();
+    let ps: Vec<f64> = runs.iter().map(|r| r[0]).collect();
+    assert_matches_pilot("P(k=1)", &ps, closed_p1, TILT_P_SD, SPREAD_FACTOR);
+    let ratios: Vec<f64> = runs.iter().map(|r| (r[1] - closed_log_z).exp()).collect();
+    assert_matches_pilot("Z", &ratios, 1.0, TILT_RATIO_SD, SPREAD_FACTOR);
 }
