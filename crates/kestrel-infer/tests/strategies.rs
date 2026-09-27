@@ -1,5 +1,7 @@
-//! The three strategies of plan 4 against answers derived outside the code
-//! (spec § 10).
+//! The strategies against answers derived outside the code (spec § 10): the
+//! three of plan 4 here, with `MH` and `SMC` in `mh.rs` and `smc.rs` beside
+//! this file, and the shared contracts — limits, error codes, seeds — covering
+//! all five.
 
 mod common;
 

@@ -163,8 +163,6 @@ impl<'p> Driver<'p, '_, '_> {
             .map_err(|message| RuntimeError::new(codes::NOT_COMPARABLE, message, span))
     }
 
-    /// One execution: sample at every `Sample`, accumulate the weight when the
-    /// strategy keeps it, resolve nested `infer` calls on the way.
     /// One execution of a model, and the only place a `sample` gets its value.
     ///
     /// Two knobs beyond plan 4's loop, and they are what `MH` and `SMC` are built
