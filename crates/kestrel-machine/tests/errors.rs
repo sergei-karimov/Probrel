@@ -185,6 +185,32 @@ fn step_name(step: &Step<'_>) -> &'static str {
     }
 }
 
+/// A query that would build a table of millions of entries refuses instead,
+/// with the same code `Enumerate` uses for the same reason. The quantile on
+/// the very same distribution still answers, because it builds nothing.
+#[test]
+fn a_table_too_large_to_build_is_k0508() {
+    let wide = err("print(len(Binomial(100000000, 0.5).table))\n");
+    assert_eq!(wide.code, codes::TOO_MANY_PATHS);
+    assert!(
+        wide.message.contains("table") && wide.message.contains("1000000"),
+        "{}",
+        wide.message
+    );
+    let sampled = err("print(len(UniformInt(1, 9000000000000000000).samples))\n");
+    assert_eq!(sampled.code, codes::TOO_MANY_PATHS);
+    // Just inside the limit the table is built as before.
+    assert_eq!(
+        out("print(len(UniformInt(1, 1000000).table))\n"),
+        "1000000\n"
+    );
+    // And the quantile of a distribution too wide for a table still answers.
+    assert_eq!(
+        out("print(Binomial(100000000, 0.5).quantile(0.5))\n"),
+        "50000000.0\n"
+    );
+}
+
 /// A distribution is a value, but not a comparable one: a table of distributions
 /// has no meaning, and the program that asks for one gets K0503 at the comparison
 /// rather than a silent answer.

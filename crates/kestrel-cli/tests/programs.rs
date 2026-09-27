@@ -105,10 +105,9 @@ fn every_golden_program_checks_and_lowers() {
     }
 }
 
-/// The showcase in `examples/`: three of the five run now, and the two that ask
-/// for `MH` or `SMC` stop with K0511 until plan 5.
+/// The showcase in `examples/`: all five run and print an answer.
 #[test]
-fn every_example_runs_or_names_the_missing_strategy() {
+fn every_example_runs() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
     let mut examples: Vec<PathBuf> = std::fs::read_dir(dir)
         .expect("read examples")
@@ -117,8 +116,7 @@ fn every_example_runs_or_names_the_missing_strategy() {
         .collect();
     examples.sort();
     assert_eq!(examples.len(), 5, "the showcase has five programs");
-    // `coin` asks for MH, `surveillance_hmm` for SMC.
-    let awaiting_plan_5 = ["coin.ksr", "surveillance_hmm.ksr"];
+    // Every example runs now: the last strategy landed with this plan.
     for path in examples {
         let name = path
             .file_name()
@@ -135,15 +133,10 @@ fn every_example_runs_or_names_the_missing_strategy() {
         );
         let run = kestrel(&["run", file]);
         let stderr = String::from_utf8(run.stderr).expect("diagnostics are UTF-8");
-        if awaiting_plan_5.contains(&name.as_str()) {
-            assert_eq!(run.status.code(), Some(2), "{name}: {stderr}");
-            assert!(stderr.contains("K0511"), "{name}: {stderr}");
-        } else {
-            assert_eq!(run.status.code(), Some(0), "{name}: {stderr}");
-            assert!(
-                !String::from_utf8_lossy(&run.stdout).is_empty(),
-                "{name} printed nothing"
-            );
-        }
+        assert_eq!(run.status.code(), Some(0), "{name}: {stderr}");
+        assert!(
+            !String::from_utf8_lossy(&run.stdout).is_empty(),
+            "{name} printed nothing"
+        );
     }
 }

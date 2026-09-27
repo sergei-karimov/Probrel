@@ -1,6 +1,8 @@
-//! Inference (plan-4 spec § 5): the strategies `Forward`, `Enumerate` and
-//! `Importance`, and the recursion that makes a nested `infer` an ordinary
-//! deterministic operator of its address (§ 7.5 of the main spec).
+//! Inference (main spec § 7.1): one execution core, over two axes — where a
+//! `sample`'s value comes from and where a run may stop — and the five
+//! strategies built on it (`Forward`, `Enumerate`, `Importance`, `MH`, `SMC`),
+//! plus the recursion that makes a nested `infer` an ordinary deterministic
+//! operator of its address (§ 7.5 of the main spec).
 //!
 //! The machine stops on every probabilistic operation and hands control here;
 //! it never generates randomness itself. This crate does not depend on
@@ -8,6 +10,9 @@
 //! table, by variant name.
 
 mod driver;
+mod mh;
+mod smc;
+mod trace;
 
 use std::io::Write;
 use std::rc::Rc;
@@ -76,9 +81,9 @@ pub enum Strategy {
     Forward(usize),
     Enumerate,
     Importance(usize),
-    /// Plan 5; recognized so the error can name it.
+    /// Plan 5: Metropolis–Hastings.
     Mh(usize, usize),
-    /// Plan 5.
+    /// Plan 5: sequential Monte Carlo.
     Smc(usize),
 }
 

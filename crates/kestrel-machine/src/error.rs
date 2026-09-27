@@ -19,14 +19,19 @@ pub mod codes {
     pub const BAD_PARAMETER: &str = "K0506";
     /// `Enumerate` met a `sample` of a distribution without a finite support.
     pub const NO_SUPPORT: &str = "K0507";
-    /// `Enumerate` exceeded its path budget (`--max-paths`).
+    /// A materialization budget is exceeded. Two of them share this code: the paths
+    /// and the support `Enumerate` may expand (`--max-paths`, checked by the driver)
+    /// and the size of a table `table`/`samples` may build (a fixed limit, checked
+    /// here in the machine). The message names which.
     pub const TOO_MANY_PATHS: &str = "K0508";
     /// Nested `infer` went deeper than the limit.
     pub const TOO_DEEP: &str = "K0509";
     /// The query does not apply to this kind of distribution.
     pub const NOT_APPLICABLE: &str = "K0510";
-    /// The strategy is not implemented yet (`MH`, `SMC`).
-    pub const NO_STRATEGY: &str = "K0511";
+    // K0511 is retired, not renumbered: it meant "this strategy is not implemented
+    // yet", and with `MH` and `SMC` in place nothing can raise it. The number stays
+    // reserved so the codes already written down — in tests, in messages, in the
+    // specs — keep meaning what they meant.
     /// Every execution got zero weight, so there is no posterior.
     pub const ZERO_LIKELIHOOD: &str = "K0512";
 }

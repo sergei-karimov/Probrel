@@ -1,0 +1,253 @@
+//! Single-site lightweight Metropolis–Hastings (Wingate, Stuhlmüller, Goodman,
+//! 2011), as § 7.1 of the main spec specifies it and § 4 of the plan-5 design
+//! fills in.
+//!
+//! A proposal re-runs the whole program, reusing the previous trace's value at
+//! every address but the one it resamples. That is only sound because the machine
+//! is deterministic given the values it is handed (§ 6.3) and because a nested
+//! `infer` is a function of its address (§ 7.5): the run therefore follows the
+//! same path, with the same addresses, until it passes the resampled site.
+
+use std::rc::Rc;
+
+use kestrel_machine::num::chain_ess;
+use kestrel_machine::value::{ModelValue, compare_values, values_equal};
+use kestrel_machine::{Addr, Dist, RuntimeError, Value, codes};
+use kestrel_syntax::Span;
+use rand_chacha::ChaCha20Rng;
+use rand_core::{Rng, SeedableRng};
+
+use crate::driver::{Context, Driver, Halt, Run, Source};
+use crate::trace::Trace;
+
+/// How many times the chain may try to find a starting trace with finite weight
+/// before giving up (§ 4.1). Documented rather than configurable: a program whose
+/// prior never reaches its observations needs a different program, not a larger
+/// number here.
+const START_ATTEMPTS: u32 = 1000;
+
+impl<'p> Driver<'p, '_, '_> {
+    /// `MH(n, burn)`: `burn + n` proposals, of which the last `n` states are kept.
+    pub(crate) fn metropolis(
+        &mut self,
+        model: &ModelValue<'p>,
+        seed: [u8; 32],
+        depth: u32,
+        n: usize,
+        burn: usize,
+        span: Span,
+    ) -> Result<Rc<Dist<'p>>, RuntimeError> {
+        let mut rng = ChaCha20Rng::from_seed(seed);
+        let (mut state, mut trace) = self.start(model, &mut rng, &seed, depth, span)?;
+        let mut points: Vec<(Value<'p>, f64)> = Vec::with_capacity(n);
+        for step in 0..burn + n {
+            if let Some((value, accepted)) = self.propose(model, &mut rng, &seed, depth, &trace)? {
+                state = value;
+                trace = accepted;
+            }
+            if step >= burn {
+                points.push((state.clone(), 0.0));
+            }
+        }
+        // Equal weights, and an effective sample size that says what the chain is
+        // worth rather than how many points it holds (§ 4.4).
+        let ess = chain_ess_of(&points);
+        Dist::chain(points, ess)
+            .map(Rc::new)
+            .map_err(|message| RuntimeError::new(codes::NOT_COMPARABLE, message, span))
+    }
+
+    /// The first state: run with fresh values until the weight is finite.
+    fn start(
+        &mut self,
+        model: &ModelValue<'p>,
+        rng: &mut ChaCha20Rng,
+        seed: &[u8; 32],
+        depth: u32,
+        span: Span,
+    ) -> Result<(Value<'p>, Trace<'p>), RuntimeError> {
+        for _ in 0..START_ATTEMPTS {
+            let mut trace = Trace::new();
+            let machine = kestrel_machine::Machine::start_model(self.program, model);
+            let run_as = Run {
+                source: Source::Fresh,
+                weighted: true,
+                barrier: false,
+            };
+            let mut ctx = Context {
+                rng,
+                seed: *seed,
+                depth,
+            };
+            let halt = self.run_once(
+                machine,
+                self.limits.fuel,
+                &mut ctx,
+                &run_as,
+                Some(&mut trace),
+            )?;
+            let Halt::Done { value, .. } = halt else {
+                unreachable!("no barrier was asked for")
+            };
+            if trace.log_gamma() > f64::NEG_INFINITY {
+                return Ok((value, trace));
+            }
+        }
+        Err(RuntimeError::new(
+            codes::ZERO_LIKELIHOOD,
+            format!(
+                "апостериорное распределение не определено: стратегия `MH` не нашла \
+                 трассы с конечным весом за {START_ATTEMPTS} попыток"
+            ),
+            span,
+        ))
+    }
+
+    /// One proposal. Returns the new state when it is accepted.
+    fn propose(
+        &mut self,
+        model: &ModelValue<'p>,
+        rng: &mut ChaCha20Rng,
+        seed: &[u8; 32],
+        depth: u32,
+        trace: &Trace<'p>,
+    ) -> Result<Option<(Value<'p>, Trace<'p>)>, RuntimeError> {
+        // A trace with no choices has nothing to resample: the chain stands still
+        // on a deterministic answer, which is the right answer.
+        if trace.is_empty() {
+            return Ok(None);
+        }
+        let site = trace.order()[pick(rng, trace.len())].clone();
+        let mut proposed = Trace::new();
+        let machine = kestrel_machine::Machine::start_model(self.program, model);
+        let run_as = Run {
+            source: Source::Reuse {
+                trace,
+                resample: &site,
+            },
+            weighted: true,
+            barrier: false,
+        };
+        let mut ctx = Context {
+            rng,
+            seed: *seed,
+            depth,
+        };
+        let halt = self.run_once(
+            machine,
+            self.limits.fuel,
+            &mut ctx,
+            &run_as,
+            Some(&mut proposed),
+        )?;
+        let Halt::Done { value, .. } = halt else {
+            unreachable!("no barrier was asked for")
+        };
+        // The invariant of § 7.1 step 4: the resampled address cannot vanish,
+        // because the run follows the same path until it reaches that address.
+        // Its failure means the machine is not deterministic, which is a bug here
+        // and not an error in the user's program.
+        debug_assert!(
+            proposed.contains(&site),
+            "the resampled address disappeared from the proposal: {site}"
+        );
+        if proposed.log_gamma() == f64::NEG_INFINITY {
+            return Ok(None);
+        }
+        // `fresh` are the addresses the proposal drew; `stale` are the ones the
+        // reverse move would have to draw to get back — the resampled site, and
+        // whatever the proposal dropped.
+        let stale: Vec<Addr> = trace
+            .order()
+            .iter()
+            .filter(|a| **a == site || !proposed.contains(a))
+            .cloned()
+            .collect();
+        let log_q_fwd = -(trace.len() as f64).ln() + proposed.log_density_at(proposed.fresh());
+        let log_q_rev = -(proposed.len() as f64).ln() + trace.log_density_at(&stale);
+        let log_alpha = proposed.log_gamma() - trace.log_gamma() + log_q_rev - log_q_fwd;
+        let accept = log_alpha >= 0.0 || unit(rng).ln() < log_alpha;
+        Ok(accept.then_some((value, proposed)))
+    }
+}
+
+/// The chain's effective sample size (§ 4.4).
+///
+/// Numeric states are measured directly. For anything else there is no
+/// autocorrelation of values to take, so the answer is the worst effective sample
+/// size among the values the chain visits often enough to estimate at all — a
+/// chain over an enum is judged by how well it pins down the probability of a
+/// state, and the worst-pinned state is the honest summary.
+fn chain_ess_of(points: &[(Value<'_>, f64)]) -> f64 {
+    let n = points.len();
+    if n == 0 {
+        return 0.0;
+    }
+    let numeric: Option<Vec<f64>> = points
+        .iter()
+        .map(|(v, _)| match v {
+            Value::Int(k) => Some(*k as f64),
+            Value::Float(x) => Some(*x),
+            Value::Bool(b) => Some(f64::from(*b)),
+            _ => None,
+        })
+        .collect();
+    if let Some(series) = numeric {
+        return chain_ess(&series);
+    }
+    // Frequencies by sorting, not by scanning: the first version compared each
+    // state against the values already seen and stopped at 128 of them, so a value
+    // that appears late in the chain — possibly the most frequent one — was never
+    // counted at all. Sorting the indices by the total order costs `n log n`
+    // comparisons and counts every value.
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by(|a, b| {
+        compare_values(&points[*a].0, &points[*b].0).unwrap_or(std::cmp::Ordering::Equal)
+    });
+    let mut frequent: Vec<usize> = Vec::new();
+    let mut best = (0usize, 0usize);
+    let mut run_start = 0usize;
+    // A value needs a hundredth of the chain to be estimable at all, so there can
+    // never be more than a hundred of them: no cap is needed, the threshold is one.
+    let threshold = ((n as f64) * 0.01).ceil() as usize;
+    for i in 1..=n {
+        let same = i < n
+            && compare_values(&points[order[i]].0, &points[order[run_start]].0)
+                == Some(std::cmp::Ordering::Equal);
+        if same {
+            continue;
+        }
+        let count = i - run_start;
+        if count > best.1 {
+            best = (order[run_start], count);
+        }
+        if count >= threshold {
+            frequent.push(order[run_start]);
+        }
+        run_start = i;
+    }
+    // Nothing reaches a hundredth: the most frequent value is the only probability
+    // this chain could estimate, so it is the one measured.
+    if frequent.is_empty() {
+        frequent.push(best.0);
+    }
+    frequent
+        .iter()
+        .map(|first| {
+            let indicators: Vec<f64> = points
+                .iter()
+                .map(|(v, _)| f64::from(values_equal(&points[*first].0, v) == Some(true)))
+                .collect();
+            chain_ess(&indicators)
+        })
+        .fold(f64::INFINITY, f64::min)
+}
+
+/// A uniform index below `n`, from the same stream everything else uses.
+fn pick(rng: &mut ChaCha20Rng, n: usize) -> usize {
+    ((unit(rng) * n as f64) as usize).min(n - 1)
+}
+
+fn unit(rng: &mut ChaCha20Rng) -> f64 {
+    (rng.next_u64() >> 11) as f64 * (1.0 / (1u64 << 53) as f64)
+}

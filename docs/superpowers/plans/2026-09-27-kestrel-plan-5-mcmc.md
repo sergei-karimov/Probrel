@@ -76,7 +76,7 @@ README.md        все пять стратегий; обе команды пр�
 
 **Interfaces:**
 - Consumes: `crate::num::{lgamma, logsumexp}` — уже есть в `main`.
-- Produces: `kestrel_machine::num::{betainc, kolmogorov_q, ks_statistic, ks_p_value, chain_ess}`. `betainc(a, b, x) -> f64` — регуляризованная неполная бета-функция (CDF `Beta`); `kolmogorov_q(lambda) -> f64` — функция выживания распределения Колмогорова; `ks_statistic(sorted: &[f64], cdf: impl Fn(f64) -> f64) -> f64` и `ks_p_value(d: f64, n: usize) -> f64` — статистика и p-значение Колмогорова–Смирнова с поправкой Стефенса; `chain_ess(values: &[f64]) -> f64` — ESS цепи по начальной положительной последовательности. Задача 3 берёт `chain_ess`, задача 5 — остальные.
+- Produces: `kestrel_machine::num::{betainc, kolmogorov_q, ks_statistic, ks_p_value, chain_ess}`. `betainc(x, a, b) -> f64` — регуляризованная неполная бета-функция `I_x(a, b)`, то есть CDF `Beta(a, b)` в точке `x` (аргумент первый, как в коде); `kolmogorov_q(lambda) -> f64` — функция выживания распределения Колмогорова; `ks_statistic(sorted: &[f64], cdf: impl Fn(f64) -> f64) -> f64` и `ks_p_value(d: f64, n: usize) -> f64` — статистика и p-значение Колмогорова–Смирнова с поправкой Стефенса; `chain_ess(xs: &[f64]) -> f64` — ESS цепи по начальной положительной последовательности. Задача 3 берёт `chain_ess`, задача 5 — остальные.
 
 - [ ] **Шаг 1: Дописать числовое ядро**
 
@@ -2292,6 +2292,9 @@ fn pick<'p>(points: &[(Value<'p>, f64)], rng: &mut dyn Rng) -> Value<'p> {
 Заменить:
 
 ```rust
+/// with the span of the constructor call.
+fn dist<'p>(built: Result<Builtin<'p>, BuildError>, span: Span) -> Res<'p> {
+    match built {
         Ok(b) => Ok(Value::Dist(Rc::new(Dist::Builtin(b)))),
         Err(message) => Err(RuntimeError::new(codes::BAD_PARAMETER, message, span)),
     }
@@ -2301,20 +2304,19 @@ fn pick<'p>(points: &[(Value<'p>, f64)], rng: &mut dyn Rng) -> Value<'p> {
 fn not_applicable(query: &str, d: &Dist<'_>, span: Span) -> RuntimeError {
     RuntimeError::new(
         codes::NOT_APPLICABLE,
-        format!("`{query}` не определён для {} распределения", d.kind()),
-        span,
-    )
 ```
 
 на:
 
 ```rust
+/// with the span of the constructor call.
+fn dist<'p>(built: Result<Builtin<'p>, BuildError>, span: Span) -> Res<'p> {
+    match built {
         Ok(b) => Ok(Value::Dist(Rc::new(Dist::Builtin(b)))),
         Err(message) => Err(RuntimeError::new(codes::BAD_PARAMETER, message, span)),
     }
 }
 
-/// K0510 names both the query and the kind of distribution it was asked of.
 /// The largest table a query will build: `10^6` entries.
 ///
 /// `Binomial(10^8, ½).table` is a hundred million pairs — gigabytes of machine
@@ -2354,12 +2356,10 @@ fn too_big_to_build(query: &str, d: &Dist<'_>, span: Span) -> Result<(), Runtime
     ))
 }
 
+/// K0510 names both the query and the kind of distribution it was asked of.
 fn not_applicable(query: &str, d: &Dist<'_>, span: Span) -> RuntimeError {
     RuntimeError::new(
         codes::NOT_APPLICABLE,
-        format!("`{query}` не определён для {} распределения", d.kind()),
-        span,
-    )
 ```
 
 **Edit:** `crates/kestrel-machine/src/prim.rs`
@@ -2899,8 +2899,9 @@ pub(crate) enum Halt<'p> {
         log_w: f64,
     },
     /// Only when a barrier was asked for: the weight of the segment just ended,
-    // Read by `SMC` in the next commit; the variant exists now because the core
-    // that produces it is this commit's subject.
+    // Read by `SMC` in the next task; the variant exists now because the core
+    // that produces it is this task's subject, and `clippy -D warnings` does not
+    // pass a variant nothing reads.
     #[allow(dead_code)]
     /// the machine ready to continue past it, and the fuel that is left — a
     /// particle carries its own budget across barriers, as `Enumerate`'s branches
@@ -4518,13 +4519,60 @@ mod trace;
 ```
 
 
-- [ ] **Шаг 3: Диспетчеризация последней стратегии**
+- [ ] **Шаг 3: Диспетчеризация последней стратегии и снятие заглушки**
+
+`Halt::Barrier` теперь читает `smc.rs`, поэтому `#[allow(dead_code)]`, который задача 3 поставила ради `clippy -D warnings`, уходит вместе со своим обещанием.
 
 **Edit:** `crates/kestrel-infer/src/driver.rs`
 
 Заменить:
 
 ```rust
+pub(crate) enum Halt<'p> {
+    Done {
+        value: Value<'p>,
+        log_w: f64,
+    },
+    /// Only when a barrier was asked for: the weight of the segment just ended,
+    // Read by `SMC` in the next task; the variant exists now because the core
+    // that produces it is this task's subject, and `clippy -D warnings` does not
+    // pass a variant nothing reads.
+    #[allow(dead_code)]
+    /// the machine ready to continue past it, and the fuel that is left — a
+    /// particle carries its own budget across barriers, as `Enumerate`'s branches
+    /// already do.
+    Barrier {
+        log_alpha: f64,
+        machine: Machine<'p>,
+```
+
+на:
+
+```rust
+pub(crate) enum Halt<'p> {
+    Done {
+        value: Value<'p>,
+        log_w: f64,
+    },
+    /// Only when a barrier was asked for: the weight of the segment just ended,
+    /// the machine ready to continue past it, and the fuel that is left — a
+    /// particle carries its own budget across barriers, as `Enumerate`'s branches
+    /// already do.
+    Barrier {
+        log_alpha: f64,
+        machine: Machine<'p>,
+```
+
+**Edit:** `crates/kestrel-infer/src/driver.rs`
+
+Заменить:
+
+```rust
+    ) -> Result<Rc<Dist<'p>>, RuntimeError> {
+        match strategy {
+            Strategy::Forward(n) => self.sampling(model, seed, depth, span, n, false),
+            Strategy::Importance(n) => self.sampling(model, seed, depth, span, n, true),
+            Strategy::Enumerate => self.enumerate(model, seed, depth, span),
             Strategy::Mh(n, burn) => self.metropolis(model, seed, depth, n, burn, span),
             Strategy::Smc(_) => Err(RuntimeError::new(
                 codes::NO_STRATEGY,
@@ -4534,13 +4582,30 @@ mod trace;
                 ),
                 span,
             )),
+        }
+    }
+
+    /// `Forward(n)` and `Importance(n)`: n independent executions, sampling at
+    /// every `Sample`. They differ only in whether the weight is kept.
+    fn sampling(
 ```
 
 на:
 
 ```rust
+    ) -> Result<Rc<Dist<'p>>, RuntimeError> {
+        match strategy {
+            Strategy::Forward(n) => self.sampling(model, seed, depth, span, n, false),
+            Strategy::Importance(n) => self.sampling(model, seed, depth, span, n, true),
+            Strategy::Enumerate => self.enumerate(model, seed, depth, span),
             Strategy::Mh(n, burn) => self.metropolis(model, seed, depth, n, burn, span),
             Strategy::Smc(n) => self.sequential(model, seed, depth, n, span),
+        }
+    }
+
+    /// `Forward(n)` and `Importance(n)`: n independent executions, sampling at
+    /// every `Sample`. They differ only in whether the weight is kept.
+    fn sampling(
 ```
 
 
