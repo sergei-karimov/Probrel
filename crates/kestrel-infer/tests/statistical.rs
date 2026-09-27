@@ -352,9 +352,13 @@ let calls = [1, 0, 2, 5, 4, 8, 11]
 ///
 /// The ESS itself is the one number here that the run reports about itself — one
 /// of the three forms § 10 sanctions, not a violation of the discipline the rest
-/// of this file follows. But the risk is real: an ESS a strategy *understates*
-/// would only tighten this bound, while one it *overstates* would loosen it and
-/// let a wrong estimate hide behind a falsely generous tolerance.
+/// of this file follows. But the risk is real, and it runs this way: the bound is
+/// `4·√(σ²/ESS)`, so an ESS a strategy **understates** makes it *wider* and lets a
+/// wrong estimate hide behind a falsely generous tolerance, while one it
+/// **overstates** makes it narrower and could fail a correct estimate. The known
+/// bias of `chain_ess` points the safe way for this test — reaching its lag cap
+/// overstates ESS, which tightens the bound rather than loosening it — but that is
+/// this estimator's bias, not a guarantee about any number a run reports.
 /// `mh_matches_the_beta_posterior_by_kolmogorov_smirnov` above is the check beside
 /// it that depends on no ESS any run reports — it judges the chain's whole
 /// distribution against the exact CDF instead.
