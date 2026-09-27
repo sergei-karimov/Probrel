@@ -3,7 +3,8 @@
 
 mod common;
 
-use common::{err, numbers, out, out_seeded};
+use common::{err, numbers, out, out_seeded, run_with};
+use kestrel_infer::Limits;
 use kestrel_machine::codes;
 
 /// The average of a sample and the standard error of that average: the yardstick
@@ -335,5 +336,43 @@ print(d.ess)
     assert!(
         worst > 40.0,
         "the weakest of twelve runs kept ESS = {worst} out of 400 particles"
+    );
+}
+
+/// The step limit is per execution, and a particle's execution spans every
+/// barrier it crosses (§ 7.6): the fuel a particle has left when it stops at a
+/// barrier is what it must carry into the next step, not a fresh budget. This
+/// model has nothing to sample, so every particle takes the same three hundred
+/// and one steps between barriers, and finishing the whole path costs exactly
+/// 1205 (measured directly, by bisecting the budget). A budget of 50 is nowhere
+/// near enough for that — but it is ten times more than any single barrier-to-
+/// barrier segment costs (4), so a particle whose fuel were reset to the full
+/// budget at every barrier, instead of carrying its remainder forward, would
+/// cross all three hundred and one of them without ever running out.
+#[test]
+fn fuel_travels_with_the_particle_across_barriers() {
+    let src = "\
+model chatty(n: Int) -> Int {
+    for i in range(0, n) {
+        observe(Bernoulli(0.5), true)
+    }
+    n
+}
+let d = infer(SMC(3), chatty(300))
+print(d.mean)
+";
+    let limits = Limits {
+        fuel: 50,
+        ..Limits::default()
+    };
+    let (_, error) = run_with(src, &limits, 0);
+    let error = error.expect("50 steps cannot cover a 1205-step path if fuel is not reset");
+    assert_eq!(error.code, codes::OUT_OF_FUEL);
+    // With the default budget the same model finishes: nothing is sampled, so
+    // the mean is exactly the argument, every time.
+    let values = numbers(&out(src));
+    assert_eq!(
+        values[0], 300.0,
+        "chatty never samples, so the mean is exact"
     );
 }

@@ -1,4 +1,6 @@
-//! The three strategies of plan 4 (spec § 5) over one shared execution loop.
+//! One execution core, over two axes — where a `sample`'s value comes from and
+//! where a run may stop — and the five strategies built on it (main spec § 7.1):
+//! `Forward`, `Enumerate`, `Importance`, `MH` and `SMC`.
 //!
 //! Every strategy runs the same machine and differs only in what it does at a
 //! `Sample` and at an `Observe`/`Factor`, exactly as § 7.1 of the main spec
