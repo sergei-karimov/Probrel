@@ -207,6 +207,7 @@ pub fn eval<'p>(
         }
         Table => {
             let d = dist_of(&args[0]);
+            too_big_to_build("table", d, span)?;
             match d.table() {
                 Some(Ok(table)) => Ok(pairs(table)),
                 // A table has to compare its values in order to aggregate them.
@@ -216,6 +217,7 @@ pub fn eval<'p>(
         }
         Samples => {
             let d = dist_of(&args[0]);
+            too_big_to_build("samples", d, span)?;
             match d.samples() {
                 Some(points) => Ok(pairs(points)),
                 None => Err(not_applicable("samples", d, span)),
@@ -248,6 +250,45 @@ fn dist<'p>(built: Result<Builtin<'p>, BuildError>, span: Span) -> Res<'p> {
 }
 
 /// K0510 names both the query and the kind of distribution it was asked of.
+/// The largest table a query will build: `10^6` entries.
+///
+/// `Binomial(10^8, ½).table` is a hundred million pairs — gigabytes of machine
+/// values — and nothing downstream can use them: printing shows twenty rows. The
+/// limit is fixed rather than a flag because v0.1 has no use for a larger one; if
+/// one appears, it becomes a flag then.
+///
+/// It is deliberately *not* `--max-paths`. That limit belongs to the inference
+/// driver, which lives in a crate that depends on this one, and the machine knows
+/// nothing about strategies (§ 6.3 of the main spec). Threading it down here would
+/// invert that dependency to guard a query that never needed it — `Enumerate`
+/// expands its support in the driver, which checks `support_len()` first.
+const MAX_TABLE: u128 = 1_000_000;
+
+/// K0508 for a query whose support is too large to materialize. The code is the
+/// same one `Enumerate` uses when it exceeds its path budget: both mean "more than
+/// we will build", and the message says which limit was hit.
+fn too_big_to_build(query: &str, d: &Dist<'_>, span: Span) -> Result<(), RuntimeError> {
+    // `query_len`, not `support_len`: an `Empirical` has no support to expand, but
+    // it does have points to copy, and `pairs` copies them all in a single machine
+    // step — so neither fuel nor anything else would bound that.
+    let size = match d.query_len() {
+        Some(size) => size,
+        None => return Ok(()),
+    };
+    if size <= MAX_TABLE {
+        return Ok(());
+    }
+    Err(RuntimeError::new(
+        codes::TOO_MANY_PATHS,
+        format!(
+            "`{query}` строит таблицу на {size} значений, а предел материализации — \
+             {MAX_TABLE}: у распределения `{}` слишком широкий носитель",
+            d.name()
+        ),
+        span,
+    ))
+}
+
 fn not_applicable(query: &str, d: &Dist<'_>, span: Span) -> RuntimeError {
     RuntimeError::new(
         codes::NOT_APPLICABLE,
@@ -572,6 +613,50 @@ mod tests {
                 assert!((total - 1.0).abs() < 1e-12, "probabilities sum to {total}");
             }
             other => panic!("expected a list, got {}", other.kind_name()),
+        }
+    }
+    /// The guard counts what a query would build, not what a support would hold:
+    /// an `Empirical` has no support at all, but copying a million of its points
+    /// costs exactly as much as inventing them.
+    #[test]
+    fn the_materialization_guard_covers_tabular_distributions() {
+        let program = program();
+        let mut sink = Vec::new();
+        let span = Span::new(0, 1);
+        let big: Vec<(Value<'static>, f64)> =
+            (0..1_000_001).map(|i| (Value::Int(i), 0.0)).collect();
+        let empirical = Value::Dist(Rc::new(Dist::empirical(big.clone(), None).unwrap()));
+        let exact = Value::Dist(Rc::new(Dist::exact(big).unwrap()));
+        for (name, d) in [("empirical", &empirical), ("exact", &exact)] {
+            for op in [PrimOp::Table, PrimOp::Samples] {
+                let error = eval(op, std::slice::from_ref(d), span, &program, &mut sink)
+                    .expect_err(&format!("{name}: {op:?} must refuse a million entries"));
+                assert_eq!(error.code, codes::TOO_MANY_PATHS, "{name}");
+                assert!(
+                    error.message.contains("1000001") && error.message.contains("1000000"),
+                    "{name}: {}",
+                    error.message
+                );
+            }
+            // The queries that read the table without copying it still work.
+            // (`ess` is for sampled distributions only, so it is asked of the
+            // empirical one alone — that is K0510 by design, not by size.)
+            let readers: &[PrimOp] = if name == "empirical" {
+                &[PrimOp::Mean, PrimOp::Ess]
+            } else {
+                &[PrimOp::Mean]
+            };
+            for op in readers {
+                eval(*op, std::slice::from_ref(d), span, &program, &mut sink)
+                    .unwrap_or_else(|e| panic!("{name}: {op:?} must still answer: {e:?}"));
+            }
+        }
+        // Just inside the limit both queries build as before.
+        let ok: Vec<(Value<'static>, f64)> = (0..1_000_000).map(|i| (Value::Int(i), 0.0)).collect();
+        let small = Value::Dist(Rc::new(Dist::empirical(ok, None).unwrap()));
+        for op in [PrimOp::Table, PrimOp::Samples] {
+            eval(op, std::slice::from_ref(&small), span, &program, &mut sink)
+                .unwrap_or_else(|e| panic!("{op:?} at the limit must work: {e:?}"));
         }
     }
 }

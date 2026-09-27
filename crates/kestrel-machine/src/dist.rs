@@ -52,6 +52,13 @@ pub enum Dist<'p> {
     Empirical {
         points: Vec<(Value<'p>, f64)>,
         log_z: Option<f64>,
+        /// A ready-made effective sample size, when the producer knows better than
+        /// the weights do. `MH` fills it: its points carry equal weights, so the
+        /// usual `1/Σw²` would report the length of the chain as though every
+        /// state were independent — often a hundredfold overstatement (§ 4.4 of
+        /// the plan-5 design). `None` everywhere else, and then the weights
+        /// answer.
+        ess: Option<f64>,
     },
 }
 
@@ -73,14 +80,26 @@ fn require(cond: bool, message: impl Into<BuildError>) -> Result<(), BuildError>
     if cond { Ok(()) } else { Err(message.into()) }
 }
 
-/// The largest integer an `f64` still tells apart from its neighbour: `2^53`.
-/// The counts of `Poisson` and `Binomial` are bounded by it, because every one of
-/// their formulas — the mode, the pmf through `lgamma`, the outward walk — reads
-/// the parameter as an `f64`, and `λ as i64` would saturate beyond `i64::MAX`.
+/// The largest count `Poisson` and `Binomial` accept: `10^8`.
 ///
-/// Sampling still costs `O(√λ)` pmf terms, so a λ near the bound is slow though
-/// finite; a rejection sampler for that regime belongs to a later plan.
-const EXACT_INT: f64 = 9_007_199_254_740_992.0;
+/// The bound is not about representability — `2^53` would be that, and plan 4 used
+/// it. It is about our own pmf. `log_prob` adds terms of order `k·ln λ` and
+/// `lgamma(k+1)`; at λ = 10¹² those are ~10¹³, so the result — about −15 — carries
+/// an absolute error near 5·10⁻³, and the probabilities it returns are half a
+/// percent wrong. Measured: the ratio of the exact pmf to a dominating envelope
+/// leaves 1.0 by 0.8 % at λ = 10¹² and by a factor of 10⁵⁸ at 2⁵³.
+///
+/// The rule behind the number: the pmf's relative error stays below 10⁻⁶.
+/// `ε·λ·ln λ ≤ 10⁻⁶` needs `λ·ln λ ≤ 4.5·10⁹`, that is λ ≲ 2·10⁸; 10⁸ is that
+/// rounded down to a power of ten. The error there was then measured, not
+/// assumed — comparing the ratio `f(k+1)/f(k)` as `log_prob` computes it against
+/// its closed form `λ/(k+1)` gives 1.4·10⁻¹² at λ = 10⁴, 1.6·10⁻⁹ at 10⁶ and
+/// 2.5·10⁻⁷ at 10⁸.
+///
+/// Lifting the limit needs a stable relative pmf — a Stirling difference instead
+/// of a difference of two large logarithms — which is later work, not a constant
+/// to raise.
+const COUNT_LIMIT: f64 = 1e8;
 
 impl<'p> Builtin<'p> {
     pub fn bernoulli(p: f64) -> Result<Self, BuildError> {
@@ -176,10 +195,10 @@ impl<'p> Builtin<'p> {
             format!("у `Binomial` параметр `p` должен лежать в [0, 1], а не {p}"),
         )?;
         require(
-            (n as f64) <= EXACT_INT,
+            (n as f64) <= COUNT_LIMIT,
             format!(
-                "у `Binomial` параметр `n` не может превышать 2^53, а не {n}: \
-                 выше этой границы соседние счётчики неразличимы в `f64`"
+                "у `Binomial` параметр `n` не может превышать 10^8, а не {n}: \
+                 выше этой границы наша собственная pmf теряет точность"
             ),
         )?;
         Ok(Builtin::Binomial(n, p))
@@ -192,10 +211,10 @@ impl<'p> Builtin<'p> {
             format!("у `Poisson` параметр `λ` должен быть положительным, а не {lambda}"),
         )?;
         require(
-            lambda <= EXACT_INT,
+            lambda <= COUNT_LIMIT,
             format!(
-                "у `Poisson` параметр `λ` не может превышать 2^53, а не {lambda}: \
-                 выше этой границы соседние счётчики неразличимы в `f64`"
+                "у `Poisson` параметр `λ` не может превышать 10^8, а не {lambda}: \
+                 выше этой границы наша собственная pmf теряет точность"
             ),
         )?;
         Ok(Builtin::Poisson(lambda))
@@ -353,6 +372,362 @@ fn std_normal(rng: &mut dyn Rng) -> f64 {
         let s = u * u + v * v;
         if s > 0.0 && s < 1.0 {
             return u * (-2.0 * s.ln() / s).sqrt();
+        }
+    }
+}
+/// The quantile of a count distribution: the smallest `k` whose cumulative
+/// probability reaches `q`.
+///
+/// Summed over the window `mode ± 40σ` only. Beyond it the mass is below
+/// `10⁻³⁰⁰` (measured: `10⁻³¹¹` at λ = 10⁴, `10⁻³⁴⁹` at λ = 10⁸), and inside it
+/// the terms come from the recurrence `f(k+1) = f(k)·r(k)` — one multiplication
+/// each, instead of the pair of `lgamma`s a fresh `log_prob` would cost. At
+/// λ = 10⁸ that is 8·10⁵ multiplications instead of 10⁸ `lgamma` pairs: the
+/// difference between milliseconds and minutes.
+///
+/// Two regimes, because subtracting from a cumulative sum has a floor. For an
+/// ordinary `q` the walk starts at the mode and works outward in linear space:
+/// fast, and its precision — the ulp of the mass below the mode, about `10⁻¹⁷` —
+/// is far below any `q` worth asking about. Below `10⁻¹²` that floor would decide
+/// the answer instead of the distribution (`q = 10⁻³²⁰` came back at eight sigma
+/// below the mean, where the subtraction ran out of digits, rather than at
+/// thirty-eight where it belongs), so a `q` that small is answered by accumulating
+/// **upward in log space** from the window's edge, where every term is
+/// representable however small. Forty sigma covers the whole range an `f64` can
+/// hold: the mass below the edge is `e^-819` at λ = 10⁶.
+///
+/// The crossover was measured, not chosen: at λ = 10⁶ the two paths return the
+/// same `k` for every `q` from 10⁻⁴ down to 10⁻¹², and diverge by 4 counts
+/// (0.004 σ) at 10⁻¹³ and by 30 at 10⁻¹⁴.
+fn count_quantile(
+    q: f64,
+    mode: i64,
+    sigma: f64,
+    lo: i64,
+    hi: Option<i64>,
+    log_pmf: impl Fn(i64) -> f64,
+    ratio: impl Fn(i64) -> f64,
+) -> f64 {
+    if q <= 0.0 {
+        return lo as f64;
+    }
+    let span = (40.0 * sigma) as i64 + 5;
+    let from = mode.saturating_sub(span).max(lo);
+    let to = match hi {
+        Some(h) => mode.saturating_add(span).min(h),
+        None => mode.saturating_add(span),
+    };
+    // A `q` this small lives where linear sums have no digits left; the log-space
+    // walk answers it exactly.
+    if q < 1e-12 {
+        let log_q = q.ln();
+        let mut log_f = log_pmf(from);
+        let mut log_acc = f64::NEG_INFINITY;
+        let mut k = from;
+        loop {
+            log_acc = logsumexp(&[log_acc, log_f]);
+            if log_acc >= log_q || k >= to {
+                return k as f64;
+            }
+            let r = ratio(k);
+            if r <= 0.0 {
+                return k as f64;
+            }
+            log_f += r.ln();
+            k += 1;
+        }
+    }
+    // The walk starts at the mode, never at an edge of the window: forty sigma
+    // out the pmf is below `1e-300` and underflows to zero, and a recurrence that
+    // starts from zero stays there.
+    let at_mode = log_pmf(mode).exp();
+    // Everything strictly below the mode, by walking down: `f(k−1) = f(k)/r(k−1)`.
+    let mut below = 0.0;
+    let mut f = at_mode;
+    let mut k = mode;
+    while k > from {
+        let r = ratio(k - 1);
+        if r <= 0.0 {
+            break;
+        }
+        f /= r;
+        below += f;
+        k -= 1;
+    }
+    if q > below {
+        // Above the mode: accumulate upward from the cumulative mass at the mode.
+        let mut acc = below + at_mode;
+        let (mut f, mut k) = (at_mode, mode);
+        while acc < q && k < to {
+            f *= ratio(k);
+            acc += f;
+            k += 1;
+        }
+        return k as f64;
+    }
+    // Below the mode: walk down again, taking terms off the cumulative mass. After
+    // removing `f(k)`, `remaining` is the cumulative probability up to `k − 1`, so
+    // the answer is the first `k` whose removal would leave less than `q`.
+    let mut remaining = below;
+    let (mut f, mut k) = (at_mode, mode);
+    while k > from {
+        let r = ratio(k - 1);
+        if r <= 0.0 {
+            break;
+        }
+        f /= r;
+        if remaining - f < q {
+            return (k - 1) as f64;
+        }
+        remaining -= f;
+        k -= 1;
+    }
+    from as f64
+}
+
+/// The quantile of `UniformInt(lo, hi)`: `lo + ⌈q·N⌉ − 1`, computed in integers.
+///
+/// `q · N` in `f64` loses significant bits once `N` passes 2^53, and `N` can be
+/// the whole width of `i64`. So `q` is decomposed exactly as `m·2^e` — `m` is its
+/// 53-bit mantissa — the product `m·N` stays under 2^117 and fits a `u128`, and
+/// the division by `2^(−e)` is a shift rounded up.
+///
+/// The index is then exact. The answer is not: the query returns `Float`, so for
+/// a span above 2^53 the result is the nearest representable value — up to half
+/// an ulp from the exact index, about 1024 counts at 9·10¹⁸. That is a limit of
+/// the return type, not of this computation.
+fn uniform_int_quantile(q: f64, lo: i64, hi: i64) -> f64 {
+    if q <= 0.0 {
+        return lo as f64;
+    }
+    if q >= 1.0 {
+        return hi as f64;
+    }
+    let n = int_span(lo, hi);
+    let bits = q.to_bits();
+    let exponent = ((bits >> 52) & 0x7ff) as i64;
+    let fraction = bits & ((1u64 << 52) - 1);
+    let (mantissa, shift) = if exponent == 0 {
+        (u128::from(fraction), 1074u32)
+    } else {
+        (
+            u128::from(fraction | (1u64 << 52)),
+            (1075 - exponent) as u32,
+        )
+    };
+    let product = mantissa * n;
+    let k = if shift >= 128 {
+        1
+    } else {
+        let whole = product >> shift;
+        let rounded_up = if product & ((1u128 << shift) - 1) != 0 {
+            1
+        } else {
+            0
+        };
+        (whole + rounded_up).max(1).min(n)
+    };
+    // `lo + k − 1` in i128: the sum stays inside the support, but `lo + k` alone
+    // could pass `i64::MAX` on the way.
+    (i128::from(lo) + (k as i128) - 1) as f64
+}
+
+/// A rejection sampler for a count distribution whose pmf is log-concave, with
+/// an envelope derived from that log-concavity and nothing else.
+///
+/// Both `Poisson` and `Binomial` have a decreasing ratio `r(k) = f(k+1)/f(k)`,
+/// which is exactly what log-concavity means. Take the mode `m` and a flat piece
+/// of half-width `s = ⌈σ⌉` around it; beyond the piece, every further step
+/// multiplies by at most the ratio at its edge. So
+///
+/// ```text
+/// g(k) = f(m)                      on [L, R]
+/// g(k) = f(R)·r(R)^(k−R)           above R
+/// g(k) = f(L)·(1/r(L−1))^(L−k)     below L
+/// ```
+///
+/// dominates `f` everywhere: inside the piece because `m` is the mode, outside
+/// because `f(k) = f(R)·Π r(j) ≤ f(R)·r(R)^(k−R)`. No fitted constants, so
+/// nothing to get wrong by transcription — and the ratios come from their closed
+/// forms, never from a difference of two `log_prob`s, which at large parameters
+/// has no significant digits left (§ 6.4 of the plan-5 spec).
+///
+/// The measured cost is 1.27–1.28 attempts per draw across the whole range of
+/// parameters, against `O(√λ)` pmf evaluations for the outward walk.
+struct Envelope {
+    left: i64,
+    right: i64,
+    lo: i64,
+    hi: Option<i64>,
+    f_mode: f64,
+    f_left: f64,
+    f_right: f64,
+    /// `f(right+1)/f(right)`, and zero when the support ends at `right`.
+    ratio_right: f64,
+    /// `f(left−1)/f(left)`, and zero when the support starts at `left`.
+    ratio_left: f64,
+    mass_flat: f64,
+    mass_right: f64,
+    mass_left: f64,
+    /// How far above the pmf the envelope is held, to cover the pmf's own
+    /// numerical error. See `new`.
+    margin: f64,
+}
+
+impl Envelope {
+    /// `pmf` and `ratio` are the distribution's own; `ratio(k)` must be
+    /// `f(k+1)/f(k)` in closed form. `scale` is the parameter the pmf's large
+    /// terms are built from — λ for `Poisson`, `n` for `Binomial`.
+    ///
+    /// Domination is exact in arithmetic, but the pmf we compare against is not:
+    /// `log_prob` sums terms of order `scale·ln scale`, so `f` carries a relative
+    /// error of about `ε·scale·ln scale` — measured at 1.4·10⁻¹² for λ = 10⁴,
+    /// 1.6·10⁻⁹ for 10⁶ and 2.5·10⁻⁷ for 10⁸. Where that error pushes the computed
+    /// `f` above the computed `g`, the acceptance probability would clip at one and
+    /// that `k` would come out too often. So the envelope is held a `margin` above
+    /// `g`, and the ratio can never clip.
+    ///
+    /// The margin has two terms, and they stand on different ground. Write
+    /// `u = ε/2 = 2⁻⁵³` for the unit roundoff, so every correctly rounded
+    /// operation multiplies its result by `1 + θ` with `|θ| ≤ u`.
+    ///
+    /// **The envelope's own arithmetic — derived.** A tail value is
+    /// `f(edge)·r^d`, and its error accumulates like this:
+    ///
+    /// - `r` itself. `Poisson` computes `λ / (k+1)`: the conversion of `k+1` is
+    ///   exact below `2⁵³`, so one division gives `|δ_r| ≤ u`. `Binomial` computes
+    ///   `(n−k)·p / ((k+1)·(1−p))`: `1−p` is exact for `p ≥ ½` (Sterbenz) and
+    ///   carries `u` otherwise, and two multiplications and a division add three
+    ///   more, so `|δ_r| ≤ 4u`. The **left** tail uses the reciprocal
+    ///   `1/r(left−1)`, one division more: `2u` for `Poisson`, `5u` for `Binomial`.
+    /// - `r^d` through `powi`, which squares repeatedly: at most `2·log₂ d`
+    ///   multiplications, so `(1+u)^{2log₂ d} − 1 ≈ 2u·log₂ d`, on top of the
+    ///   ratio's own error amplified by the exponent, `d·|δ_r| ≤ 4u·d`.
+    /// - one multiplication by `f(edge)` and two in the acceptance test: `3u`.
+    ///
+    /// Total `≤ 5u·d + 2u·log₂ d + 3u` in the worst case (the left tail of a
+    /// `Binomial`), and since `4ε·d = 8u·d` and `128ε = 256u ≥ 2u·log₂ d + 3u` for
+    /// every `d` an `f64` can hold, the term `4·ε·(d_max + 32)` covers all of it
+    /// with room. `d` is bounded too, and by the
+    /// generator rather than by taste: `unit` returns a multiple of `2⁻⁵³`, so the
+    /// smallest positive uniform is `2⁻⁵³` and `j = ⌊ln u / ln r⌋` can never exceed
+    /// `ln(2⁻⁵³)/ln r` — 186 steps at λ = 30, 374 281 at λ = 10⁸, about 37 σ at
+    /// every scale. The price is 3.3·10⁻¹⁰ of acceptance at λ = 10⁸.
+    ///
+    /// **The pmf's own error — measured, and not provable here.** The first term,
+    /// `16·ε·scale·ln scale`, covers the difference between `log_prob` at `k` and
+    /// at the edge, measured against the closed-form ratio: 1.4·10⁻¹² at λ = 10⁴,
+    /// 1.6·10⁻⁹ at 10⁶, 2.5·10⁻⁷ at 10⁸. A *proof* would need a formal error bound
+    /// for our `lgamma`, which we do not have and which is a piece of work of its
+    /// own. This is the same accuracy the user already sees in `log_prob`, and it
+    /// is what `COUNT_LIMIT` keeps below 10⁻⁶: no sampler can be more accurate
+    /// than the density it samples from, whatever envelope it uses.
+    ///
+    /// The margin is a constant, not a function of `k`: a `k`-dependent margin
+    /// would tilt the accepted distribution by `1/(1 + m(k))` and stop the sampler
+    /// being exact.
+    fn new(
+        mode: i64,
+        sigma: f64,
+        scale: f64,
+        lo: i64,
+        hi: Option<i64>,
+        pmf: impl Fn(i64) -> f64,
+        ratio: impl Fn(i64) -> f64,
+    ) -> Envelope {
+        let s = sigma.ceil().max(1.0) as i64;
+        let left = mode.saturating_sub(s).max(lo);
+        let right = match hi {
+            Some(h) => mode.saturating_add(s).min(h),
+            None => mode.saturating_add(s),
+        };
+        let (f_mode, f_left, f_right) = (pmf(mode), pmf(left), pmf(right));
+        let ratio_right = if hi.is_some_and(|h| right >= h) {
+            0.0
+        } else {
+            ratio(right)
+        };
+        let ratio_left = if left <= lo {
+            0.0
+        } else {
+            // `f(left−1)/f(left)` is the reciprocal of the ratio one step below.
+            let r = ratio(left - 1);
+            if r > 0.0 { 1.0 / r } else { 0.0 }
+        };
+        let tail = |f: f64, r: f64| {
+            if (0.0..1.0).contains(&r) {
+                f * r / (1.0 - r)
+            } else {
+                0.0
+            }
+        };
+        // The largest exponent a tail can ever propose. `unit` returns a multiple
+        // of `2⁻⁵³`, so the smallest positive uniform is `2⁻⁵³`, and the geometric
+        // step `⌊ln u / ln r⌋` is bounded by `ln(2⁻⁵³)/ln r`.
+        let max_steps = |r: f64| {
+            const U_MIN: f64 = 1.0 / (1u64 << 53) as f64;
+            if r > 0.0 && r < 1.0 {
+                (U_MIN.ln() / r.ln()).ceil()
+            } else {
+                0.0
+            }
+        };
+        Envelope {
+            left,
+            right,
+            lo,
+            hi,
+            f_mode,
+            f_left,
+            f_right,
+            ratio_right,
+            ratio_left,
+            mass_flat: (right - left + 1) as f64 * f_mode,
+            mass_right: tail(f_right, ratio_right),
+            mass_left: tail(f_left, ratio_left),
+            margin: 16.0 * f64::EPSILON * scale * scale.max(2.0).ln()
+                + 4.0 * f64::EPSILON * (max_steps(ratio_right).max(max_steps(ratio_left)) + 32.0),
+        }
+    }
+
+    fn g(&self, k: i64) -> f64 {
+        if k >= self.left && k <= self.right {
+            self.f_mode
+        } else if k > self.right {
+            self.f_right * self.ratio_right.powi((k - self.right) as i32)
+        } else {
+            self.f_left * self.ratio_left.powi((self.left - k) as i32)
+        }
+    }
+
+    fn total(&self) -> f64 {
+        self.mass_flat + self.mass_right + self.mass_left
+    }
+
+    fn sample(&self, rng: &mut dyn Rng, pmf: impl Fn(i64) -> f64) -> i64 {
+        loop {
+            let piece = unit(rng) * self.total();
+            let k = if piece < self.mass_flat {
+                let width = (self.right - self.left + 1) as f64;
+                self.left + (unit(rng) * width) as i64
+            } else if piece < self.mass_flat + self.mass_right {
+                // Geometric with ratio `ratio_right`, starting one past the piece.
+                let j = (unit_open(rng).ln() / self.ratio_right.ln()) as i64;
+                self.right.saturating_add(1).saturating_add(j)
+            } else {
+                let j = (unit_open(rng).ln() / self.ratio_left.ln()) as i64;
+                self.left.saturating_sub(1).saturating_sub(j)
+            };
+            if k < self.lo || self.hi.is_some_and(|h| k > h) {
+                continue;
+            }
+            // The acceptance test compares against the pmf, with the envelope held
+            // `margin` above it so the ratio can never exceed one however the pmf
+            // rounds. The sampler is then as accurate as the density itself — no
+            // better, and no worse.
+            if unit(rng) * self.g(k) * (1.0 + self.margin) <= pmf(k) {
+                return k;
+            }
         }
     }
 }
@@ -568,14 +943,24 @@ impl<'p> Builtin<'p> {
                 }
             }
             Builtin::Binomial(n, p) => {
-                let mode = ((*n as f64 + 1.0) * p).floor() as i64;
-                Value::Int(sample_outward(
-                    unit(rng),
-                    mode.clamp(0, *n),
-                    0,
-                    Some(*n),
-                    |k| self.log_prob(&Value::Int(k)).exp(),
-                ))
+                let mode = (((*n as f64 + 1.0) * p).floor() as i64).clamp(0, *n);
+                let pmf = |k: i64| self.log_prob(&Value::Int(k)).exp();
+                let mean = *n as f64 * p;
+                if mean.min(*n as f64 - mean) < 10.0 {
+                    // A narrow distribution: the walk touches a handful of terms,
+                    // and it consumes one uniform instead of three.
+                    Value::Int(sample_outward(unit(rng), mode, 0, Some(*n), pmf))
+                } else {
+                    let sigma = (mean * (1.0 - p)).sqrt();
+                    let envelope = Envelope::new(mode, sigma, *n as f64, 0, Some(*n), pmf, |k| {
+                        if k >= *n {
+                            0.0
+                        } else {
+                            (*n - k) as f64 * p / ((k + 1) as f64 * (1.0 - p))
+                        }
+                    });
+                    Value::Int(envelope.sample(rng, pmf))
+                }
             }
             Builtin::Poisson(lambda) => {
                 if *lambda < 30.0 {
@@ -589,15 +974,19 @@ impl<'p> Builtin<'p> {
                     }
                     Value::Int(k)
                 } else {
-                    // Walking outwards from the mode takes O(√λ) terms instead of
-                    // O(λ), and it never truncates the distribution.
-                    Value::Int(sample_outward(
-                        unit(rng),
+                    // Above 30 the walk from the mode costs O(√λ) pmf evaluations
+                    // per draw; the envelope costs about 1.28 attempts at any λ.
+                    let pmf = |k: i64| self.log_prob(&Value::Int(k)).exp();
+                    let envelope = Envelope::new(
                         lambda.floor() as i64,
+                        lambda.sqrt(),
+                        *lambda,
                         0,
                         None,
-                        |k| self.log_prob(&Value::Int(k)).exp(),
-                    ))
+                        pmf,
+                        |k| lambda / (k + 1) as f64,
+                    );
+                    Value::Int(envelope.sample(rng, pmf))
                 }
             }
             Builtin::Normal(mu, sigma) => Value::Float(mu + sigma * std_normal(rng)),
@@ -715,24 +1104,48 @@ impl<'p> Builtin<'p> {
                     1.0
                 }
             }
-            Builtin::Categorical(_) | Builtin::UniformInt(..) | Builtin::Binomial(..) => {
+            Builtin::Categorical(_) => {
                 let support = self.support().expect("finite support");
                 discrete_quantile(&support, q)
+            }
+            // Closed form in integers: `q · (hi − lo + 1)` in `f64` loses bits as
+            // soon as the span passes 2^53, and the span may be the whole of i64.
+            Builtin::UniformInt(lo, hi) => uniform_int_quantile(q, *lo, *hi),
+            Builtin::Binomial(n, p) => {
+                if q >= 1.0 {
+                    return Some(*n as f64);
+                }
+                let mean = *n as f64 * p;
+                let mode = (((*n as f64 + 1.0) * p).floor() as i64).clamp(0, *n);
+                count_quantile(
+                    q,
+                    mode,
+                    (mean * (1.0 - p)).sqrt(),
+                    0,
+                    Some(*n),
+                    |k| self.log_prob(&Value::Int(k)),
+                    |k| {
+                        if k >= *n {
+                            0.0
+                        } else {
+                            (*n - k) as f64 * p / ((k + 1) as f64 * (1.0 - p))
+                        }
+                    },
+                )
             }
             Builtin::Poisson(lambda) => {
                 if q >= 1.0 {
                     return Some(f64::INFINITY);
                 }
-                let mut acc = 0.0;
-                let mut k = 0i64;
-                let guard = (lambda + 40.0 * lambda.sqrt() + 100.0) as i64;
-                loop {
-                    acc += self.log_prob(&Value::Int(k)).exp();
-                    if acc >= q || k > guard {
-                        return Some(k as f64);
-                    }
-                    k += 1;
-                }
+                count_quantile(
+                    q,
+                    lambda.floor() as i64,
+                    lambda.sqrt(),
+                    0,
+                    None,
+                    |k| self.log_prob(&Value::Int(k)),
+                    |k| lambda / (k + 1) as f64,
+                )
             }
             Builtin::Normal(mu, sigma) => mu + sigma * norm_inv(q),
             Builtin::Uniform(a, b) => lerp(*a, *b, q),
@@ -805,7 +1218,28 @@ impl<'p> Dist<'p> {
             .into_iter()
             .map(|(v, w)| (v, w - total))
             .collect::<Vec<_>>();
-        Ok(Dist::Empirical { points, log_z })
+        Ok(Dist::Empirical {
+            points,
+            log_z,
+            ess: None,
+        })
+    }
+
+    /// The result of a Markov chain: equal weights, no evidence, and an effective
+    /// sample size the chain itself measured rather than one implied by weights
+    /// that are all the same.
+    pub fn chain(points: Vec<(Value<'p>, f64)>, ess: f64) -> Result<Self, BuildError> {
+        check_weights(&points)?;
+        let total = (points.len() as f64).ln();
+        let points = points
+            .into_iter()
+            .map(|(v, _)| (v, -total))
+            .collect::<Vec<_>>();
+        Ok(Dist::Empirical {
+            points,
+            log_z: None,
+            ess: Some(ess),
+        })
     }
 
     /// The distribution's own name, for diagnostics that must identify it —
@@ -866,6 +1300,18 @@ impl<'p> Dist<'p> {
         }
     }
 
+    /// How many entries a `table` or `samples` query would build. Unlike
+    /// `support_len` this answers for every kind, because `Empirical` has no
+    /// support to speak of but does have points to copy — and a query that copies
+    /// a million points is as expensive as one that invents them.
+    pub fn query_len(&self) -> Option<u128> {
+        match self {
+            Dist::Builtin(b) => b.support_len(),
+            Dist::Exact { table, .. } => Some(table.len() as u128),
+            Dist::Empirical { points, .. } => Some(points.len() as u128),
+        }
+    }
+
     pub fn support(&self) -> Option<Vec<(Value<'p>, f64)>> {
         match self {
             Dist::Builtin(b) => b.support(),
@@ -913,6 +1359,14 @@ impl<'p> Dist<'p> {
     /// The effective sample size, `1 / Σ w²` over normalized weights.
     pub fn ess(&self) -> Option<f64> {
         match self {
+            Dist::Empirical {
+                points,
+                ess: Some(given),
+                ..
+            } => {
+                let _ = points;
+                Some(*given)
+            }
             Dist::Empirical { points, .. } => {
                 let sum_sq: f64 = points.iter().map(|(_, w)| (2.0 * w).exp()).sum();
                 Some(1.0 / sum_sq)
@@ -981,8 +1435,12 @@ fn check_weights(points: &[(Value<'_>, f64)]) -> Result<(), BuildError> {
 
 /// Sums the weights of equal values in log space and sorts the result.
 fn aggregate<'p>(points: Vec<(Value<'p>, f64)>) -> Result<Vec<(Value<'p>, f64)>, BuildError> {
-    let mut table: Vec<(Value<'p>, Vec<f64>)> = Vec::new();
-    for (v, w) in points {
+    // Sort first, then merge neighbours. The obvious version — scanning the table
+    // built so far for an equal value — is quadratic: a million distinct values is
+    // 5·10¹¹ comparisons, which does not look slow until it hangs. Plan 4's tests
+    // never saw it because their supports held a handful of values.
+    let mut table = points;
+    for (v, _) in table.iter() {
         // Checked per value: a single non-comparable result would otherwise pass
         // through, since nothing would be compared against it.
         require(
@@ -990,28 +1448,18 @@ fn aggregate<'p>(points: Vec<(Value<'p>, f64)>) -> Result<Vec<(Value<'p>, f64)>,
             "значения этого вида нельзя сравнивать: функция или модель не может \
              быть значением распределения",
         )?;
-        let mut merged = false;
-        for (u, ws) in table.iter_mut() {
-            match compare_values(u, &v) {
-                Some(Ordering::Equal) => {
-                    ws.push(w);
-                    merged = true;
-                    break;
-                }
-                Some(_) => {}
-                None => return Err("значения этого вида нельзя сравнивать".to_string()),
+    }
+    sort_table(&mut table)?;
+    let mut merged: Vec<(Value<'p>, f64)> = Vec::with_capacity(table.len());
+    for (v, w) in table {
+        match merged.last_mut() {
+            Some((u, acc)) if compare_values(u, &v) == Some(Ordering::Equal) => {
+                *acc = logsumexp(&[*acc, w]);
             }
-        }
-        if !merged {
-            table.push((v, vec![w]));
+            _ => merged.push((v, w)),
         }
     }
-    let mut table: Vec<(Value<'p>, f64)> = table
-        .into_iter()
-        .map(|(v, ws)| (v, logsumexp(&ws)))
-        .collect();
-    sort_table(&mut table)?;
-    Ok(table)
+    Ok(merged)
 }
 
 /// Categorical choice over log weights.
@@ -1499,12 +1947,14 @@ mod tests {
         assert!(Builtin::categorical(&[(hidden.clone(), 1.0)]).is_err());
         assert!(Dist::exact(vec![(hidden.clone(), 1.0)]).is_err());
         assert!(Dist::empirical(vec![(hidden, 0.0)], None).is_err());
-        // Counts beyond 2^53 are not representable in the arithmetic every
-        // formula of these two distributions uses.
+        // Counts beyond 10^8 are refused because our own pmf is no longer
+        // accurate there, not because they are unrepresentable.
         assert!(Builtin::poisson(1e300).is_err());
-        assert!(Builtin::poisson(EXACT_INT).is_ok());
+        assert!(Builtin::poisson(COUNT_LIMIT).is_ok());
+        assert!(Builtin::poisson(COUNT_LIMIT * 1.000_001).is_err());
         assert!(Builtin::binomial(i64::MAX, 0.5).is_err());
-        assert!(Builtin::binomial(EXACT_INT as i64, 0.5).is_ok());
+        assert!(Builtin::binomial(COUNT_LIMIT as i64, 0.5).is_ok());
+        assert!(Builtin::binomial(COUNT_LIMIT as i64 + 1, 0.5).is_err());
     }
 
     /// A sample spread over a range as wide as f64: the histogram must still
@@ -1855,21 +2305,20 @@ mod tests {
                 }
             }
         }
-        // Large parameters must not walk from zero. The claim is about work, so it
-        // is measured as the number of pmf evaluations rather than as elapsed
-        // time, which would be flaky and satisfiable by simply waiting.
+        // The outward walk is now the small-parameter path, so it is tested where
+        // it is used: its cost must stay a few standard deviations' worth of terms
+        // rather than a walk from zero, and its draws must have the right mean.
+        // Work is counted in pmf evaluations, not in elapsed time, which would be
+        // flaky and satisfiable by waiting.
         let mut rng = rng();
-        for (d, mean, mode) in [
-            (Builtin::poisson(100_000.0).unwrap(), 100_000.0, 100_000i64),
-            (
-                Builtin::binomial(1_000_000, 0.5).unwrap(),
-                500_000.0,
-                500_000,
-            ),
+        let draws = 200;
+        for (d, mean, mode, sigma) in [
+            (Builtin::poisson(25.0).unwrap(), 25.0, 25i64, 5.0),
+            (Builtin::binomial(200, 0.02).unwrap(), 4.0, 4, 1.98),
         ] {
             let mut sum = 0.0;
             let mut worst_calls = 0usize;
-            for _ in 0..200 {
+            for _ in 0..draws {
                 let mut calls = 0usize;
                 let hi = match &d {
                     Builtin::Binomial(n, _) => Some(*n),
@@ -1882,18 +2331,15 @@ mod tests {
                 worst_calls = worst_calls.max(calls);
                 sum += k as f64;
             }
-            // A walk from zero would need about `mean` evaluations; the
-            // mode-outward walk needs a few standard deviations' worth
-            // (σ ≈ 316 and 500 here).
             assert!(
-                worst_calls < 10_000,
-                "{} took {worst_calls} pmf evaluations for one draw",
+                (worst_calls as f64) < 20.0 * sigma,
+                "{} took {worst_calls} pmf evaluations for one draw, σ = {sigma}",
                 d.name()
             );
             close(
-                sum / 200.0,
+                sum / f64::from(draws),
                 mean,
-                0.1 * mean.sqrt() + 50.0,
+                4.0 * (d.variance() / f64::from(draws)).sqrt(),
                 &format!("{} sample mean", d.name()),
             );
         }
@@ -2043,6 +2489,431 @@ mod tests {
             match table.sample(&mut rng) {
                 Value::Int(7) => {}
                 other => panic!("drew {other:?}, which has no mass"),
+            }
+        }
+    }
+    /// The envelope's whole claim is that it dominates the pmf everywhere. The
+    /// proof is two lines of log-concavity, and this is the check: every `k` in
+    /// the range that carries any mass, for parameters across the allowed range.
+    #[test]
+    fn the_envelope_dominates_the_pmf_everywhere() {
+        /// `scale` is the parameter the pmf's big terms are built from: λ for
+        /// `Poisson`, `n` for `Binomial`. It sets how accurately the pmf can be
+        /// computed at all, and therefore how sharply domination can be checked.
+        fn check(
+            d: &Builtin<'static>,
+            mode: i64,
+            sigma: f64,
+            scale: f64,
+            hi: Option<i64>,
+            ratio: impl Fn(i64) -> f64,
+        ) {
+            let pmf = |k: i64| d.log_prob(&int(k)).exp();
+            let envelope = Envelope::new(mode, sigma, scale, 0, hi, pmf, &ratio);
+            // Beyond 60 sigma the pmf is below 1e-300 (measured), so the span
+            // covers everything that can ever be proposed or accepted.
+            let span = (60.0 * sigma) as i64 + 5;
+            let (from, to) = match hi {
+                Some(h) => ((mode - span).max(0), (mode + span).min(h)),
+                None => ((mode - span).max(0), mode + span),
+            };
+            for k in from..=to {
+                let (f, g) = (pmf(k), envelope.g(k));
+                // Exactly the property the sampler relies on: the acceptance test
+                // divides by `g·(1 + margin)`, so that product must dominate the
+                // pmf at every `k` — otherwise the ratio clips at one and that `k`
+                // comes out too often. The margin is the envelope's own, not a
+                // tolerance invented by the test.
+                assert!(
+                    f <= g * (1.0 + envelope.margin),
+                    "{}: f({k}) = {f} exceeds the envelope {g} with margin {}",
+                    d.name(),
+                    envelope.margin
+                );
+            }
+            // A dominating envelope has at least the mass of the distribution,
+            // and an efficient one has little more.
+            let total = envelope.total();
+            assert!(
+                (1.0..2.0).contains(&total),
+                "{}: envelope mass {total} (expected between 1 and 2)",
+                d.name()
+            );
+        }
+
+        for lambda in [30.0, 100.0, 1e3, 1e6, COUNT_LIMIT] {
+            let d = Builtin::poisson(lambda).unwrap();
+            check(
+                &d,
+                lambda.floor() as i64,
+                lambda.sqrt(),
+                lambda,
+                None,
+                |k| lambda / (k + 1) as f64,
+            );
+        }
+        for (n, p) in [
+            (100i64, 0.5),
+            (1000, 0.1),
+            (1_000_000, 0.5),
+            (100_000_000, 0.001),
+        ] {
+            let d = Builtin::binomial(n, p).unwrap();
+            let mean = n as f64 * p;
+            let mode = (((n as f64 + 1.0) * p).floor() as i64).clamp(0, n);
+            check(
+                &d,
+                mode,
+                (mean * (1.0 - p)).sqrt(),
+                n as f64,
+                Some(n),
+                move |k| {
+                    if k >= n {
+                        0.0
+                    } else {
+                        (n - k) as f64 * p / ((k + 1) as f64 * (1.0 - p))
+                    }
+                },
+            );
+        }
+    }
+
+    /// The point of the envelope is that its cost does not grow with the
+    /// parameter. Work is counted in pmf evaluations, not in elapsed time: time
+    /// would be flaky and could be satisfied by waiting.
+    #[test]
+    fn sampling_cost_does_not_grow_with_the_parameter() {
+        for lambda in [30.0, 1e4, 1e6, COUNT_LIMIT] {
+            let d = Builtin::poisson(lambda).unwrap();
+            let calls = std::cell::Cell::new(0u64);
+            let pmf = |k: i64| {
+                calls.set(calls.get() + 1);
+                d.log_prob(&int(k)).exp()
+            };
+            let envelope = Envelope::new(
+                lambda.floor() as i64,
+                lambda.sqrt(),
+                lambda,
+                0,
+                None,
+                pmf,
+                |k| lambda / (k + 1) as f64,
+            );
+            let before = calls.get();
+            let mut rng = rng();
+            let draws = 200;
+            for _ in 0..draws {
+                envelope.sample(&mut rng, pmf);
+            }
+            let per_draw = (calls.get() - before) as f64 / f64::from(draws);
+            assert!(
+                per_draw < 2.0,
+                "λ = {lambda}: {per_draw} pmf evaluations per draw"
+            );
+        }
+    }
+
+    /// The window-and-recurrence quantile must agree with the definition — the
+    /// smallest `k` whose cumulative probability reaches `q` — computed here by
+    /// brute force over the whole support, which is affordable only because these
+    /// parameters are small.
+    #[test]
+    fn count_quantiles_agree_with_brute_force() {
+        fn brute(d: &Builtin<'static>, q: f64, hi: i64) -> f64 {
+            if q <= 0.0 {
+                return 0.0;
+            }
+            let mut acc = 0.0;
+            for k in 0..=hi {
+                acc += d.log_prob(&int(k)).exp();
+                if acc >= q {
+                    return k as f64;
+                }
+            }
+            hi as f64
+        }
+        let cases: Vec<(Builtin<'static>, i64)> = vec![
+            (Builtin::poisson(3.0).unwrap(), 60),
+            (Builtin::poisson(29.9).unwrap(), 200),
+            (Builtin::poisson(200.0).unwrap(), 800),
+            (Builtin::binomial(20, 0.3).unwrap(), 20),
+            (Builtin::binomial(1000, 0.5).unwrap(), 1000),
+            (Builtin::binomial(500, 0.01).unwrap(), 500),
+        ];
+        for (d, hi) in cases {
+            for step in 0..=20 {
+                let q = f64::from(step) / 20.0;
+                let (got, want) = (d.quantile(q).unwrap(), brute(&d, q, hi));
+                // `q = 1` is the upper bound of the support, which is infinite for
+                // `Poisson`; brute force cannot say that, so it is checked apart.
+                if q >= 1.0 {
+                    continue;
+                }
+                assert!(
+                    (got - want).abs() < 0.5,
+                    "{}: quantile({q}) = {got}, brute force says {want}",
+                    d.name()
+                );
+            }
+        }
+        assert_eq!(
+            Builtin::poisson(3.0).unwrap().quantile(1.0),
+            Some(f64::INFINITY)
+        );
+        assert_eq!(
+            Builtin::binomial(20, 0.3).unwrap().quantile(1.0),
+            Some(20.0)
+        );
+        assert_eq!(Builtin::poisson(200.0).unwrap().quantile(0.0), Some(0.0));
+    }
+
+    /// At the top of the allowed range the quantile must answer without walking
+    /// the whole distribution and without building anything: one `log_prob` for
+    /// the window's edge, then multiplications.
+    #[test]
+    fn a_quantile_at_the_count_limit_is_cheap() {
+        let d = Builtin::poisson(COUNT_LIMIT).unwrap();
+        let median = d.quantile(0.5).unwrap();
+        // The median of a Poisson is within a third of its mean (Chernoff).
+        assert!(
+            (median - COUNT_LIMIT).abs() < COUNT_LIMIT.sqrt() * 5.0,
+            "median {median} is nowhere near λ = {COUNT_LIMIT}"
+        );
+        // Monotone, and the quartiles sit about ±0.674σ from the mean.
+        let (lower, upper) = (d.quantile(0.25).unwrap(), d.quantile(0.75).unwrap());
+        assert!(lower < median && median < upper);
+        let sigma = COUNT_LIMIT.sqrt();
+        for (q, want) in [(0.25, -0.6745), (0.75, 0.6745)] {
+            let got = (d.quantile(q).unwrap() - COUNT_LIMIT) / sigma;
+            assert!(
+                (got - want).abs() < 0.01,
+                "quantile({q}) sits at {got}σ, the normal approximation says {want}σ"
+            );
+        }
+        // A huge `Binomial` answers too, and its quantile is inside the support.
+        let b = Builtin::binomial(COUNT_LIMIT as i64, 0.5).unwrap();
+        let m = b.quantile(0.5).unwrap();
+        assert!((0.0..=COUNT_LIMIT).contains(&m) && (m - COUNT_LIMIT / 2.0).abs() < 1e5);
+    }
+
+    /// `UniformInt`'s quantile is exact in integers, which matters once the span
+    /// passes 2^53: the reference values below were computed with exact rational
+    /// arithmetic outside this code.
+    #[test]
+    fn uniform_int_quantiles_are_exact_in_integers() {
+        let cases: [(i64, i64, f64, f64); 8] = [
+            (1, 6, 0.5, 3.0),
+            (1, 6, 0.0, 1.0),
+            (1, 6, 1.0, 6.0),
+            (1, 6, 1.0 / 3.0, 2.0),
+            (0, i64::MAX, 0.5, 4_611_686_018_427_387_903.0),
+            (i64::MIN, i64::MAX, 0.5, -1.0),
+            (i64::MIN, i64::MAX, 0.25, -4_611_686_018_427_387_905.0),
+            (0, i64::MAX, 1e-300, 0.0),
+        ];
+        for (lo, hi, q, want) in cases {
+            let got = Builtin::uniform_int(lo, hi).unwrap().quantile(q).unwrap();
+            // The answer is a `Float`, so for a span above 2^53 it is the nearest
+            // representable value to the exact index — never further.
+            let ulp = want.abs() * f64::EPSILON;
+            assert!(
+                (got - want).abs() <= ulp,
+                "quantile({q}) on [{lo}, {hi}] = {got}, exact index {want}"
+            );
+        }
+        // Monotone across the full width, and always inside the support.
+        let d = Builtin::uniform_int(i64::MIN, i64::MAX).unwrap();
+        let mut previous = f64::NEG_INFINITY;
+        for step in 0..=20 {
+            let q = f64::from(step) / 20.0;
+            let x = d.quantile(q).unwrap();
+            assert!(x >= previous, "quantile is not monotone at {q}");
+            assert!((i64::MIN as f64..=i64::MAX as f64).contains(&x));
+            previous = x;
+        }
+    }
+    /// The cases the quantile is most likely to get wrong: a `q` far below what a
+    /// linear cumulative sum can resolve, the exact cumulative boundaries the
+    /// downward walk decides on, and a mode sitting on the edge of the support.
+    #[test]
+    fn count_quantiles_at_their_edges() {
+        // Deep in the lower tail, where a linear cumulative sum has no digits
+        // left. The reference values were computed outside this code, by
+        // accumulating the log-pmf upward from the window's edge.
+        let wide = Builtin::poisson(1e6).unwrap();
+        for (q, want) in [
+            (1e-320, 961_976.0),
+            (1e-300, 963_182.0),
+            (1e-100, 978_802.0),
+            (1e-20, 990_752.0),
+            (1e-13, 992_660.0),
+        ] {
+            let got = wide.quantile(q).unwrap();
+            assert_eq!(got, want, "quantile({q}) = {got}, want {want}");
+        }
+        // Exactly at a cumulative boundary: for Binomial(1, ½) the CDF is 0.5 at
+        // k = 0, so the median is 0 and the next representable q is already 1.
+        let coin = Builtin::binomial(1, 0.5).unwrap();
+        assert_eq!(coin.quantile(0.5), Some(0.0));
+        assert_eq!(coin.quantile(0.5 + f64::EPSILON), Some(1.0));
+        assert_eq!(coin.quantile(1.0), Some(1.0));
+        // A mode at the support's lower edge, where the flat piece is cut.
+        let rare = Builtin::binomial(1000, 1e-4).unwrap();
+        assert_eq!(rare.quantile(0.5), Some(0.0));
+        let upper = rare.quantile(0.99).unwrap();
+        assert!((1.0..=4.0).contains(&upper), "quantile(0.99) = {upper}");
+        // And at the upper edge.
+        let certain = Builtin::binomial(1000, 1.0 - 1e-4).unwrap();
+        assert_eq!(certain.quantile(0.5), Some(1000.0));
+        assert!(certain.quantile(0.01).unwrap() >= 996.0);
+    }
+
+    /// The envelope's piece masses must be the masses of its pieces — summed
+    /// directly here, which is possible only because these supports are small.
+    /// The shapes chosen are the ones where the support cuts the flat piece or
+    /// ends a step past it, which is where an off-by-one would hide.
+    #[test]
+    fn envelope_masses_match_a_direct_sum() {
+        for (n, p) in [(10i64, 0.9), (10, 0.1), (12, 0.5), (40, 0.75)] {
+            let d = Builtin::binomial(n, p).unwrap();
+            let pmf = |k: i64| d.log_prob(&int(k)).exp();
+            let mean = n as f64 * p;
+            let mode = (((n as f64 + 1.0) * p).floor() as i64).clamp(0, n);
+            let ratio = move |k: i64| {
+                if k >= n {
+                    0.0
+                } else {
+                    (n - k) as f64 * p / ((k + 1) as f64 * (1.0 - p))
+                }
+            };
+            let e = Envelope::new(
+                mode,
+                (mean * (1.0 - p)).sqrt(),
+                n as f64,
+                0,
+                Some(n),
+                pmf,
+                ratio,
+            );
+            let mut flat = 0.0;
+            let mut right = 0.0;
+            let mut left = 0.0;
+            for k in 0..=n {
+                let g = e.g(k);
+                if k >= e.left && k <= e.right {
+                    flat += g;
+                } else if k > e.right {
+                    right += g;
+                } else {
+                    left += g;
+                }
+            }
+            assert!(
+                (e.mass_flat - flat).abs() < 1e-12,
+                "n = {n}, p = {p}: flat mass {} against {flat}",
+                e.mass_flat
+            );
+            // The tails' bookkeeping counts the whole geometric series, including
+            // the part beyond the support, so it is never smaller than the sum.
+            assert!(
+                e.mass_right >= right - 1e-12 && e.mass_left >= left - 1e-12,
+                "n = {n}, p = {p}: tails {} and {} against {right} and {left}",
+                e.mass_right,
+                e.mass_left
+            );
+            // Sampling covers the whole support, both ends included.
+            let mut rng = rng();
+            let mut seen = vec![false; (n + 1) as usize];
+            for _ in 0..20_000 {
+                let k = e.sample(&mut rng, pmf);
+                assert!((0..=n).contains(&k), "sampled {k} outside [0, {n}]");
+                seen[k as usize] = true;
+            }
+            for k in 0..=n {
+                if pmf(k) > 1e-3 {
+                    assert!(seen[k as usize], "n = {n}, p = {p}: never sampled {k}");
+                }
+            }
+        }
+    }
+    /// The envelope's tails are computed with `powi`, which squares repeatedly.
+    /// An independent route — exponentiating `ln f(edge) + d·ln r` — rounds
+    /// differently, so agreeing with it means the tail is not systematically off
+    /// (an exponent off by one would show here wherever `r` is far from 1).
+    #[test]
+    fn envelope_tails_agree_with_an_independent_computation() {
+        for (n, p) in [(20i64, 0.5), (200, 0.1), (1000, 0.5)] {
+            let d = Builtin::binomial(n, p).unwrap();
+            let pmf = |k: i64| d.log_prob(&int(k)).exp();
+            let mean = n as f64 * p;
+            let mode = (((n as f64 + 1.0) * p).floor() as i64).clamp(0, n);
+            let ratio = move |k: i64| {
+                if k >= n {
+                    0.0
+                } else {
+                    (n - k) as f64 * p / ((k + 1) as f64 * (1.0 - p))
+                }
+            };
+            let e = Envelope::new(
+                mode,
+                (mean * (1.0 - p)).sqrt(),
+                n as f64,
+                0,
+                Some(n),
+                pmf,
+                ratio,
+            );
+            // The ratio is a closed form; here it is checked against the pmf it
+            // claims to describe, which is an independent route to the same
+            // number. The tolerance is the pmf's own error at this scale —
+            // `4·ε·n·ln n`, the same form the margin uses — because that is what
+            // the comparison can resolve: at n = 1000 the pmf ratio differs from
+            // the closed form by 1.2·10⁻¹², and `lgamma(1001)` is 5900.
+            let pmf_error = 4.0 * f64::EPSILON * n as f64 * (n as f64).ln();
+            for k in 0..n {
+                let (from_pmf, closed) = (pmf(k + 1) / pmf(k), ratio(k));
+                assert!(
+                    (from_pmf - closed).abs() <= pmf_error * closed,
+                    "n = {n}, p = {p}: ratio({k}) = {closed}, the pmf says {from_pmf}"
+                );
+            }
+            // A margin large enough to swallow real errors would defeat its own
+            // purpose; at these scales it is a few ulp.
+            assert!(
+                e.margin < 1e-9,
+                "n = {n}, p = {p}: margin {} is too coarse to be a safety net",
+                e.margin
+            );
+            for k in 0..=n {
+                let got = e.g(k);
+                if got == 0.0 || (e.left..=e.right).contains(&k) {
+                    continue;
+                }
+                // The same value through logarithms: `f(edge)·r^d`.
+                let (edge, r) = if k > e.right {
+                    (e.right, e.ratio_right)
+                } else {
+                    (e.left, e.ratio_left)
+                };
+                let steps = f64::from(u32::try_from((k - edge).abs()).unwrap());
+                let want = (pmf(edge).ln() + steps * r.ln()).exp();
+                // Derived on both sides. The `powi` route carries `4·ε·d` (the
+                // derivation is in `Envelope::new`). The log route computes
+                // `exp(ln f(edge) + d·ln r)`: the exponent's absolute error is at
+                // most `3u·|ln g|`, and `|ln g| ≤ 744.44` — the log of the smallest
+                // subnormal — so the relative error is under `1117·ε`; 2048 covers
+                // it with room. This assumes the platform's `ln` and `exp` are
+                // within an ulp, which is usual but is not a guarantee this project
+                // owns; a gross violation would show up here as a failure, which is
+                // the other reason the check exists. The tolerance
+                // tightens as `d` shrinks, so the test keeps its teeth where the
+                // tail is short.
+                let tolerance = 4.0 * f64::EPSILON * steps + 2048.0 * f64::EPSILON;
+                assert!(
+                    (got - want).abs() <= tolerance * want.max(f64::MIN_POSITIVE),
+                    "n = {n}, p = {p}, k = {k}: powi gives {got}, logs give {want}, \
+                     tolerance {tolerance}"
+                );
             }
         }
     }

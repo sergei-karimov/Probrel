@@ -19,7 +19,10 @@ pub mod codes {
     pub const BAD_PARAMETER: &str = "K0506";
     /// `Enumerate` met a `sample` of a distribution without a finite support.
     pub const NO_SUPPORT: &str = "K0507";
-    /// `Enumerate` exceeded its path budget (`--max-paths`).
+    /// A materialization budget is exceeded. Two of them share this code: the paths
+    /// and the support `Enumerate` may expand (`--max-paths`, checked by the driver)
+    /// and the size of a table `table`/`samples` may build (a fixed limit, checked
+    /// here in the machine). The message names which.
     pub const TOO_MANY_PATHS: &str = "K0508";
     /// Nested `infer` went deeper than the limit.
     pub const TOO_DEEP: &str = "K0509";
