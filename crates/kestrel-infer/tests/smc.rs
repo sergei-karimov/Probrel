@@ -259,11 +259,18 @@ print(d.mean)
 }
 
 /// The same seed reproduces the run; another seed moves the answer but not far.
+///
+/// The bound is derived, not chosen: the filter runs at `SMC(500)`, the count the
+/// pilot above measured, so a single run's `P(Imminent)` has `sd = HMM_P_SD` and
+/// the difference of two independent runs has `sd = √2·HMM_P_SD`. Four of those is
+/// the bound. It is the same shape as `mh.rs`'s sibling test, whose bound came
+/// from its own measured spread. Measured on these two seeds the difference is
+/// 0.00172 against a bound of 0.02100 — twelve times inside it.
 #[test]
 fn runs_are_reproducible_and_seed_dependent() {
     let src = format!(
         "{HMM}\
-let d = infer(SMC(300), watch(calls))
+let d = infer(SMC(500), watch(calls))
 print(d.prob(Imminent))
 print(d.log_evidence)
 "
@@ -273,9 +280,11 @@ print(d.log_evidence)
     let other = out_seeded(&src, 4);
     assert_ne!(first, other, "another seed must give another run");
     let (a, b) = (numbers(&first), numbers(&other));
+    let bound = 4.0 * std::f64::consts::SQRT_2 * HMM_P_SD;
     assert!(
-        (a[0] - b[0]).abs() < 0.05,
-        "two runs of the same posterior: {} against {}",
+        (a[0] - b[0]).abs() <= bound,
+        "two runs of the same posterior: {} against {}, and four standard \
+         deviations of their difference is {bound}",
         a[0],
         b[0]
     );
