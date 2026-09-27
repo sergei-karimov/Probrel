@@ -69,6 +69,42 @@ pub fn close(got: f64, want: f64, tol: f64, what: &str) {
     );
 }
 
+/// The sample mean and the sample standard deviation — not the standard error —
+/// of a set of independent runs.
+pub fn mean_and_sd(xs: &[f64]) -> (f64, f64) {
+    let n = xs.len() as f64;
+    let mean = xs.iter().sum::<f64>() / n;
+    let var = xs.iter().map(|x| (x - mean) * (x - mean)).sum::<f64>() / (n - 1.0);
+    (mean, var.sqrt())
+}
+
+/// § 10's discipline for a tolerance that a run cannot widen for itself: `xs` is
+/// `k` judged, independent runs of the thing under test; `pilot_sd` is their
+/// spread as measured *offline*, on a seed range disjoint from `xs`. Two checks,
+/// never one: the mean of `xs` against `want` at `4 · pilot_sd / √k` (so a noisier
+/// implementation cannot pass by chance alone), and `xs`'s own sample spread
+/// against `spread_factor · pilot_sd` (so a noisier implementation cannot pass by
+/// being noisier). Feeding `pilot_sd` a number derived from `xs` itself is
+/// exactly the defect this function exists to rule out.
+pub fn assert_matches_pilot(what: &str, xs: &[f64], want: f64, pilot_sd: f64, spread_factor: f64) {
+    let (mean, sd) = mean_and_sd(xs);
+    let k = xs.len() as f64;
+    let mean_tol = 4.0 * pilot_sd / k.sqrt();
+    assert!(
+        (mean - want).abs() <= mean_tol,
+        "{what}: {} runs average {mean}, want {want}, four standard errors at the \
+         pilot-measured sd ({pilot_sd}) is {mean_tol}",
+        xs.len(),
+    );
+    let spread_tol = spread_factor * pilot_sd;
+    assert!(
+        sd <= spread_tol,
+        "{what}: {} runs spread by {sd}, {spread_factor} times the pilot-measured \
+         spread ({pilot_sd}) is {spread_tol}",
+        xs.len(),
+    );
+}
+
 /// Runs a program up to its first `infer`, performs it, and hands the resulting
 /// distribution to `f`.
 ///
