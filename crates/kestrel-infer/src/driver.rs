@@ -68,9 +68,6 @@ pub(crate) enum Halt<'p> {
         log_w: f64,
     },
     /// Only when a barrier was asked for: the weight of the segment just ended,
-    // Read by `SMC` in the next commit; the variant exists now because the core
-    // that produces it is this commit's subject.
-    #[allow(dead_code)]
     /// the machine ready to continue past it, and the fuel that is left — a
     /// particle carries its own budget across barriers, as `Enumerate`'s branches
     /// already do.
