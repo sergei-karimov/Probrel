@@ -435,10 +435,12 @@ pub fn chain_ess(xs: &[f64]) -> f64 {
     if g0 <= 0.0 {
         return 1.0;
     }
-    // At large lags the true autocorrelation is near zero while the
-    // estimator's error is not, so further terms add noise rather than
-    // information; running to `n` lags would also cost O(n²), where 2000
-    // already cost `n · 2000` multiplications.
+    // For a chain that mixes, the true autocorrelation at large lags is near
+    // zero while the estimator's error is not, so further terms add noise
+    // rather than information; running to `n` lags would also cost O(n²),
+    // where 2000 already cost `n · 2000` multiplications. For a chain that
+    // does not mix, those terms are not noise, and cutting them is what the
+    // doc comment above warns about: the estimate then reads high.
     let lag_max = (n / 4).min(2000);
     let mut sum = 0.0;
     let mut t = 1;
