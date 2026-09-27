@@ -217,6 +217,13 @@ pub fn eval<'p>(
         }
         Samples => {
             let d = dist_of(&args[0]);
+            // Applicability before size. `samples` never applies to a built-in
+            // distribution, so the guard must not speak first: it would report
+            // "the table is too large" for a query that is not defined here at any
+            // size, and the reader would go looking for a smaller distribution.
+            if !d.has_samples() {
+                return Err(not_applicable("samples", d, span));
+            }
             too_big_to_build("samples", d, span)?;
             match d.samples() {
                 Some(points) => Ok(pairs(points)),
@@ -277,11 +284,17 @@ fn too_big_to_build(query: &str, d: &Dist<'_>, span: Span) -> Result<(), Runtime
     if size <= MAX_TABLE {
         return Ok(());
     }
+    // An `Empirical` has no support — it has points — so saying "the support is too
+    // wide" about one would name something it does not have.
+    let cause = match d {
+        Dist::Empirical { .. } => "в нём слишком много точек",
+        _ => "у него слишком широкий носитель",
+    };
     Err(RuntimeError::new(
         codes::TOO_MANY_PATHS,
         format!(
             "`{query}` строит таблицу на {size} значений, а предел материализации — \
-             {MAX_TABLE}: у распределения `{}` слишком широкий носитель",
+             {MAX_TABLE}: распределение `{}` — {cause}",
             d.name()
         ),
         span,

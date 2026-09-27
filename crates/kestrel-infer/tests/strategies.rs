@@ -538,3 +538,37 @@ fn one_model_agrees_across_all_five_strategies() {
         "Forward P(0.75) must match the prior, not the posterior",
     );
 }
+
+/// The materialization limit on `samples`, in the one place it can be reached.
+///
+/// `samples` does not apply to a built-in distribution at any size (that answer is
+/// K0510, asserted in `kestrel-machine`'s error tests), so the limit can only bite
+/// on an `Empirical` — and an `Empirical` needs inference, which is why this test
+/// lives here. A million and one points is one over the limit, and the message says
+/// "too many points" rather than "too wide a support": an `Empirical` has no
+/// support to be wide.
+#[test]
+fn a_million_and_one_samples_is_k0508() {
+    let over = err("\
+model m() -> Int {
+    sample(UniformInt(1, 3))
+}
+let d = infer(Forward(1000001), m())
+print(len(d.samples))
+");
+    assert_eq!(over.code, codes::TOO_MANY_PATHS, "{}", over.message);
+    assert!(
+        over.message.contains("точек") && over.message.contains("1000000"),
+        "{}",
+        over.message
+    );
+    // Exactly at the limit it is built, so the boundary is where it says it is.
+    let at = out("\
+model m() -> Int {
+    sample(UniformInt(1, 3))
+}
+let d = infer(Forward(1000000), m())
+print(len(d.samples))
+");
+    assert_eq!(at, "1000000\n");
+}
