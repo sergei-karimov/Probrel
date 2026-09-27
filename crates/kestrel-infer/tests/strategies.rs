@@ -444,6 +444,10 @@ print(d.mean)
 /// significant figures) and, incidentally, that both strategies have the same
 /// evidence variance on this model. `COIN_LOG_Z_SD` is the larger of the two
 /// `sd(log Ẑ − log Z)` figures above (they are equal here, so either would do).
+///
+/// The constant is **model-local**: it holds for this model at these counts, and
+/// says nothing about any relationship between `sd(log Ẑ)` and an ESS in general.
+/// Another model, or another count, needs its own pilot.
 const COIN_LOG_Z_SD: f64 = 0.002606;
 
 #[test]

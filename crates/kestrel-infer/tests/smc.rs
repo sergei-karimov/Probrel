@@ -346,11 +346,17 @@ print(d.log_evidence)
 /// seeds (`0..12`) land at 0.018459, *above every one of those forty-one
 /// windows*. A formula that assumes normality and merely happens to still pass
 /// (`1.8 × 0.011066 = 0.019920 > 0.018459`) is not earning that pass; it is
-/// borrowing tail probability the data does not support. `SHARP_P_SPREAD_CAP`
-/// below is calibrated empirically instead, with no distributional assumption:
-/// 1.3 × the observed maximum (`1.3 × 0.017171 = 0.022322`), a stated 30% margin
-/// above the largest of forty-one independent draws of exactly the statistic the
-/// assertion tests.
+/// borrowing tail probability the data does not support.
+///
+/// `SHARP_P_SPREAD_CAP` below replaces it with an **empirical heuristic**, and the
+/// word matters: it is 1.3 × the observed maximum (`1.3 × 0.017171 = 0.022322`),
+/// an engineering margin above the largest of forty-one independent draws of
+/// exactly the statistic the assertion tests. That is not a coverage guarantee and
+/// carries no false-alarm rate — forty-one windows cannot supply one, and this
+/// model's tail is demonstrably not well characterized by them: the checked seeds'
+/// spread came in above *every* window, which under exchangeability is about a one
+/// in forty-two event. Read the cap as "severe degradation, or something changed";
+/// do not read a probability into it.
 ///
 /// `SHARP_RATIO_SD`'s spread check keeps the χ² reading (`SPREAD_FACTOR`, as
 /// used everywhere else): the same forty-one-window analysis for the evidence
@@ -359,9 +365,15 @@ print(d.log_evidence)
 /// (0.161091) sits *below* the window median (0.200483) — no instability, so no
 /// reason to distrust the formula here.
 ///
-/// Mutation check, at the recalibrated cap: quartering the particles
+/// What this check is for, stated so nobody has to infer it: severe degradation of
+/// the filter — no resampling at all, or particles cut to an eighth — and not a
+/// fine gradient in the particle count. `SMC(50)` fails it (spread 0.023868 against
+/// the cap, mean still passing), which is the mutation to use when asking whether
+/// this assertion still has teeth.
+///
+/// The finer mutation, recorded because it is the limit: quartering the particles
 /// (`SMC(400)` → `SMC(100)`, same resampling scheme, the mutation this project
-/// otherwise uses to show a spread check has teeth) does **not** fail this
+/// uses elsewhere to show a spread check has teeth) does **not** fail this
 /// assertion — mean still passes (diff 0.006706, tolerance 0.012778) and the
 /// spread (0.017233) stays under the cap (0.022322). Reported plainly rather
 /// than tuned away: at twelve runs, this model's own between-run noise swamps
