@@ -121,14 +121,7 @@ impl<'p> Driver<'p, '_, '_> {
             Strategy::Importance(n) => self.sampling(model, seed, depth, span, n, true),
             Strategy::Enumerate => self.enumerate(model, seed, depth, span),
             Strategy::Mh(n, burn) => self.metropolis(model, seed, depth, n, burn, span),
-            Strategy::Smc(_) => Err(RuntimeError::new(
-                codes::NO_STRATEGY,
-                format!(
-                    "стратегия `{}` появится в следующей версии",
-                    strategy.name()
-                ),
-                span,
-            )),
+            Strategy::Smc(n) => self.sequential(model, seed, depth, n, span),
         }
     }
 

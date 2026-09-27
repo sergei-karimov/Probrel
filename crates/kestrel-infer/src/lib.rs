@@ -9,6 +9,7 @@
 
 mod driver;
 mod mh;
+mod smc;
 mod trace;
 
 use std::io::Write;

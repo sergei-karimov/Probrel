@@ -1,0 +1,339 @@
+//! `SMC`: particles against exact answers, the evidence it reports, and the cases
+//! the filter's argument is about (plan-5 design § 5, § 9.1).
+
+mod common;
+
+use common::{err, numbers, out, out_seeded};
+use kestrel_machine::codes;
+
+/// The average of a sample and the standard error of that average: the yardstick
+/// comes from independent runs, never from a number a single run reports about
+/// itself.
+fn mean_and_standard_error(xs: &[f64]) -> (f64, f64) {
+    let n = xs.len() as f64;
+    let mean = xs.iter().sum::<f64>() / n;
+    let variance = xs.iter().map(|x| (x - mean) * (x - mean)).sum::<f64>() / (n - 1.0);
+    (mean, (variance / n).sqrt())
+}
+
+/// The surveillance HMM of `examples/`: three states, seven days. `Enumerate`
+/// walks all 3⁷ trajectories, so the posterior and the evidence are known exactly.
+const HMM: &str = "\
+enum Threat { Calm, Planning, Imminent }
+
+fn step(s: Threat) -> List<(Threat, Float)> {
+    match s {
+        Calm => [(Calm, 0.8), (Planning, 0.2)]
+        Planning => [(Calm, 0.1), (Planning, 0.7), (Imminent, 0.2)]
+        Imminent => [(Planning, 0.3), (Imminent, 0.7)]
+    }
+}
+
+fn rate(s: Threat) -> Float {
+    match s {
+        Calm => 1.0
+        Planning => 4.0
+        Imminent => 9.0
+    }
+}
+
+model track(state: Threat, days: List<Int>) -> Threat {
+    observe(Poisson(rate(state)), head(days))
+    let rest = tail(days)
+    if is_empty(rest) {
+        state
+    } else {
+        track(sample(Categorical(step(state))), rest)
+    }
+}
+
+model watch(days: List<Int>) -> Threat {
+    track(sample(Categorical([(Calm, 0.9), (Planning, 0.1)])), days)
+}
+let calls = [1, 0, 2, 5, 4, 8, 11]
+";
+
+#[test]
+fn particles_agree_with_the_exact_posterior_and_evidence() {
+    let exact = numbers(&out(&format!(
+        "{HMM}\
+let d = infer(Enumerate, watch(calls))
+print(d.prob(Imminent))
+print(d.log_evidence)
+"
+    )));
+    let (exact_p, exact_log_z) = (exact[0], exact[1]);
+
+    let src = format!(
+        "{HMM}\
+let d = infer(SMC(500), watch(calls))
+print(d.prob(Imminent))
+print(d.log_evidence)
+"
+    );
+    let runs: Vec<Vec<f64>> = (0..12u64)
+        .map(|seed| numbers(&out_seeded(&src, seed)))
+        .collect();
+
+    let ps: Vec<f64> = runs.iter().map(|r| r[0]).collect();
+    let (p, p_se) = mean_and_standard_error(&ps);
+    assert!(
+        (p - exact_p).abs() <= 4.0 * p_se,
+        "P(Imminent): twelve runs average {p}, exact is {exact_p}, 4 SE = {}",
+        4.0 * p_se
+    );
+
+    // `log Ẑ` is biased downward by Jensen's inequality, so the comparison is made
+    // on the scale of `Z`, where the estimator is unbiased. That is the same shape
+    // the heavy test of § 10 uses, at a size that fits the fast suite.
+    let ratios: Vec<f64> = runs.iter().map(|r| (r[1] - exact_log_z).exp()).collect();
+    let (mean_ratio, ratio_se) = mean_and_standard_error(&ratios);
+    assert!(
+        (mean_ratio - 1.0).abs() <= 4.0 * ratio_se,
+        "Z: twelve runs average a ratio of {mean_ratio} to the exact evidence, \
+         four standard errors is {}",
+        4.0 * ratio_se
+    );
+}
+
+/// A model that makes no choices gives every particle the same path, so the
+/// estimate of the evidence is not an estimate at all: it must equal the exact
+/// value bit for bit. This is what checks that the increments are accumulated and
+/// that resampling — which cannot help here — does not disturb them.
+#[test]
+fn evidence_is_exact_when_there_is_nothing_to_sample() {
+    let text = out("\
+model certain() -> Int {
+    observe(Bernoulli(0.25), true)
+    observe(Poisson(2.0), 3)
+    7
+}
+let one = infer(SMC(1), certain())
+let many = infer(SMC(97), certain())
+print(one.log_evidence)
+print(many.log_evidence)
+print(many.mean)
+");
+    let v = numbers(&text);
+    // ln(0.25) + ln(Poisson(2).pmf(3)) = ln 0.25 + (3·ln 2 − 2 − ln 6)
+    let want = 0.25_f64.ln() + (3.0 * 2.0_f64.ln() - 2.0 - 6.0_f64.ln());
+    // "Exact" here means "up to the arithmetic that computes it". The machine
+    // reaches the same number by a different route — `lgamma(4)` instead of `ln 6`,
+    // then a `logsumexp` over identical weights — so the two differ by a few
+    // roundings of terms of size |want| ≈ 3.5: sixteen epsilon covers that, and is
+    // four orders tighter than the estimate a particle filter could ever give.
+    let tolerance = 16.0 * f64::EPSILON * want.abs();
+    assert!(
+        (v[0] - want).abs() <= tolerance,
+        "one particle: {} against {want}, tolerance {tolerance}",
+        v[0]
+    );
+    assert!(
+        (v[1] - want).abs() <= tolerance,
+        "ninety-seven particles: {} against {want}, tolerance {tolerance}",
+        v[1]
+    );
+    assert!(
+        (v[2] - 7.0).abs() <= 16.0 * f64::EPSILON * 7.0,
+        "the only value: {}",
+        v[2]
+    );
+}
+
+/// Particles may meet a different number of barriers — here the number of
+/// observations is itself drawn — and the filter is still correct, because the
+/// target of a step is a particle's own prefix. `Enumerate` says what the answer is.
+#[test]
+fn particles_may_meet_different_numbers_of_observations() {
+    const RACE: &str = "\
+model race() -> Int {
+    let n = sample(UniformInt(1, 3))
+    for i in range(0, n) {
+        observe(Bernoulli(0.8), true)
+    }
+    n
+}
+";
+    let exact = numbers(&out(&format!(
+        "{RACE}\
+let d = infer(Enumerate, race())
+print(d.mean)
+print(d.log_evidence)
+"
+    )));
+    let src = format!(
+        "{RACE}\
+let d = infer(SMC(500), race())
+print(d.mean)
+print(d.log_evidence)
+"
+    );
+    let runs: Vec<Vec<f64>> = (0..12u64)
+        .map(|seed| numbers(&out_seeded(&src, seed)))
+        .collect();
+    let means: Vec<f64> = runs.iter().map(|r| r[0]).collect();
+    let (m, se) = mean_and_standard_error(&means);
+    assert!(
+        (m - exact[0]).abs() <= 4.0 * se,
+        "mean: twelve runs average {m}, exact is {}, 4 SE = {}",
+        exact[0],
+        4.0 * se
+    );
+    let ratios: Vec<f64> = runs.iter().map(|r| (r[1] - exact[1]).exp()).collect();
+    let (mean_ratio, ratio_se) = mean_and_standard_error(&ratios);
+    assert!(
+        (mean_ratio - 1.0).abs() <= 4.0 * ratio_se,
+        "Z: ratio {mean_ratio}, 4 SE = {}",
+        4.0 * ratio_se
+    );
+}
+
+/// With nothing to condition on, the filter is a prior simulation and its evidence
+/// is one — which in logs means exactly zero, not nearly.
+#[test]
+fn a_model_without_observations_has_evidence_one() {
+    let text = out("\
+model prior() -> Int {
+    sample(UniformInt(1, 6))
+}
+let d = infer(SMC(400), prior())
+print(d.log_evidence)
+print(d.mean)
+print(d.ess)
+");
+    let v = numbers(&text);
+    assert_eq!(v[0], 0.0, "no observation can change the evidence");
+    // The mean of a die, within four standard errors of 400 equal-weight draws.
+    let se = (35.0_f64 / 12.0 / 400.0).sqrt();
+    assert!(
+        (v[1] - 3.5).abs() <= 4.0 * se,
+        "mean {} against 3.5, 4 SE = {}",
+        v[1],
+        4.0 * se
+    );
+    assert!(
+        (v[2] - 400.0).abs() < 1e-9,
+        "equal weights, so ESS is the particle count: {}",
+        v[2]
+    );
+}
+
+/// Conditioning everything away leaves nothing to normalize, and the message says
+/// which strategy died on which step.
+#[test]
+fn particles_that_all_die_are_k0512() {
+    let error = err("\
+model impossible() -> Int {
+    let k = sample(UniformInt(1, 4))
+    condition(k > 10)
+    k
+}
+let d = infer(SMC(50), impossible())
+print(d.mean)
+");
+    assert_eq!(error.code, codes::ZERO_LIKELIHOOD);
+    assert!(
+        error.message.contains("SMC") && error.message.contains("50"),
+        "{}",
+        error.message
+    );
+}
+
+/// The same seed reproduces the run; another seed moves the answer but not far.
+#[test]
+fn runs_are_reproducible_and_seed_dependent() {
+    let src = format!(
+        "{HMM}\
+let d = infer(SMC(300), watch(calls))
+print(d.prob(Imminent))
+print(d.log_evidence)
+"
+    );
+    let first = out_seeded(&src, 3);
+    assert_eq!(first, out_seeded(&src, 3), "the same seed must replay");
+    let other = out_seeded(&src, 4);
+    assert_ne!(first, other, "another seed must give another run");
+    let (a, b) = (numbers(&first), numbers(&other));
+    assert!(
+        (a[0] - b[0]).abs() < 0.05,
+        "two runs of the same posterior: {} against {}",
+        a[0],
+        b[0]
+    );
+}
+
+/// Resampling is not decoration: without it the weights collapse onto one
+/// particle, and the answer becomes that particle's trajectory. This model makes
+/// that happen — fifteen sharp observations of a two-state chain, whose 2¹⁵
+/// trajectories `Enumerate` still walks exactly — so the test fails if resampling
+/// is removed, if it forgets to reset the weights, or if it disturbs the evidence.
+///
+/// Mutation-verified, because the tests above were not enough: removing resampling
+/// entirely and leaving the weights unreset both passed them, and both fail here.
+#[test]
+fn a_degenerate_filter_needs_its_resampling() {
+    const SHARP: &str = "\
+enum Coin { Heads, Tails }
+
+model chain(state: Coin, seen: List<Bool>) -> Coin {
+    observe(Bernoulli(match state { Heads => 0.97, Tails => 0.03 }), head(seen))
+    let rest = tail(seen)
+    if is_empty(rest) {
+        state
+    } else {
+        chain(sample(Categorical(match state {
+            Heads => [(Heads, 0.7), (Tails, 0.3)]
+            Tails => [(Heads, 0.3), (Tails, 0.7)]
+        })), rest)
+    }
+}
+model run_chain(seen: List<Bool>) -> Coin {
+    chain(sample(Categorical([(Heads, 0.5), (Tails, 0.5)])), seen)
+}
+let seen = [true, true, false, true, true, true, false, false, true, true, false, true, true, false, true]
+";
+    let exact = numbers(&out(&format!(
+        "{SHARP}\
+let d = infer(Enumerate, run_chain(seen))
+print(d.prob(Heads))
+print(d.log_evidence)
+"
+    )));
+    let src = format!(
+        "{SHARP}\
+let d = infer(SMC(400), run_chain(seen))
+print(d.prob(Heads))
+print(d.log_evidence)
+print(d.ess)
+"
+    );
+    let runs: Vec<Vec<f64>> = (0..12u64)
+        .map(|seed| numbers(&out_seeded(&src, seed)))
+        .collect();
+
+    let ps: Vec<f64> = runs.iter().map(|r| r[0]).collect();
+    let (p, se) = mean_and_standard_error(&ps);
+    assert!(
+        (p - exact[0]).abs() <= 4.0 * se,
+        "P(Heads): twelve runs average {p}, exact is {}, 4 SE = {}",
+        exact[0],
+        4.0 * se
+    );
+
+    let ratios: Vec<f64> = runs.iter().map(|r| (r[1] - exact[1]).exp()).collect();
+    let (mean_ratio, ratio_se) = mean_and_standard_error(&ratios);
+    assert!(
+        (mean_ratio - 1.0).abs() <= 4.0 * ratio_se,
+        "Z: ratio {mean_ratio}, 4 SE = {}",
+        4.0 * ratio_se
+    );
+
+    // The surviving diversity is the observable trace of resampling: a filter that
+    // never resampled would end these fifteen sharp steps with an ESS of a few
+    // particles out of four hundred.
+    let worst = runs.iter().map(|r| r[2]).fold(f64::INFINITY, f64::min);
+    assert!(
+        worst > 40.0,
+        "the weakest of twelve runs kept ESS = {worst} out of 400 particles"
+    );
+}

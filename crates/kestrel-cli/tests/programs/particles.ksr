@@ -1,0 +1,19 @@
+// SMC на скрытой цепи: результат печатается целиком, с log Z и ESS.
+enum Weather { Dry, Rain }
+
+model days(state: Weather, seen: List<Bool>) -> Weather {
+    observe(Bernoulli(match state { Dry => 0.1, Rain => 0.8 }), head(seen))
+    let rest = tail(seen)
+    if is_empty(rest) {
+        state
+    } else {
+        days(sample(Categorical(match state {
+            Dry => [(Dry, 0.9), (Rain, 0.1)]
+            Rain => [(Dry, 0.4), (Rain, 0.6)]
+        })), rest)
+    }
+}
+
+let d = infer(SMC(500), days(Dry, [true, true, false, true]))
+print(d.prob(Rain))
+print(d.log_evidence)

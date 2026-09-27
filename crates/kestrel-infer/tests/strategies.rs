@@ -348,20 +348,35 @@ print(1)
     }
 }
 
-/// `MH` приехал вместе с ядром исполнения; `SMC` — последняя стратегия, которой
-/// ещё нет.
+/// Every strategy the prelude names now runs. The code that meant "not
+/// implemented" is retired with them, so what this checks is the opposite of what
+/// it used to: no strategy refuses.
 #[test]
-fn smc_is_still_missing() {
-    let src = "\
-model m() -> Int {
-    1
-}
-let d = infer(SMC(100), m())
-print(1)
-";
-    let error = err(src);
-    assert_eq!(error.code, codes::NO_STRATEGY);
-    assert!(error.message.contains("SMC"), "{}", error.message);
+fn every_strategy_runs() {
+    for strategy in [
+        "Forward(50)",
+        "Enumerate",
+        "Importance(50)",
+        "MH(50, 5)",
+        "SMC(50)",
+    ] {
+        let src = format!(
+            "\
+model m() -> Int {{
+    let k = sample(UniformInt(1, 3))
+    observe(Bernoulli(0.9), k > 1)
+    k
+}}
+let d = infer({strategy}, m())
+print(d.mean)
+"
+        );
+        let mean = numbers(&out(&src))[0];
+        assert!(
+            (1.0..=3.0).contains(&mean),
+            "{strategy}: mean {mean} is outside the support"
+        );
+    }
 }
 
 /// The step limit is per execution and spans every stop the model makes, so a

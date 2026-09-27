@@ -28,8 +28,10 @@ pub mod codes {
     pub const TOO_DEEP: &str = "K0509";
     /// The query does not apply to this kind of distribution.
     pub const NOT_APPLICABLE: &str = "K0510";
-    /// The strategy is not implemented yet (`MH`, `SMC`).
-    pub const NO_STRATEGY: &str = "K0511";
+    // K0511 is retired, not renumbered: it meant "this strategy is not implemented
+    // yet", and with `MH` and `SMC` in place nothing can raise it. The number stays
+    // reserved so the codes already written down — in tests, in messages, in the
+    // specs — keep meaning what they meant.
     /// Every execution got zero weight, so there is no posterior.
     pub const ZERO_LIKELIHOOD: &str = "K0512";
 }
