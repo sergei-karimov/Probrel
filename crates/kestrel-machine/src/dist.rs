@@ -1118,8 +1118,10 @@ impl<'p> Builtin<'p> {
                 //
                 // Unreachable from a Kestrel program: `quantile` is not defined
                 // on `Dist<Bool>` (the type checker rejects the call with
-                // K0205), and `infer` over a `Bool` model produces an
-                // `Empirical`, which goes through `discrete_quantile` instead.
+                // K0205), and `infer` over a `Bool` model does not come back
+                // here either — `Enumerate` returns an `Exact` and the sampling
+                // strategies an `Empirical`, and both answer through
+                // `weighted_quantile`.
                 // This guards `Builtin::quantile`'s own contract as a `pub`
                 // method, not behaviour any program can reach — so its test is
                 // a Rust unit test, not a Kestrel program.
@@ -2618,8 +2620,8 @@ mod tests {
                 // a tolerance invented by the test.
                 assert!(
                     f <= g * (1.0 + margin),
-                    "{}: f({k}) = {f} exceeds the independently computed envelope \
-                     {g} with margin {margin}",
+                    "{}: f({k}) = {f} exceeds the envelope {g} recomputed here \
+                     with margin {margin}",
                     d.name()
                 );
             };
