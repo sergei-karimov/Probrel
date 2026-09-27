@@ -399,6 +399,16 @@ fn std_normal(rng: &mut dyn Rng) -> f64 {
 /// The crossover was measured, not chosen: at λ = 10⁶ the two paths return the
 /// same `k` for every `q` from 10⁻⁴ down to 10⁻¹², and diverge by 4 counts
 /// (0.004 σ) at 10⁻¹³ and by 30 at 10⁻¹⁴.
+///
+/// **Precondition: `lo` and `hi` (when `Some`) must themselves be attainable —
+/// `log_pmf` strictly greater than `-inf` at both.** At `q = 0` this returns `lo`
+/// outright, and at `q = 1` the `Binomial`/`Poisson` callers return `hi`/`+inf`
+/// outright, neither one asking `log_pmf` first. `discrete_quantile` skips
+/// zero-probability values on principle; this function cannot afford to walk the
+/// support to do the same, so it instead requires the caller to have ruled out
+/// the one way `lo`/`hi` can be impossible for these two distributions — `p = 0`
+/// or `p = 1` on `Binomial`, where the edge of the *range* `0..=n` is not the
+/// edge of the *support* `{0}`/`{n}` — before calling in.
 fn count_quantile(
     q: f64,
     mode: i64,
@@ -1110,8 +1120,22 @@ impl<'p> Builtin<'p> {
             }
             // Closed form in integers: `q · (hi − lo + 1)` in `f64` loses bits as
             // soon as the span passes 2^53, and the span may be the whole of i64.
+            // No degenerate edge to guard, unlike `Binomial`: every value in
+            // `lo..=hi` carries equal, positive probability.
             Builtin::UniformInt(lo, hi) => uniform_int_quantile(q, *lo, *hi),
             Builtin::Binomial(n, p) => {
+                // `p = 0` or `p = 1` collapses the support to one point — 0 or
+                // `n` — even though the *range* `0..=n` still has two ends. The
+                // window walk below assumes both ends of the range it is given
+                // are attainable (see `count_quantile`'s precondition), so these
+                // two single-point distributions must be answered here, before
+                // `lo = 0` or `hi = n` is ever handed in as if it had mass.
+                if *p <= 0.0 {
+                    return Some(0.0);
+                }
+                if *p >= 1.0 {
+                    return Some(*n as f64);
+                }
                 if q >= 1.0 {
                     return Some(*n as f64);
                 }
@@ -1137,6 +1161,10 @@ impl<'p> Builtin<'p> {
                 if q >= 1.0 {
                     return Some(f64::INFINITY);
                 }
+                // No degenerate case to guard here: construction enforces λ > 0
+                // (`Builtin::poisson`), so `P(0) = e^-λ` is always strictly
+                // positive and `count_quantile`'s `q ≤ 0` shortcut, which
+                // returns `lo = 0`, is already answering an attainable value.
                 count_quantile(
                     q,
                     lambda.floor() as i64,
@@ -2493,13 +2521,28 @@ mod tests {
         }
     }
     /// The envelope's whole claim is that it dominates the pmf everywhere. The
-    /// proof is two lines of log-concavity, and this is the check: every `k` in
-    /// the range that carries any mass, for parameters across the allowed range.
+    /// proof is two lines of log-concavity, and this is the check: every `k`
+    /// across a window of `mode ± 40σ` (see `check` for why), swept for `Poisson`
+    /// at λ ∈ {30, 50, 100, 10³, 10⁴, 10⁶, 10⁸} and for `Binomial` at seven
+    /// `(n, p)`: just above the envelope's own threshold, the symmetric case,
+    /// both skews at a middle scale, and both skews at the count limit.
     #[test]
     fn the_envelope_dominates_the_pmf_everywhere() {
         /// `scale` is the parameter the pmf's big terms are built from: λ for
         /// `Poisson`, `n` for `Binomial`. It sets how accurately the pmf can be
         /// computed at all, and therefore how sharply domination can be checked.
+        ///
+        /// `g` is **recomputed here from the definition** — a flat top of width
+        /// `⌈σ⌉` at `f(mode)` and two geometric tails, each a single ratio
+        /// evaluated once at its edge — rather than by calling `Envelope::g`. Each
+        /// tail is built by one multiplication/division per step outward from the
+        /// edge, carrying the running value forward (the same recurrence
+        /// `count_quantile` walks), never through `powi` and never through the
+        /// method under test. So this checks a second, independent implementation
+        /// of the envelope against the pmf, not the method under test against
+        /// itself: a transcription error shared between `Envelope::new`/`g` and
+        /// this test would have to be the same mistake made twice, independently,
+        /// from the same prose.
         fn check(
             d: &Builtin<'static>,
             mode: i64,
@@ -2510,26 +2553,67 @@ mod tests {
         ) {
             let pmf = |k: i64| d.log_prob(&int(k)).exp();
             let envelope = Envelope::new(mode, sigma, scale, 0, hi, pmf, &ratio);
-            // Beyond 60 sigma the pmf is below 1e-300 (measured), so the span
-            // covers everything that can ever be proposed or accepted.
-            let span = (60.0 * sigma) as i64 + 5;
-            let (from, to) = match hi {
-                Some(h) => ((mode - span).max(0), (mode + span).min(h)),
-                None => ((mode - span).max(0), mode + span),
-            };
-            for k in from..=to {
-                let (f, g) = (pmf(k), envelope.g(k));
+            let margin = envelope.margin;
+            let dominates = |k: i64, g: f64| {
+                let f = pmf(k);
                 // Exactly the property the sampler relies on: the acceptance test
                 // divides by `g·(1 + margin)`, so that product must dominate the
-                // pmf at every `k` — otherwise the ratio clips at one and that `k`
-                // comes out too often. The margin is the envelope's own, not a
-                // tolerance invented by the test.
+                // pmf at every `k` — otherwise the ratio clips at one and that
+                // `k` comes out too often. The margin is the envelope's own, not
+                // a tolerance invented by the test.
                 assert!(
-                    f <= g * (1.0 + envelope.margin),
-                    "{}: f({k}) = {f} exceeds the envelope {g} with margin {}",
-                    d.name(),
-                    envelope.margin
+                    f <= g * (1.0 + margin),
+                    "{}: f({k}) = {f} exceeds the independently computed envelope \
+                     {g} with margin {margin}",
+                    d.name()
                 );
+            };
+            let s = sigma.ceil().max(1.0) as i64;
+            let left = (mode - s).max(0);
+            let right = match hi {
+                Some(h) => (mode + s).min(h),
+                None => mode + s,
+            };
+            // Swept over `mode ± 40σ` (clamped to the support) — the same window
+            // `count_quantile` trusts, where the pmf is representable and
+            // domination is worth checking; beyond it `f` underflows to exactly
+            // zero, where 0 ≤ g holds trivially and there is nothing left to
+            // find.
+            let span = (40.0 * sigma) as i64 + 5;
+            let from = (mode - span).max(0);
+            let to = match hi {
+                Some(h) => (mode + span).min(h),
+                None => mode + span,
+            };
+            let f_mode = pmf(mode);
+            for k in left.max(from)..=right.min(to) {
+                dominates(k, f_mode);
+            }
+            // Right tail: g(k) = f(right)·ratio(right)^(k−right), carried forward
+            // one factor at a time.
+            if to > right {
+                let r = ratio(right);
+                let mut g = pmf(right);
+                for k in (right + 1)..=to {
+                    g *= r;
+                    dominates(k, g);
+                }
+            }
+            // Left tail: g(k) = f(left)·(1/ratio(left−1))^(left−k), carried
+            // downward one factor at a time.
+            if from < left {
+                let r = ratio(left - 1);
+                let mut g = pmf(left);
+                let mut k = left - 1;
+                while k >= from {
+                    // A zero ratio means no mass extends below `left` at all (the
+                    // support ends there); the envelope's own tail is then zero
+                    // too, and it still dominates only because the pmf is zero
+                    // there as well.
+                    g = if r > 0.0 { g / r } else { 0.0 };
+                    dominates(k, g);
+                    k -= 1;
+                }
             }
             // A dominating envelope has at least the mass of the distribution,
             // and an efficient one has little more.
@@ -2541,7 +2625,7 @@ mod tests {
             );
         }
 
-        for lambda in [30.0, 100.0, 1e3, 1e6, COUNT_LIMIT] {
+        for lambda in [30.0, 50.0, 100.0, 1e3, 1e4, 1e6, COUNT_LIMIT] {
             let d = Builtin::poisson(lambda).unwrap();
             check(
                 &d,
@@ -2553,10 +2637,13 @@ mod tests {
             );
         }
         for (n, p) in [
-            (100i64, 0.5),
-            (1000, 0.1),
-            (1_000_000, 0.5),
-            (100_000_000, 0.001),
+            (34i64, 0.3),         // just above the envelope's own threshold
+            (100, 0.5),           // symmetric
+            (1000, 0.1),          // skewed toward 0
+            (1000, 0.9),          // skewed toward n — the mirror
+            (1_000_000, 0.5),     // symmetric, large n
+            (100_000_000, 0.001), // skewed toward 0, at the count limit
+            (100_000_000, 0.999), // skewed toward n, at the count limit
         ] {
             let d = Builtin::binomial(n, p).unwrap();
             let mean = n as f64 * p;
@@ -2619,22 +2706,67 @@ mod tests {
     /// parameters are small.
     #[test]
     fn count_quantiles_agree_with_brute_force() {
-        fn brute(d: &Builtin<'static>, q: f64, hi: i64) -> f64 {
+        fn brute(pmf: impl Fn(i64) -> f64, q: f64, hi: i64) -> f64 {
             if q <= 0.0 {
                 return 0.0;
             }
             let mut acc = 0.0;
             for k in 0..=hi {
-                acc += d.log_prob(&int(k)).exp();
+                acc += pmf(k);
                 if acc >= q {
                     return k as f64;
                 }
             }
             hi as f64
         }
+        /// `Poisson`'s pmf by the defining recurrence — `f(0) = e^-λ`,
+        /// `f(k+1) = f(k)·λ/(k+1)` — independent of the lgamma-based `log_prob`
+        /// the implementation itself calls (both for its own `count_quantile` and
+        /// for `brute`, below). Trustworthy as a reference up to about λ = 100:
+        /// each step multiplies by a freshly rounded ratio, so the *relative*
+        /// error accumulated by the time the walk reaches `k` grows roughly with
+        /// the number of steps taken from zero — about `k` of them, and `k` is
+        /// itself at most a few σ past λ for any `q` this test asks about. At
+        /// λ = 100 that is on the order of 100 ulp ≈ 2·10⁻¹⁴, utterly negligible
+        /// next to the 0.5-count tolerance below. Past λ = 100 the walk from zero
+        /// also costs more terms than is worth it here, so larger λ keeps using
+        /// the `log_prob`-based reference instead.
+        fn poisson_pmf_by_recurrence(lambda: f64, k: i64) -> f64 {
+            let mut f = (-lambda).exp();
+            for j in 0..k {
+                f *= lambda / (j + 1) as f64;
+            }
+            f
+        }
+
+        // Poisson at λ ≤ 100: checked against the recurrence above, which shares
+        // nothing with `log_prob` — not the `lgamma` call, not its error.
+        for (lambda, hi) in [(3.0, 60i64), (29.9, 200)] {
+            let d = Builtin::poisson(lambda).unwrap();
+            for step in 0..=20 {
+                let q = f64::from(step) / 20.0;
+                // `q = 1` is the upper bound of the support, infinite for
+                // `Poisson`; brute force cannot say that, so it is checked apart.
+                if q >= 1.0 {
+                    continue;
+                }
+                let got = d.quantile(q).unwrap();
+                let want = brute(|k| poisson_pmf_by_recurrence(lambda, k), q, hi);
+                assert!(
+                    (got - want).abs() < 0.5,
+                    "Poisson({lambda}): quantile({q}) = {got}, recurrence brute force \
+                     says {want}"
+                );
+            }
+        }
+
+        // Poisson above that bound, and every `Binomial` case: checked against
+        // `log_prob` itself, which is not independent of the implementation's own
+        // pmf — but the walk's *accumulation order* still is. `brute` sums
+        // ascending from zero; `count_quantile` sums outward from the mode; an
+        // error that depends on the order of summation (rather than on the pmf's
+        // own value) would show up as a disagreement here.
         let cases: Vec<(Builtin<'static>, i64)> = vec![
-            (Builtin::poisson(3.0).unwrap(), 60),
-            (Builtin::poisson(29.9).unwrap(), 200),
             (Builtin::poisson(200.0).unwrap(), 800),
             (Builtin::binomial(20, 0.3).unwrap(), 20),
             (Builtin::binomial(1000, 0.5).unwrap(), 1000),
@@ -2643,12 +2775,11 @@ mod tests {
         for (d, hi) in cases {
             for step in 0..=20 {
                 let q = f64::from(step) / 20.0;
-                let (got, want) = (d.quantile(q).unwrap(), brute(&d, q, hi));
-                // `q = 1` is the upper bound of the support, which is infinite for
-                // `Poisson`; brute force cannot say that, so it is checked apart.
                 if q >= 1.0 {
                     continue;
                 }
+                let got = d.quantile(q).unwrap();
+                let want = brute(|k| d.log_prob(&int(k)).exp(), q, hi);
                 assert!(
                     (got - want).abs() < 0.5,
                     "{}: quantile({q}) = {got}, brute force says {want}",
@@ -2768,10 +2899,39 @@ mod tests {
         assert!(certain.quantile(0.01).unwrap() >= 996.0);
     }
 
+    /// At `p = 0` or `p = 1`, `Binomial(n, p)` has exactly one attainable value —
+    /// `0` or `n` — even though its *range* `0..=n` still has two ends. Every `q`
+    /// must answer with that one point; naming the *other* end of the range would
+    /// name a value of probability zero, the same mistake `discrete_quantile`
+    /// exists to avoid for every other distribution.
+    #[test]
+    fn binomial_quantile_at_a_degenerate_p_names_the_only_attainable_value() {
+        // p = 1: only n is ever drawn, so both q = 0 and q = 1 are n.
+        let certain = Builtin::binomial(1000, 1.0).unwrap();
+        assert_eq!(certain.quantile(0.0), Some(1000.0));
+        assert_eq!(certain.quantile(1.0), Some(1000.0));
+        // p = 0: only 0 is ever drawn, so both q = 0 and q = 1 are 0.
+        let impossible = Builtin::binomial(1000, 0.0).unwrap();
+        assert_eq!(impossible.quantile(0.0), Some(0.0));
+        assert_eq!(impossible.quantile(1.0), Some(0.0));
+        // An ordinary p in (0, 1): both 0 and n are attainable — P(0) = (1-p)^n
+        // and P(n) = p^n are each strictly positive — so the plain range
+        // endpoints are the right answer here, unlike the two cases above.
+        let ordinary = Builtin::binomial(1000, 0.3).unwrap();
+        assert_eq!(ordinary.quantile(0.0), Some(0.0));
+        assert_eq!(ordinary.quantile(1.0), Some(1000.0));
+    }
+
     /// The envelope's piece masses must be the masses of its pieces — summed
     /// directly here, which is possible only because these supports are small.
     /// The shapes chosen are the ones where the support cuts the flat piece or
     /// ends a step past it, which is where an off-by-one would hide.
+    ///
+    /// The per-point value summed at each `k` is recomputed independently from
+    /// the definition (flat top at `f(mode)`, geometric tails anchored at
+    /// `e.left`/`e.right`, walked by one multiplication/division per step rather
+    /// than `powi`) — never through `Envelope::g` — so this checks the cached
+    /// `mass_*` fields against an outside computation, not against themselves.
     #[test]
     fn envelope_masses_match_a_direct_sum() {
         for (n, p) in [(10i64, 0.9), (10, 0.1), (12, 0.5), (40, 0.75)] {
@@ -2795,11 +2955,37 @@ mod tests {
                 pmf,
                 ratio,
             );
+            // A second implementation of `g`, independent of `Envelope::g`: the
+            // support here is at most 41 values, so the direct, unoptimized loop
+            // (rather than item 2's incremental walk) costs nothing.
+            let f_mode = pmf(mode);
+            let g_independent = |k: i64| -> f64 {
+                if k >= e.left && k <= e.right {
+                    return f_mode;
+                }
+                if k > e.right {
+                    let r = ratio(e.right);
+                    let mut v = pmf(e.right);
+                    for _ in 0..(k - e.right) {
+                        v *= r;
+                    }
+                    return v;
+                }
+                let r = ratio(e.left - 1);
+                if r <= 0.0 {
+                    return 0.0;
+                }
+                let mut v = pmf(e.left);
+                for _ in 0..(e.left - k) {
+                    v /= r;
+                }
+                v
+            };
             let mut flat = 0.0;
             let mut right = 0.0;
             let mut left = 0.0;
             for k in 0..=n {
-                let g = e.g(k);
+                let g = g_independent(k);
                 if k >= e.left && k <= e.right {
                     flat += g;
                 } else if k > e.right {
