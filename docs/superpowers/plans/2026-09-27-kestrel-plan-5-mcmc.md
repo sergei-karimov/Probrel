@@ -2314,7 +2314,6 @@ fn not_applicable(query: &str, d: &Dist<'_>, span: Span) -> RuntimeError {
     }
 }
 
-/// K0510 names both the query and the kind of distribution it was asked of.
 /// The largest table a query will build: `10^6` entries.
 ///
 /// `Binomial(10^8, ½).table` is a hundred million pairs — gigabytes of machine
@@ -2354,6 +2353,7 @@ fn too_big_to_build(query: &str, d: &Dist<'_>, span: Span) -> Result<(), Runtime
     ))
 }
 
+/// K0510 names both the query and the kind of distribution it was asked of.
 fn not_applicable(query: &str, d: &Dist<'_>, span: Span) -> RuntimeError {
     RuntimeError::new(
         codes::NOT_APPLICABLE,
