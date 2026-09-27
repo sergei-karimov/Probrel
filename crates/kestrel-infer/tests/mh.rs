@@ -29,6 +29,16 @@ use kestrel_machine::codes;
 /// quarter of the kept samples, so nothing but the variance of each chain's own
 /// mean changes — still passes every mean assertion below and fails every
 /// spread assertion.
+///
+/// This χ² reading assumes the twelve chains' spread behaves like a scaled
+/// χ²₁₁, which holds only as well as that normality assumption does. Every
+/// spread check in this file was cross-checked against a distribution-free
+/// alternative — splitting five hundred pilot seeds into forty-one disjoint
+/// windows of twelve and taking each window's own sample spread — and every one
+/// stayed comfortably under `1.8 · pilot_sd` (see the basis note beside each
+/// constant below); none of the models here showed the heavy-tailed instability
+/// that `smc.rs`'s `SHARP` model did, which is why none needed that file's
+/// empirically calibrated alternative (`common::assert_matches_pilot_capped`).
 const SPREAD_FACTOR: f64 = 1.8;
 
 /// The average of a sample and the standard error of that average. Used only
@@ -61,6 +71,12 @@ let data = [true, true, false, true, true, false, true, true, true, false]
 ///
 ///     seeds 1000..1050: sd(mean) = 0.003301, sd(P(0.75)) = 0.012759
 ///     seeds 2000..2050: sd(mean) = 0.003061, sd(P(0.75)) = 0.011235
+///
+/// Basis: the χ² reading (`SPREAD_FACTOR`), for both — a forty-one-window
+/// empirical check (five hundred pilot seeds, twelve per window) puts the
+/// largest observed spread at 0.005361 for the mean and 0.020566 for `P(0.75)`,
+/// both comfortably under `1.8 · COIN_*_SD`, so nothing here needs the
+/// empirical-cap treatment `smc.rs`'s `SHARP` model does.
 const COIN_MEAN_SD: f64 = 0.003301;
 const COIN_P75_SD: f64 = 0.012759;
 
@@ -146,6 +162,11 @@ print(c.ess)
 ///
 ///     seeds 1000..1050: sd(mean) = 0.023661, sd(P(0)) = 0.008392
 ///     seeds 2000..2050: sd(mean) = 0.032025, sd(P(0)) = 0.011302
+///
+/// Basis: the χ² reading (`SPREAD_FACTOR`), for both — a forty-one-window
+/// empirical check (five hundred pilot seeds) puts the largest observed spread
+/// at 0.042544 for the mean and 0.014203 for `P(0)`, both comfortably under
+/// `1.8 · BRANCHY_*_SD`.
 #[test]
 fn a_trace_whose_structure_changes_still_converges() {
     const BRANCHY_MEAN_SD: f64 = 0.032025;
@@ -204,6 +225,10 @@ print(c.prob(0))
 ///
 ///     seeds 1000..1050: sd(mean) = 0.036795
 ///     seeds 2000..2050: sd(mean) = 0.039925
+///
+/// Basis: the χ² reading (`SPREAD_FACTOR`) — a forty-one-window empirical check
+/// (five hundred pilot seeds) puts the largest observed spread at 0.060822,
+/// comfortably under `1.8 · NESTED_MEAN_SD`.
 #[test]
 fn a_reused_value_outside_its_new_support_is_rejected_not_repaired() {
     const NESTED_MEAN_SD: f64 = 0.039925;

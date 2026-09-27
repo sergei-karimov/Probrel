@@ -105,6 +105,37 @@ pub fn assert_matches_pilot(what: &str, xs: &[f64], want: f64, pilot_sd: f64, sp
     );
 }
 
+/// The same discipline as `assert_matches_pilot`, for a site whose spread check
+/// cannot honestly be phrased as a χ² false-alarm rate: the mean of `xs` against
+/// `want` at `4 · pilot_sd / √k`, exactly as above, but the spread check against
+/// a fixed `spread_cap` computed by the caller from an *empirical* distribution
+/// of window-spreads (no normality assumed) rather than from `spread_factor ·
+/// pilot_sd` (which does assume it). Use this where a pilot shows the run-to-run
+/// spread itself is heavy-tailed enough that the χ² reading would overstate its
+/// own confidence.
+pub fn assert_matches_pilot_capped(
+    what: &str,
+    xs: &[f64],
+    want: f64,
+    pilot_sd: f64,
+    spread_cap: f64,
+) {
+    let (mean, sd) = mean_and_sd(xs);
+    let k = xs.len() as f64;
+    let mean_tol = 4.0 * pilot_sd / k.sqrt();
+    assert!(
+        (mean - want).abs() <= mean_tol,
+        "{what}: {} runs average {mean}, want {want}, four standard errors at the \
+         pilot-measured sd ({pilot_sd}) is {mean_tol}",
+        xs.len(),
+    );
+    assert!(
+        sd <= spread_cap,
+        "{what}: {} runs spread by {sd}, the empirically calibrated cap is {spread_cap}",
+        xs.len(),
+    );
+}
+
 /// Runs a program up to its first `infer`, performs it, and hands the resulting
 /// distribution to `f`.
 ///

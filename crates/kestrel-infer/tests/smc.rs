@@ -3,7 +3,10 @@
 
 mod common;
 
-use common::{assert_matches_pilot, close, err, numbers, out, out_seeded, run_with};
+use common::{
+    assert_matches_pilot, assert_matches_pilot_capped, close, err, numbers, out, out_seeded,
+    run_with,
+};
 use kestrel_infer::Limits;
 use kestrel_machine::codes;
 
@@ -30,6 +33,16 @@ use kestrel_machine::codes;
 /// same target, same resampling scheme, a quarter of the particles, so nothing
 /// but the variance of the estimator changes — still passes its mean assertions
 /// and fails the evidence-ratio spread assertion.
+///
+/// This χ² reading assumes the twelve runs' spread behaves like a scaled χ²₁₁,
+/// which is only as good as the normality it assumes. One site in this file —
+/// `SHARP`'s `P(Heads)` spread, in `a_degenerate_filter_needs_its_resampling` —
+/// has a pilot that contradicts that assumption (a heavy-tailed model, by
+/// design), and uses `common::assert_matches_pilot_capped` with an empirically
+/// calibrated cap instead of `SPREAD_FACTOR`; see that test's doc comment for
+/// the window-distribution evidence and the calibration. Every other spread
+/// check in this file keeps the χ² reading, each because its own pilot showed no
+/// such instability — stated at each site.
 const SPREAD_FACTOR: f64 = 1.8;
 
 /// The surveillance HMM of `examples/`: three states, seven days. `Enumerate`
@@ -76,6 +89,11 @@ let calls = [1, 0, 2, 5, 4, 8, 11]
 ///
 ///     seeds 1000..1050: sd(P(Imminent)) = 0.003713, sd(ratio) = 0.129040
 ///     seeds 2000..2050: sd(P(Imminent)) = 0.002838, sd(ratio) = 0.103647
+///
+/// Basis: the χ² reading (`SPREAD_FACTOR`) is used for both, and it is sound
+/// here — a forty-one-window empirical check (five hundred pilot seeds, twelve
+/// per window) puts the largest observed spread at 0.005620 for `P(Imminent)`
+/// and 0.196085 for the ratio, both comfortably under `1.8 · HMM_*_SD`.
 const HMM_P_SD: f64 = 0.003713;
 const HMM_RATIO_SD: f64 = 0.129040;
 
@@ -165,6 +183,11 @@ print(many.mean)
 ///
 ///     seeds 1000..1050: sd(mean) = 0.038888, sd(ratio) = 0.008661
 ///     seeds 2000..2050: sd(mean) = 0.037748, sd(ratio) = 0.008461
+///
+/// Basis: the χ² reading (`SPREAD_FACTOR`), for both — a forty-one-window
+/// empirical check (five hundred pilot seeds) puts the largest observed spread
+/// at 0.052193 for the mean and 0.011875 for the ratio, both comfortably under
+/// `1.8 · RACE_*_SD`.
 #[test]
 fn particles_may_meet_different_numbers_of_observations() {
     const RACE_MEAN_SD: f64 = 0.038888;
@@ -308,9 +331,49 @@ print(d.log_evidence)
 /// pilot (`1000..1500`) settles down to a stable estimate that does:
 ///
 ///     seeds 1000..1500 (500 runs): sd(P(Heads)) = 0.011066, sd(ratio) = 0.225800
+///
+/// `P(Heads)`'s spread check is **not** phrased as a χ² false-alarm rate, unlike
+/// every other spread check in this file (including `SHARP_RATIO_SD`'s, right
+/// below it) — `SPREAD_FACTOR · SHARP_P_SD` would compute one, but it assumes the
+/// twelve checked runs' spread is (a scaled) χ²₁₁, and this model's own pilot
+/// contradicts that: splitting the five hundred pilot seeds into forty-one
+/// disjoint windows of twelve and taking the sample spread of each gives
+///
+///     median 0.010633, p95 0.014595, window 39 = 0.017023, window 40 (max) = 0.017171
+///
+/// a tail visibly separated from the bulk (windows 39 and 40 sit ~17% above
+/// window 38's 0.014595, not smoothly above it) — and the actually-checked
+/// seeds (`0..12`) land at 0.018459, *above every one of those forty-one
+/// windows*. A formula that assumes normality and merely happens to still pass
+/// (`1.8 × 0.011066 = 0.019920 > 0.018459`) is not earning that pass; it is
+/// borrowing tail probability the data does not support. `SHARP_P_SPREAD_CAP`
+/// below is calibrated empirically instead, with no distributional assumption:
+/// 1.3 × the observed maximum (`1.3 × 0.017171 = 0.022322`), a stated 30% margin
+/// above the largest of forty-one independent draws of exactly the statistic the
+/// assertion tests.
+///
+/// `SHARP_RATIO_SD`'s spread check keeps the χ² reading (`SPREAD_FACTOR`, as
+/// used everywhere else): the same forty-one-window analysis for the evidence
+/// ratio gives a maximum of 0.333752, comfortably under
+/// `1.8 × 0.225800 = 0.406441`, and the checked seeds' own ratio-spread
+/// (0.161091) sits *below* the window median (0.200483) — no instability, so no
+/// reason to distrust the formula here.
+///
+/// Mutation check, at the recalibrated cap: quartering the particles
+/// (`SMC(400)` → `SMC(100)`, same resampling scheme, the mutation this project
+/// otherwise uses to show a spread check has teeth) does **not** fail this
+/// assertion — mean still passes (diff 0.006706, tolerance 0.012778) and the
+/// spread (0.017233) stays under the cap (0.022322). Reported plainly rather
+/// than tuned away: at twelve runs, this model's own between-run noise swamps
+/// the change from 400 to 100 particles, so a quartering is not a mutation this
+/// particular check can resolve. An eighth of the particles (`SMC(50)`) does
+/// resolve it — mean still passes (diff 0.003372) and the spread (0.023868)
+/// clears the cap — so the check is not vacuous, just less sensitive here than
+/// `HMM_RATIO_SD`'s is on the model in the module-level mutation.
 #[test]
 fn a_degenerate_filter_needs_its_resampling() {
     const SHARP_P_SD: f64 = 0.011066;
+    const SHARP_P_SPREAD_CAP: f64 = 0.022322;
     const SHARP_RATIO_SD: f64 = 0.225800;
     const SHARP: &str = "\
 enum Coin { Heads, Tails }
@@ -352,7 +415,7 @@ print(d.ess)
         .collect();
 
     let ps: Vec<f64> = runs.iter().map(|r| r[0]).collect();
-    assert_matches_pilot("P(Heads)", &ps, exact[0], SHARP_P_SD, SPREAD_FACTOR);
+    assert_matches_pilot_capped("P(Heads)", &ps, exact[0], SHARP_P_SD, SHARP_P_SPREAD_CAP);
 
     let ratios: Vec<f64> = runs.iter().map(|r| (r[1] - exact[1]).exp()).collect();
     assert_matches_pilot("Z", &ratios, 1.0, SHARP_RATIO_SD, SPREAD_FACTOR);
@@ -427,6 +490,11 @@ print(d.mean)
 ///
 ///     seeds 1000..1050: sd(P(k=1)) = 0.022122, sd(ratio) = 0.015351
 ///     seeds 2000..2050: sd(P(k=1)) = 0.025497, sd(ratio) = 0.018923
+///
+/// Basis: the χ² reading (`SPREAD_FACTOR`), for both — a forty-one-window
+/// empirical check (five hundred pilot seeds) puts the largest observed spread
+/// at 0.036137 for `P(k=1)` and 0.025141 for the ratio, both comfortably under
+/// `1.8 · TILT_*_SD`.
 #[test]
 fn particles_stop_at_a_factor_barrier_too() {
     const TILT_P_SD: f64 = 0.025497;
