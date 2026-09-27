@@ -68,3 +68,47 @@ pub fn close(got: f64, want: f64, tol: f64, what: &str) {
         "{what}: got {got}, want {want}"
     );
 }
+
+/// Runs a program up to its first `infer`, performs it, and hands the resulting
+/// distribution to `f`.
+///
+/// The statistical tests need every point of a chain or a particle cloud — twenty
+/// thousand of them — and printing and re-parsing that would measure the formatter
+/// as much as the sampler. A callback rather than a return value because a `Dist`
+/// borrows the program it came from.
+pub fn with_inferred<T>(
+    src: &str,
+    seed: u64,
+    f: impl FnOnce(&kestrel_machine::Dist<'_>) -> T,
+) -> T {
+    let program = compile(src);
+    let mut sink = Vec::new();
+    let mut fuel = Limits::default().fuel;
+    let (strategy, model, addr) = match kestrel_machine::run(
+        kestrel_machine::Machine::new(&program),
+        &mut fuel,
+        &mut sink,
+    ) {
+        kestrel_machine::Step::Infer {
+            strategy,
+            model: kestrel_machine::Value::Model(model),
+            addr,
+            ..
+        } => (strategy, model, addr),
+        _ => panic!("the program must reach `infer`"),
+    };
+    let limits = Limits::default();
+    let dist = kestrel_infer::infer(
+        &program,
+        &strategy,
+        &model,
+        &kestrel_infer::program_seed(seed),
+        &addr,
+        0,
+        &limits,
+        kestrel_syntax::Span::new(0, 1),
+        &mut sink,
+    )
+    .expect("inference failed");
+    f(&dist)
+}

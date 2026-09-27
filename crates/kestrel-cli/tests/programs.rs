@@ -105,8 +105,8 @@ fn every_golden_program_checks_and_lowers() {
     }
 }
 
-/// The showcase in `examples/`: three of the five run now, and the two that ask
-/// for `MH` or `SMC` stop with K0511 until plan 5.
+/// The showcase in `examples/`: four of the five run now, and the one that asks
+/// for `SMC` stops with K0511 until the next task.
 #[test]
 fn every_example_runs_or_names_the_missing_strategy() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
@@ -117,8 +117,8 @@ fn every_example_runs_or_names_the_missing_strategy() {
         .collect();
     examples.sort();
     assert_eq!(examples.len(), 5, "the showcase has five programs");
-    // `coin` asks for MH, `surveillance_hmm` for SMC.
-    let awaiting_plan_5 = ["coin.ksr", "surveillance_hmm.ksr"];
+    // `surveillance_hmm` asks for SMC, which lands in the next task.
+    let awaiting_plan_5 = ["surveillance_hmm.ksr"];
     for path in examples {
         let name = path
             .file_name()

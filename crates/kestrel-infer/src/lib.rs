@@ -8,6 +8,8 @@
 //! table, by variant name.
 
 mod driver;
+mod mh;
+mod trace;
 
 use std::io::Write;
 use std::rc::Rc;

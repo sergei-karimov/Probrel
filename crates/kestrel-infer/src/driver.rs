@@ -10,11 +10,12 @@ use std::rc::Rc;
 use kestrel_core::ir::Program;
 use kestrel_machine::num::{logmeanexp, logsumexp};
 use kestrel_machine::value::ModelValue;
-use kestrel_machine::{Dist, Machine, RuntimeError, Step, Value, codes, run};
+use kestrel_machine::{Addr, Dist, Machine, RuntimeError, Step, Value, codes, run};
 use kestrel_syntax::Span;
 use rand_chacha::ChaCha20Rng;
 use rand_core::SeedableRng;
 
+use crate::trace::Trace;
 use crate::{Limits, Strategy, infer_seed};
 
 pub struct Driver<'p, 'l, 'o> {
@@ -27,6 +28,57 @@ pub struct Driver<'p, 'l, 'o> {
 struct Outcome<'p> {
     value: Value<'p>,
     log_w: f64,
+}
+
+/// What travels with every execution of a strategy: its generator, the seed of
+/// this `infer` (a nested one derives from it) and how deep the nesting is.
+pub(crate) struct Context<'r> {
+    pub rng: &'r mut ChaCha20Rng,
+    pub seed: [u8; 32],
+    pub depth: u32,
+}
+
+/// Where an execution takes the values for its `sample`s.
+pub(crate) enum Source<'a, 'p> {
+    /// Drawn from each distribution: `Forward`, `Importance`, every particle of
+    /// `SMC`, and the initialization of an `MH` chain.
+    Fresh,
+    /// An `MH` proposal: the value at `resample` is drawn afresh, every other
+    /// address the trace holds is reused unconditionally, and an address the trace
+    /// does not hold is drawn.
+    Reuse {
+        trace: &'a Trace<'p>,
+        resample: &'a Addr,
+    },
+}
+
+/// What one execution is asked to do.
+pub(crate) struct Run<'a, 'p> {
+    pub source: Source<'a, 'p>,
+    /// `Forward` ignores weights; every other strategy accumulates them.
+    pub weighted: bool,
+    /// `SMC` stops at the first `Observe`/`Factor`; everyone else runs to `Done`.
+    pub barrier: bool,
+}
+
+/// How an execution ended.
+pub(crate) enum Halt<'p> {
+    Done {
+        value: Value<'p>,
+        log_w: f64,
+    },
+    /// Only when a barrier was asked for: the weight of the segment just ended,
+    // Read by `SMC` in the next commit; the variant exists now because the core
+    // that produces it is this commit's subject.
+    #[allow(dead_code)]
+    /// the machine ready to continue past it, and the fuel that is left — a
+    /// particle carries its own budget across barriers, as `Enumerate`'s branches
+    /// already do.
+    Barrier {
+        log_alpha: f64,
+        machine: Machine<'p>,
+        fuel: u64,
+    },
 }
 
 impl<'p> Driver<'p, '_, '_> {
@@ -68,7 +120,8 @@ impl<'p> Driver<'p, '_, '_> {
             Strategy::Forward(n) => self.sampling(model, seed, depth, span, n, false),
             Strategy::Importance(n) => self.sampling(model, seed, depth, span, n, true),
             Strategy::Enumerate => self.enumerate(model, seed, depth, span),
-            Strategy::Mh(..) | Strategy::Smc(_) => Err(RuntimeError::new(
+            Strategy::Mh(n, burn) => self.metropolis(model, seed, depth, n, burn, span),
+            Strategy::Smc(_) => Err(RuntimeError::new(
                 codes::NO_STRATEGY,
                 format!(
                     "стратегия `{}` появится в следующей версии",
@@ -120,37 +173,90 @@ impl<'p> Driver<'p, '_, '_> {
 
     /// One execution: sample at every `Sample`, accumulate the weight when the
     /// strategy keeps it, resolve nested `infer` calls on the way.
-    fn execute(
+    /// One execution of a model, and the only place a `sample` gets its value.
+    ///
+    /// Two knobs beyond plan 4's loop, and they are what `MH` and `SMC` are built
+    /// from: where the values come from (`Source`) and where the run stops
+    /// (`Run::barrier`). `Forward`, `Importance` and the initialization of a chain
+    /// use `Source::Fresh` and run to `Done`, exactly as before.
+    pub(crate) fn run_once(
         &mut self,
-        model: &ModelValue<'p>,
-        rng: &mut ChaCha20Rng,
-        seed: &[u8; 32],
-        depth: u32,
-        weighted: bool,
-    ) -> Result<Outcome<'p>, RuntimeError> {
-        let mut machine = Machine::start_model(self.program, model);
-        // The step limit is per execution (§ 7.6), so one budget spans the whole
-        // run of this model, not each segment between stops.
-        let mut fuel = self.limits.fuel;
+        mut machine: Machine<'p>,
+        mut fuel: u64,
+        ctx: &mut Context<'_>,
+        run_as: &Run<'_, 'p>,
+        mut trace: Option<&mut Trace<'p>>,
+    ) -> Result<Halt<'p>, RuntimeError> {
         let mut log_w = 0.0;
         loop {
             match run(machine, &mut fuel, self.out) {
-                Step::Done(value) => return Ok(Outcome { value, log_w }),
+                Step::Done(value) => return Ok(Halt::Done { value, log_w }),
                 Step::Error(e) => return Err(e),
                 Step::OutOfFuel(m) => return Err(out_of_fuel(m.span())),
-                Step::Sample { dist, k, .. } => {
-                    let value = dist_of(&dist).sample(rng);
+                Step::Sample { dist, addr, k } => {
+                    let d = dist_of(&dist);
+                    // `drawn` is what tells the proposal density of `MH` apart from
+                    // the values it merely carried over.
+                    let (value, drawn) = match &run_as.source {
+                        Source::Fresh => (d.sample(ctx.rng), true),
+                        Source::Reuse {
+                            trace: old,
+                            resample,
+                        } => match old.get(&addr) {
+                            // The chosen site is resampled; every other address the
+                            // old trace holds is reused unconditionally, which is
+                            // what makes the reverse proposal exactly computable
+                            // (§ 7.1, step 5).
+                            Some(choice) if &addr != *resample => (choice.value.clone(), false),
+                            _ => (d.sample(ctx.rng), true),
+                        },
+                    };
+                    if let Some(t) = trace.as_deref_mut() {
+                        let log_p = d.log_prob(&value);
+                        // Two clones of a reused value — one for the trace, one for
+                        // the machine, which needs ownership. Deliberately left: a
+                        // `Value` clone is an `Rc` bump for anything compound and a
+                        // register copy for a scalar, and the alternative (a trace
+                        // of `Rc<Value>`) would put an indirection on every read of
+                        // every choice to save an increment on one path.
+                        t.record(addr, value.clone(), log_p, drawn);
+                    }
                     machine = k.resume(value);
                 }
                 Step::Observe { dist, value, k, .. } => {
-                    if weighted {
-                        log_w += dist_of(&dist).log_prob(&value);
+                    // `Forward` ignores observations, so it does not pay for a
+                    // density it will never look at.
+                    if !run_as.barrier && !run_as.weighted {
+                        machine = k.resume(Value::Unit);
+                        continue;
+                    }
+                    let log_p = dist_of(&dist).log_prob(&value);
+                    if run_as.barrier {
+                        return Ok(Halt::Barrier {
+                            log_alpha: log_p,
+                            machine: k.resume(Value::Unit),
+                            fuel,
+                        });
+                    }
+                    log_w += log_p;
+                    if let Some(t) = trace.as_deref_mut() {
+                        t.weigh(log_p);
                     }
                     machine = k.resume(Value::Unit);
                 }
                 Step::Factor { log_w: w, k } => {
-                    if weighted {
+                    if run_as.barrier {
+                        return Ok(Halt::Barrier {
+                            log_alpha: w,
+                            machine: k.resume(Value::Unit),
+                            fuel,
+                        });
+                    }
+                    if run_as.weighted {
                         log_w += w;
+                        if let Some(t) = trace.as_deref_mut() {
+                            t.weigh(w);
+                        }
                     }
                     machine = k.resume(Value::Unit);
                 }
@@ -161,10 +267,40 @@ impl<'p> Driver<'p, '_, '_> {
                     k,
                 } => {
                     let inner = model_of(&model);
-                    let dist = self.nested(&strategy, &inner, &addr, seed, depth, k.span())?;
+                    let dist =
+                        self.nested(&strategy, &inner, &addr, &ctx.seed, ctx.depth, k.span())?;
                     machine = k.resume(Value::Dist(dist));
                 }
             }
+        }
+    }
+
+    /// A whole execution of a model from its start, with fresh values — what the
+    /// sampling strategies of plan 4 do.
+    fn execute(
+        &mut self,
+        model: &ModelValue<'p>,
+        rng: &mut ChaCha20Rng,
+        seed: &[u8; 32],
+        depth: u32,
+        weighted: bool,
+    ) -> Result<Outcome<'p>, RuntimeError> {
+        let machine = Machine::start_model(self.program, model);
+        // The step limit is per execution (§ 7.6), so one budget spans the whole
+        // run of this model, not each segment between stops.
+        let run_as = Run {
+            source: Source::Fresh,
+            weighted,
+            barrier: false,
+        };
+        let mut ctx = Context {
+            rng,
+            seed: *seed,
+            depth,
+        };
+        match self.run_once(machine, self.limits.fuel, &mut ctx, &run_as, None)? {
+            Halt::Done { value, log_w } => Ok(Outcome { value, log_w }),
+            Halt::Barrier { .. } => unreachable!("no barrier was asked for"),
         }
     }
 

@@ -348,23 +348,20 @@ print(1)
     }
 }
 
+/// `MH` приехал вместе с ядром исполнения; `SMC` — последняя стратегия, которой
+/// ещё нет.
 #[test]
-fn mh_and_smc_are_still_missing() {
-    for strategy in ["MH(100, 10)", "SMC(100)"] {
-        let src = format!(
-            "\
-model m() -> Int {{
+fn smc_is_still_missing() {
+    let src = "\
+model m() -> Int {
     1
-}}
-let d = infer({strategy}, m())
+}
+let d = infer(SMC(100), m())
 print(1)
-"
-        );
-        let error = err(&src);
-        assert_eq!(error.code, codes::NO_STRATEGY, "{strategy}");
-        let name = strategy.split('(').next().expect("a name");
-        assert!(error.message.contains(name), "{}", error.message);
-    }
+";
+    let error = err(src);
+    assert_eq!(error.code, codes::NO_STRATEGY);
+    assert!(error.message.contains("SMC"), "{}", error.message);
 }
 
 /// The step limit is per execution and spans every stop the model makes, so a
