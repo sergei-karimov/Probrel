@@ -197,8 +197,18 @@ fn a_table_too_large_to_build_is_k0508() {
         "{}",
         wide.message
     );
-    let sampled = err("print(len(UniformInt(1, 9000000000000000000).samples))\n");
-    assert_eq!(sampled.code, codes::TOO_MANY_PATHS);
+    // `samples` used to be here, asserting K0508 on a built-in — and that assertion
+    // was itself the defect: the query does not apply to a built-in at any size, so
+    // the size was never the reason. The applicable case is an `Empirical` with too
+    // many points, which needs inference and therefore lives in `kestrel-infer`'s
+    // tests; what belongs here is that the wide built-in says so plainly, which
+    // `samples_on_a_builtin_is_k0510_whatever_its_size` below asserts.
+    let wide_table_message = err("print(len(Binomial(100000000, 0.5).table))\n");
+    assert!(
+        wide_table_message.message.contains("носитель"),
+        "a built-in's table is bounded by its support: {}",
+        wide_table_message.message
+    );
     // Just inside the limit the table is built as before.
     assert_eq!(
         out("print(len(UniformInt(1, 1000000).table))\n"),
@@ -209,6 +219,45 @@ fn a_table_too_large_to_build_is_k0508() {
         out("print(Binomial(100000000, 0.5).quantile(0.5))\n"),
         "50000000.0\n"
     );
+}
+
+/// `samples` is not defined on a built-in distribution **at any size**, so the
+/// answer must be K0510 whether the support is wide or narrow.
+///
+/// Before this test the materialization guard ran first and reported K0508 — "the
+/// table is too large, the limit is a million" — for a query that would never have
+/// worked, at any size. The reader was told to shrink a distribution instead of
+/// being told the query does not apply. Found by walking the matrix of queries
+/// against kinds of distribution, which is the only way this pair of cells was ever
+/// going to be compared.
+#[test]
+fn samples_on_a_builtin_is_k0510_whatever_its_size() {
+    let wide = err("print(len(Binomial(100000000, 0.5).samples))\n");
+    assert_eq!(wide.code, codes::NOT_APPLICABLE, "{}", wide.message);
+    let narrow = err("print(len(Binomial(10, 0.5).samples))\n");
+    assert_eq!(narrow.code, codes::NOT_APPLICABLE, "{}", narrow.message);
+    // The two must agree: the same query on the same kind of distribution cannot
+    // have its diagnosis decided by a number that is beside the point.
+    assert_eq!(wide.code, narrow.code);
+    // `table` is the other half of the pair and genuinely does apply to a built-in,
+    // so there the size is the whole point and K0508 is right.
+    let table = err("print(len(Binomial(100000000, 0.5).table))\n");
+    assert_eq!(table.code, codes::TOO_MANY_PATHS, "{}", table.message);
+}
+
+/// A quantile of a distribution supported on `[0, ∞)` must not answer `-0.0`.
+///
+/// `-ln(1 − 0)/rate` is negative zero, which is arithmetically correct and reads as
+/// a sign error to anyone looking at a loss figure. The fix adds zero, which is
+/// exact for every other value.
+#[test]
+fn a_quantile_at_zero_is_positive_zero() {
+    let at_zero = out("print(Exponential(1.5).quantile(0.0))\n");
+    assert_eq!(at_zero, "0.0\n", "negative zero reads as a sign error");
+    // And the rest of the function is untouched: the median of Exponential(1.5) is
+    // ln(2)/1.5 = 0.4620981203732969.
+    let median = out("print(Exponential(1.5).quantile(0.5))\n");
+    assert_eq!(median, "0.46209812037329684\n");
 }
 
 /// A distribution is a value, but not a comparable one: a table of distributions

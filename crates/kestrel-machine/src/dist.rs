@@ -1200,7 +1200,11 @@ impl<'p> Builtin<'p> {
                 if q >= 1.0 {
                     f64::INFINITY
                 } else {
-                    -(1.0 - q).ln() / rate
+                    // `+ 0.0` turns `-0.0` into `0.0`: at `q = 0` the formula gives
+                    // `-ln(1)/rate`, which is negative zero, and a loss printed as
+                    // `-0.0` sends its reader looking for a sign error that is not
+                    // there. Every other value is unchanged — adding zero is exact.
+                    -(1.0 - q).ln() / rate + 0.0
                 }
             }
             Builtin::Beta(..) | Builtin::Gamma(..) => return None,
@@ -1441,6 +1445,14 @@ impl<'p> Dist<'p> {
 
     /// The weighted points of a sampling strategy, in sampling order; on `Exact`
     /// this is the table (§ 4.11).
+    /// Whether `samples` applies at all — cheap, and needed *before* the
+    /// materialization guard: a built-in distribution has no points at any size, so
+    /// answering "the table is too large" there would send the reader to shrink
+    /// something that would never have worked.
+    pub fn has_samples(&self) -> bool {
+        !matches!(self, Dist::Builtin(_))
+    }
+
     pub fn samples(&self) -> Option<Vec<(Value<'p>, f64)>> {
         match self {
             Dist::Builtin(_) => None,
