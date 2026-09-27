@@ -151,12 +151,15 @@ print(sampled.ess)
         "sampled P(0.75) = {} is more than four standard errors ({se:.4}) from 0.45",
         values[1]
     );
-    // The evidence estimate is checked the same way, on the log scale.
-    let log_se = (1.0 / ess).sqrt();
+    // The evidence estimate is checked against the same pilot-measured spread the
+    // all-five test uses — the model and the particle count are the same — rather
+    // than against `√(1/ESS)`, which is not `sd(log Ẑ)`. See `COIN_LOG_Z_SD`.
     assert!(
-        (values[3] - (0.3125 / 3.0_f64).ln()).abs() <= 4.0 * log_se,
-        "estimated log Z = {} is too far from the exact value",
-        values[3]
+        (values[3] - (0.3125 / 3.0_f64).ln()).abs() <= 4.0 * COIN_LOG_Z_SD,
+        "estimated log Z = {} is more than four measured standard deviations \
+         ({}) from the exact value",
+        values[3],
+        4.0 * COIN_LOG_Z_SD
     );
 }
 
