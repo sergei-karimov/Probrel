@@ -1108,7 +1108,24 @@ impl<'p> Builtin<'p> {
         debug_assert!((0.0..=1.0).contains(&q));
         Some(match self {
             Builtin::Bernoulli(p) => {
-                if q <= 1.0 - p {
+                // At `p = 1` only `true` (1.0) is ever drawn, but the plain
+                // `q ≤ 1 − p` formula reduces to `q ≤ 0.0` there and answers
+                // `0.0` at `q = 0` — a value of zero probability. That end was
+                // wrong; guard it before the formula runs. The mirror case,
+                // `p = 0`, was already right: `q ≤ 1 − p` is `q ≤ 1.0`, true for
+                // every `q`, so it already answers `0.0` everywhere, including
+                // at `q = 1`.
+                //
+                // Unreachable from a Kestrel program: `quantile` is not defined
+                // on `Dist<Bool>` (the type checker rejects the call with
+                // K0205), and `infer` over a `Bool` model produces an
+                // `Empirical`, which goes through `discrete_quantile` instead.
+                // This guards `Builtin::quantile`'s own contract as a `pub`
+                // method, not behaviour any program can reach — so its test is
+                // a Rust unit test, not a Kestrel program.
+                if *p >= 1.0 {
+                    1.0
+                } else if q <= 1.0 - p {
                     0.0
                 } else {
                     1.0
@@ -1783,6 +1800,29 @@ mod tests {
 
     fn close(got: f64, want: f64, tol: f64, what: &str) {
         assert!((got - want).abs() <= tol, "{what}: got {got}, want {want}");
+    }
+
+    /// `Poisson`'s pmf by the defining recurrence — `f(0) = e^-λ`,
+    /// `f(k+1) = f(k)·λ/(k+1)` — independent of the lgamma-based `log_prob` the
+    /// implementation itself calls (`count_quantile`'s pmf, `Envelope::new`'s
+    /// pmf and ratio, and the `brute`/`check` helpers below that would otherwise
+    /// share it too). Trustworthy as a reference up to λ = 100: each step
+    /// multiplies by a freshly rounded ratio, so the *relative* error
+    /// accumulated by the time the walk reaches `k` grows with the number of
+    /// steps taken from zero — about `k` of them, and `k` is itself at most a
+    /// few σ past λ for any query these tests make. At λ = 100 that is on the
+    /// order of `100 · ε ≈ 2.2·10⁻¹⁴`, utterly negligible next to the
+    /// half-count tolerance `count_quantiles_agree_with_brute_force` uses and
+    /// the ulp-scale margins `the_envelope_dominates_the_pmf_everywhere` checks
+    /// against. Past λ = 100 the walk from zero also costs more terms than is
+    /// worth it here, so larger λ keeps sharing `log_prob` instead — the same
+    /// boundary § 6.3 of the plan-5 design draws around reimplementing `lgamma`.
+    fn poisson_pmf_by_recurrence(lambda: f64, k: i64) -> f64 {
+        let mut f = (-lambda).exp();
+        for j in 0..k {
+            f *= lambda / (j + 1) as f64;
+        }
+        f
     }
 
     /// Densities and probabilities against values derived from the closed forms
@@ -2538,21 +2578,36 @@ mod tests {
         /// tail is built by one multiplication/division per step outward from the
         /// edge, carrying the running value forward (the same recurrence
         /// `count_quantile` walks), never through `powi` and never through the
-        /// method under test. So this checks a second, independent implementation
-        /// of the envelope against the pmf, not the method under test against
-        /// itself: a transcription error shared between `Envelope::new`/`g` and
-        /// this test would have to be the same mistake made twice, independently,
-        /// from the same prose.
+        /// method under test. That much is independent at every scale: a
+        /// transcription error shared between `Envelope::new`/`g` and this test
+        /// would have to be the same mistake made twice, independently, from the
+        /// same prose.
+        ///
+        /// The `pmf` and `ratio` the caller passes in are a different matter, and
+        /// **not always independent of the implementation**. At every scale
+        /// except one below, `pmf` is `d.log_prob` — the very function
+        /// `count_quantile` and the sampler call — and `ratio` is the same
+        /// closed form `Builtin::sample`/`quantile` use. A bug shared between
+        /// `log_prob`/that closed form and the envelope's own use of them would
+        /// not be caught here. That sharing is not an oversight: no independent
+        /// oracle for either exists at, say, λ = 10⁸ without reimplementing
+        /// `lgamma` from scratch — the exact boundary § 6.3 of the plan-5 design
+        /// draws around the pmf's own accuracy (its "layer 3": measured, and
+        /// provably not provable without that reimplementation). Where an
+        /// independent oracle *does* exist — `Poisson` at λ ≤ 100, via
+        /// `poisson_pmf_by_recurrence` — it is used for both `pmf` and `ratio`
+        /// below, so that part of the grid checks the envelope with nothing
+        /// shared with the implementation at all.
         fn check(
             d: &Builtin<'static>,
             mode: i64,
             sigma: f64,
             scale: f64,
             hi: Option<i64>,
+            pmf: impl Fn(i64) -> f64,
             ratio: impl Fn(i64) -> f64,
         ) {
-            let pmf = |k: i64| d.log_prob(&int(k)).exp();
-            let envelope = Envelope::new(mode, sigma, scale, 0, hi, pmf, &ratio);
+            let envelope = Envelope::new(mode, sigma, scale, 0, hi, &pmf, &ratio);
             let margin = envelope.margin;
             let dominates = |k: i64, g: f64| {
                 let f = pmf(k);
@@ -2627,14 +2682,33 @@ mod tests {
 
         for lambda in [30.0, 50.0, 100.0, 1e3, 1e4, 1e6, COUNT_LIMIT] {
             let d = Builtin::poisson(lambda).unwrap();
-            check(
-                &d,
-                lambda.floor() as i64,
-                lambda.sqrt(),
-                lambda,
-                None,
-                |k| lambda / (k + 1) as f64,
-            );
+            if lambda <= 100.0 {
+                // The fully independent point on the grid: both `pmf` and
+                // `ratio` come from the recurrence, sharing nothing with
+                // `log_prob` or the closed-form ratio the implementation uses.
+                check(
+                    &d,
+                    lambda.floor() as i64,
+                    lambda.sqrt(),
+                    lambda,
+                    None,
+                    |k| poisson_pmf_by_recurrence(lambda, k),
+                    |k| {
+                        poisson_pmf_by_recurrence(lambda, k + 1)
+                            / poisson_pmf_by_recurrence(lambda, k)
+                    },
+                );
+            } else {
+                check(
+                    &d,
+                    lambda.floor() as i64,
+                    lambda.sqrt(),
+                    lambda,
+                    None,
+                    |k| d.log_prob(&int(k)).exp(),
+                    |k| lambda / (k + 1) as f64,
+                );
+            }
         }
         for (n, p) in [
             (34i64, 0.3),         // just above the envelope's own threshold
@@ -2648,12 +2722,17 @@ mod tests {
             let d = Builtin::binomial(n, p).unwrap();
             let mean = n as f64 * p;
             let mode = (((n as f64 + 1.0) * p).floor() as i64).clamp(0, n);
+            // `Binomial` has no independent oracle in this test — the same
+            // boundary as `Poisson` above λ = 100, only there is no small-`n`
+            // recurrence offered here either — so every case shares `log_prob`
+            // and the closed-form ratio with the implementation.
             check(
                 &d,
                 mode,
                 (mean * (1.0 - p)).sqrt(),
                 n as f64,
                 Some(n),
+                |k| d.log_prob(&int(k)).exp(),
                 move |k| {
                     if k >= n {
                         0.0
@@ -2719,29 +2798,11 @@ mod tests {
             }
             hi as f64
         }
-        /// `Poisson`'s pmf by the defining recurrence — `f(0) = e^-λ`,
-        /// `f(k+1) = f(k)·λ/(k+1)` — independent of the lgamma-based `log_prob`
-        /// the implementation itself calls (both for its own `count_quantile` and
-        /// for `brute`, below). Trustworthy as a reference up to about λ = 100:
-        /// each step multiplies by a freshly rounded ratio, so the *relative*
-        /// error accumulated by the time the walk reaches `k` grows roughly with
-        /// the number of steps taken from zero — about `k` of them, and `k` is
-        /// itself at most a few σ past λ for any `q` this test asks about. At
-        /// λ = 100 that is on the order of 100 ulp ≈ 2·10⁻¹⁴, utterly negligible
-        /// next to the 0.5-count tolerance below. Past λ = 100 the walk from zero
-        /// also costs more terms than is worth it here, so larger λ keeps using
-        /// the `log_prob`-based reference instead.
-        fn poisson_pmf_by_recurrence(lambda: f64, k: i64) -> f64 {
-            let mut f = (-lambda).exp();
-            for j in 0..k {
-                f *= lambda / (j + 1) as f64;
-            }
-            f
-        }
-
         // Poisson at λ ≤ 100: checked against the recurrence above, which shares
-        // nothing with `log_prob` — not the `lgamma` call, not its error.
-        for (lambda, hi) in [(3.0, 60i64), (29.9, 200)] {
+        // nothing with `log_prob` — not the `lgamma` call, not its error. λ = 100
+        // is the boundary itself, included rather than left just past the edge
+        // of what this test actually exercises.
+        for (lambda, hi) in [(3.0, 60i64), (29.9, 200), (100.0, 400)] {
             let d = Builtin::poisson(lambda).unwrap();
             for step in 0..=20 {
                 let q = f64::from(step) / 20.0;
@@ -2922,6 +2983,22 @@ mod tests {
         assert_eq!(ordinary.quantile(1.0), Some(1000.0));
     }
 
+    /// `Bernoulli`'s degenerate ends, the same mistake as `Binomial`'s but with
+    /// only one interior value to get wrong. Unreachable from a Kestrel program
+    /// (`quantile` is not defined on `Dist<Bool>`; see the comment on
+    /// `Builtin::quantile`), so this is the only coverage the guard gets.
+    #[test]
+    fn bernoulli_quantile_at_a_degenerate_p_names_the_only_attainable_value() {
+        // p = 1: only `true` (1.0) is ever drawn, so both q = 0 and q = 1 are 1.
+        let certain = Builtin::bernoulli(1.0).unwrap();
+        assert_eq!(certain.quantile(0.0), Some(1.0));
+        assert_eq!(certain.quantile(1.0), Some(1.0));
+        // p = 0: only `false` (0.0) is ever drawn, so both q = 0 and q = 1 are 0.
+        let impossible = Builtin::bernoulli(0.0).unwrap();
+        assert_eq!(impossible.quantile(0.0), Some(0.0));
+        assert_eq!(impossible.quantile(1.0), Some(0.0));
+    }
+
     /// The envelope's piece masses must be the masses of its pieces — summed
     /// directly here, which is possible only because these supports are small.
     /// The shapes chosen are the ones where the support cuts the flat piece or
@@ -2999,11 +3076,56 @@ mod tests {
                 "n = {n}, p = {p}: flat mass {} against {flat}",
                 e.mass_flat
             );
-            // The tails' bookkeeping counts the whole geometric series, including
-            // the part beyond the support, so it is never smaller than the sum.
+            // The cached tail masses are meant to be the *infinite* geometric
+            // series, not the part that happens to land inside `[0, n]` — the
+            // support ends at `n`, but the geometric series the envelope's tail
+            // describes does not, so the sum over the support is always the
+            // smaller of the two, by exactly the mass beyond `n`. Comparing
+            // against that truncated sum with `≥` alone (the previous version of
+            // this test) could never catch a cached mass that was too heavy: any
+            // `e.mass_right` at or above the true value would still pass.
+            //
+            // So the reference here is the closed form itself, `f(edge)·r/(1−r)`
+            // — the standard sum of a geometric series — recomputed from `pmf`
+            // and `ratio` evaluated fresh (not from `e`'s own cached `f_right`,
+            // `ratio_right`, `f_left`, `ratio_left` fields), and pinned on both
+            // sides.
+            let tail_closed_form = |f_edge: f64, r: f64| -> f64 {
+                if (0.0..1.0).contains(&r) {
+                    f_edge * r / (1.0 - r)
+                } else {
+                    0.0
+                }
+            };
+            let want_right = tail_closed_form(pmf(e.right), ratio(e.right));
+            let want_left = tail_closed_form(pmf(e.left), {
+                let r = ratio(e.left - 1);
+                if r > 0.0 { 1.0 / r } else { 0.0 }
+            });
+            // Measured, not assumed: both sides evaluate `f_edge·r/(1−r)` from
+            // the same `f_edge` and `r`, in the same order, so on this grid the
+            // two call sites agreed to the bit for all four `(n, p)` pairs — the
+            // difference printed as exactly `0.0` every time this was checked.
+            // The tolerance below is kept a few ulp wide rather than tightened to
+            // an exact-equality assert, since bit-for-bit agreement on identical
+            // floating-point operations is usual but not a guarantee this test
+            // should lean its whole weight on.
+            let tol = 4.0 * f64::EPSILON;
+            assert!(
+                (e.mass_right - want_right).abs() <= tol && (e.mass_left - want_left).abs() <= tol,
+                "n = {n}, p = {p}: cached tails {} and {} against the closed form's \
+                 {want_right} and {want_left}",
+                e.mass_right,
+                e.mass_left
+            );
+            // The truncated sum over the support is still checked, but now only
+            // as a sanity bound in the direction it can actually inform: the
+            // infinite series is never smaller than the part of it landing
+            // inside `[0, n]`.
             assert!(
                 e.mass_right >= right - 1e-12 && e.mass_left >= left - 1e-12,
-                "n = {n}, p = {p}: tails {} and {} against {right} and {left}",
+                "n = {n}, p = {p}: tails {} and {} against the truncated sums \
+                 {right} and {left}",
                 e.mass_right,
                 e.mass_left
             );
