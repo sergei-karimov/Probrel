@@ -38,9 +38,9 @@ use kestrel_machine::codes;
 /// which is only as good as the normality it assumes. One site in this file —
 /// `SHARP`'s `P(Heads)` spread, in `a_degenerate_filter_needs_its_resampling` —
 /// has a pilot that contradicts that assumption (a heavy-tailed model, by
-/// design), and uses `common::assert_matches_pilot_capped` with an empirically
-/// calibrated cap instead of `SPREAD_FACTOR`; see that test's doc comment for
-/// the window-distribution evidence and the calibration. Every other spread
+/// design), and uses `common::assert_matches_pilot_capped` with an empirical
+/// cap instead of `SPREAD_FACTOR`; see that test's doc comment for the
+/// window-distribution evidence and why the cap is a heuristic. Every other spread
 /// check in this file keeps the χ² reading, each because its own pilot showed no
 /// such instability — stated at each site.
 const SPREAD_FACTOR: f64 = 1.8;

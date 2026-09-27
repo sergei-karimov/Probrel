@@ -38,7 +38,7 @@ use kestrel_machine::codes;
 /// stayed comfortably under `1.8 · pilot_sd` (see the basis note beside each
 /// constant below); none of the models here showed the heavy-tailed instability
 /// that `smc.rs`'s `SHARP` model did, which is why none needed that file's
-/// empirically calibrated alternative (`common::assert_matches_pilot_capped`).
+/// heuristic alternative (`common::assert_matches_pilot_capped`).
 const SPREAD_FACTOR: f64 = 1.8;
 
 /// The average of a sample and the standard error of that average. Used only

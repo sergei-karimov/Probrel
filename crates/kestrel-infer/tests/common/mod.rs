@@ -131,7 +131,7 @@ pub fn assert_matches_pilot_capped(
     );
     assert!(
         sd <= spread_cap,
-        "{what}: {} runs spread by {sd}, the empirically calibrated cap is {spread_cap}",
+        "{what}: {} runs spread by {sd}, the empirical cap is {spread_cap}",
         xs.len(),
     );
 }
