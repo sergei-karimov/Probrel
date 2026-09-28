@@ -3101,10 +3101,13 @@ fn everything_rejected_is_k0512() {
 #    (`--shard i/n`). Область берётся как объединение всех четырёх исходов прогона —
 #    точное множество проверенного, — иначе каждая ночь объявляла бы «поймано
 #    дополнительно» про всё, что в эту ночь не гонялось.
-# 3. **Таймаут — не «поймано».** Мутант, на котором прогон не закончился, не проверен
-#    ни в ту, ни в другую сторону, и молчать о нём нельзя: он тоже требует строки в
-#    базовом списке. Вырожденный случай — мутация в итеративном ядре (`betacf`, ряд
-#    Колмогорова), делающая итерацию бесконечной; такая строка так и подписывается.
+# 3. **Таймаут — не «поймано», но и не строка на каждого.** Мутант, на котором прогон не
+#    закончился, не проверен ни в ту, ни в другую сторону. В численном ядре таких много:
+#    измерено 530 из 1726, потому что мутация в отборе с огибающей или в непрерывной
+#    дроби делает итерацию бесконечной. Строка-причина на каждого была бы пятьюстами
+#    повторениями одной фразы, поэтому в базовом списке объявлено их **число**
+#    (`# таймаутов: N`), и рост этого числа роняет гейт так же, как новый выживший.
+#    Зависание само по себе CI замечает — задача падает по своему пределу времени.
 set -euo pipefail
 
 BASELINE="${1:-docs/mutation-baseline.txt}"
@@ -3130,10 +3133,15 @@ sed -e 's/[[:space:]]*#.*$//' -e '/^[[:space:]]*$/d' "$BASELINE" \
     | sort -u > "$tmp/base-all"
 comm -12 "$tmp/base-all" "$tmp/tested" > "$tmp/base"
 
-sort -u "$OUT"/missed.txt "$OUT"/timeout.txt > "$tmp/now"
+sort -u "$OUT"/missed.txt > "$tmp/now"
 
 new=$(comm -13 "$tmp/base" "$tmp/now" || true)
 gone=$(comm -23 "$tmp/base" "$tmp/now" || true)
+
+# Объявленное число таймаутов. Отсутствие директивы означает «ни одного».
+declared=$(sed -n 's/^#[[:space:]]*таймаутов:[[:space:]]*\([0-9]\+\).*/\1/p' "$BASELINE" | head -1)
+declared=${declared:-0}
+actual=$(wc -l < "$OUT/timeout.txt" | tr -d ' ')
 
 echo "Прогон: $(wc -l < "$OUT/caught.txt" | tr -d ' ') поймано, \
 $(wc -l < "$OUT/missed.txt" | tr -d ' ') выжило, \
@@ -3144,6 +3152,20 @@ if [[ -n "$gone" ]]; then
     echo
     echo "Эти мутанты больше не выживают — уберите их строки из базового списка:"
     echo "$gone" | sed 's/^/  /'
+fi
+
+if (( actual > declared )); then
+    echo
+    echo "Таймаутов $actual, а объявлено $declared: мутанты, на которых прогон не" >&2
+    echo "закончился, не проверены. Либо предел времени мал, либо появился новый" >&2
+    echo "бесконечный путь — разберитесь и поправьте число в базовом списке." >&2
+    exit 1
+fi
+
+if (( actual < declared )); then
+    echo
+    echo "Таймаутов $actual при объявленных $declared — число в базовом списке пора"
+    echo "уменьшить тем же коммитом."
 fi
 
 if [[ -n "$new" ]]; then
@@ -3593,6 +3615,11 @@ struct Program {
     /// An observation of a continuous value against a distribution of samples: a
     /// question with no answer, and the same non-answer for every strategy.
     ObserveContinuousEmpirical,
+    /// The same shape, but the values are whole numbers: a distribution of samples over
+    /// `Int` **does** have a probability for each of its atoms, so this model is legal.
+    /// Without this row the check for the row above could be written as «`Empirical`
+    /// **or** continuous» and nothing would notice.
+    ObserveDiscreteEmpirical,
 });
 
 /// The model, and the expression printed from the distribution it is inferred into.
@@ -3633,6 +3660,10 @@ struct Program {
         ),
         Behaviour::ObserveContinuousEmpirical => (
             "model inner() -> Float {\n    sample(Normal(0.0, 1.0))\n}\nmodel m() -> Int {\n    let d = infer(Forward(4), inner())\n    observe(d, 0.5)\n    1\n}\n",
+            "mean",
+        ),
+        Behaviour::ObserveDiscreteEmpirical => (
+            "model inner() -> Int {\n    sample(UniformInt(1, 2))\n}\nmodel m() -> Int {\n    let d = infer(Forward(4), inner())\n    observe(d, 1)\n    1\n}\n",
             "mean",
         ),
         // The recursion is two orders of magnitude longer than the fuel allows, so the
@@ -3713,12 +3744,67 @@ fn every_strategy_against_every_class_of_model() {
         // the applicability check stands before the shortcut, and this row is what
         // holds it there.
         Behaviour::ObserveContinuousEmpirical => Expect::Code(NO_DENSITY),
+        // Legal: the atoms of a sampled `Int` distribution have probabilities, and
+        // observing one of them is an ordinary weighted observation.
+        Behaviour::ObserveDiscreteEmpirical => Expect::AnyNumber,
     }
 }
 
 #[test]
 fn every_strategy_against_every_class_of_model() {
     let mut wrong = Vec::new();
+```
+
+**Edit:** `crates/kestrel-infer/tests/conformance/strategies.rs`
+
+Заменить:
+
+```rust
+        wrong.is_empty(),
+        "{} клеток из {cells} расходятся с § 7:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+    assert_eq!(cells, Plan::ALL.len() * Behaviour::ALL.len());
+    // 50 клеток: 17 с кодом (по два у `Enumerate` на непрерывном и бесконечном
+    // носителе, 4 у `Impossible`, 1 у `Enumerate` на выборочном вложенном `infer`,
+    // 5 на глубине, 5 на топливе), 4 с точным значением (выродившийся апостериор у
+    // всех стратегий, кроме `Forward`) и 29 — «вышло число». Последние честны: они
+    // утверждают реакцию, а точность — предмет § 10, где есть объявленный ESS и
+    // допуск, измеренный на отдельном наборе семян.
+    assert_eq!(
+        gaps, 29,
+        "число клеток без утверждения о значении изменилось — они честны, но их \
+         количество должно быть на виду"
+    );
+}
+
+/// The strategy axis is closed in the other direction too: every `Plan` is reached by a
+```
+
+на:
+
+```rust
+        wrong.is_empty(),
+        "{} клеток из {cells} расходятся с § 7:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+    assert_eq!(cells, Plan::ALL.len() * Behaviour::ALL.len());
+    // 60 клеток: 22 с кодом (по два у `Enumerate` на непрерывном и бесконечном
+    // носителе, 4 у `Impossible`, 1 у `Enumerate` на выборочном вложенном `infer`,
+    // 5 на глубине, 5 на топливе, 5 на `observe` непрерывного выборочного), 4 с точным
+    // значением (выродившийся апостериор у всех стратегий, кроме `Forward`) и 34 —
+    // «вышло число». Последние честны: они утверждают реакцию, а точность — предмет
+    // § 10, где есть объявленный ESS и допуск, измеренный на отдельном наборе семян.
+    assert_eq!(
+        gaps, 34,
+        "число клеток без утверждения о значении изменилось — они честны, но их \
+         количество должно быть на виду"
+    );
+}
+
+/// The strategy axis is closed in the other direction too: every `Plan` is reached by a
 ```
 
 
@@ -3790,7 +3876,802 @@ git commit -m "feat(K0513): the error the specification promised in v0.1 and nob
 
 ---
 
-### Задача 8: Базовый список, CI и документ
+### Задача 8: Точки плотности и квантиля
+
+**Files:**
+- Test: `crates/kestrel-infer/tests/conformance/points.rs`
+- Modify: `crates/kestrel-infer/tests/conformance/main.rs`
+- Modify: `crates/kestrel-machine/src/dist.rs`
+- Modify: `docs/superpowers/specs/2026-09-21-kestrel-core-v0.1-design.md`
+
+**Interfaces:**
+- Consumes: `support::run` задачи 2; список выживших мутантов задачи 6.
+- Produces: `no_negative_zero` в `dist.rs` — названная замена разбросанным `+ 0.0`; в § 6 спецификации — предел гарантии квантиля.
+
+- [ ] **Шаг 1: Прочитать, что сказал гейт**
+
+Из 121 выжившего мутанта 73 сидят в коде выборки — их видят только статистические тесты § 10, и это записанный пробел. А вот 16 в `log_prob` и 19 в `quantile` — в коде, который матрица **гоняет**, и это значит, что клеток мало. Разбор показывает, чего именно нет: клетка спрашивает плотность **в одной точке на распределение**, поэтому не проверяются ни охранные условия вне носителя (`x <= 0 || x >= 1` у `Beta` — мутант меняет `||` на `&&`, и это нигде не видно), ни вырожденные ветви `p = 0` и `p = 1` у `Binomial`, где `0·ln 0` не должно стать `NaN`, ни слагаемые, которые при `rate = 1` и `x = 1` все обращаются в нули.
+
+```bash
+cargo mutants --jobs 3 --timeout 60 -F 'log_prob|quantile' \
+  --test-package kestrel-machine --test-package kestrel-infer \
+  --file crates/kestrel-machine/src/dist.rs
+cat mutants.out/missed.txt
+```
+
+Ожидается: **35 выживших** — 16 в `log_prob`, 19 в `quantile`.
+
+
+- [ ] **Шаг 2: Клетки в точках, которых матрица не спрашивает**
+
+Пятьдесят восемь клеток: вне носителя (`-inf` по определению), на краю носителя (плотность `Exponential(λ)` в нуле — это λ), при вырожденных параметрах, и в точках, где формула видна целиком — ни одного множителя, равного единице, и ни одного логарифма, равного нулю. Плюс свойство «середина ступени даёт её номер», у которого оракул — накопленная сумма `prob`: слоистая проверка, а не тавтология, потому что плотность прижата закрытыми формами выше.
+
+**File:** `crates/kestrel-infer/tests/conformance/points.rs`
+
+```rust
+//! Плотность и квантиль в точках, которых матрица не спрашивает (§ 3.3, § 3.4).
+//!
+//! **Откуда взялся этот файл.** Мутационный гейт нашёл 16 выживших мутантов в
+//! `log_prob` и 19 в `quantile` — то есть в коде, который матрица прогоняет. Причина не
+//! в том, что клеток мало вообще, а в том, что клетка спрашивает плотность **в одной
+//! точке на распределение**, и этой точки достаточно, чтобы не увидеть:
+//!
+//! - охранные условия вне носителя (`x <= 0 || x >= 1` у `Beta`, `x < 0` у
+//!   `Exponential`, `k >= 0 && k <= n` у `Binomial`): мутант меняет `||` на `&&`, и
+//!   никакая клетка не спрашивает точку, где это различимо;
+//! - вырожденные ветви `p = 0` и `p = 1` у `Binomial`, где `0·ln 0` не должно стать
+//!   `NaN`: они работают только при `k = 0` и `k = n`;
+//! - край носителя, где значение плотности конечно, но ответ обязан быть точным:
+//!   плотность `Exponential(λ)` в нуле — это `λ`, а не ноль и не `-inf`.
+//!
+//! **Все ожидания выведены, а не сняты.** Каждое — либо `-inf` по определению носителя,
+//! либо закрытая форма, посчитанная рядом в комментарии. Ни одно не взято из прогона:
+//! файл существует именно потому, что прогон уже один раз закрепил неверное поведение
+//! (находка 2 в § 2 дизайна плана 6).
+
+use crate::support::run;
+
+/// Одна клетка: программа, которую надо прогнать, и точное ожидание.
+struct Point {
+    /// Что спрашивается, как это пишет программа.
+    expr: &'static str,
+    /// Точное ожидаемое значение и формула, по которой оно получено.
+    want: f64,
+    why: &'static str,
+}
+
+fn p(expr: &'static str, want: f64, why: &'static str) -> Point {
+    Point { expr, want, why }
+}
+
+const NEG_INF: f64 = f64::NEG_INFINITY;
+
+/// Плотности и вероятности вне носителя, на его краю и при вырожденных параметрах.
+fn densities() -> Vec<Point> {
+    vec![
+        // --- Вне носителя: по определению нулевая вероятность, `-inf` в логарифме ---
+        p("UniformInt(1, 6).log_prob(0)", NEG_INF, "ноль вне [1, 6]"),
+        p("UniformInt(1, 6).log_prob(7)", NEG_INF, "семь вне [1, 6]"),
+        p(
+            "Binomial(10, 0.3).log_prob(-1)",
+            NEG_INF,
+            "отрицательное число успехов невозможно",
+        ),
+        p(
+            "Binomial(10, 0.3).log_prob(11)",
+            NEG_INF,
+            "успехов больше, чем испытаний",
+        ),
+        p(
+            "Poisson(2.0).log_prob(-1)",
+            NEG_INF,
+            "отрицательное значение вне носителя",
+        ),
+        p(
+            "Categorical([(1, 0.5), (2, 0.5)]).log_prob(3)",
+            NEG_INF,
+            "значения нет в таблице",
+        ),
+        p(
+            "Uniform(0.0, 1.0).log_prob(-0.1)",
+            NEG_INF,
+            "левее носителя",
+        ),
+        p(
+            "Uniform(0.0, 1.0).log_prob(1.1)",
+            NEG_INF,
+            "правее носителя",
+        ),
+        // `Beta` открыта с обоих концов: в нуле и единице плотность не определена, и
+        // охранное условие — это `||`, а не `&&`. Мутант, меняющий их местами, виден
+        // только этими двумя клетками.
+        p("Beta(2.0, 3.0).log_prob(0.0)", NEG_INF, "ноль вне (0, 1)"),
+        p(
+            "Beta(2.0, 3.0).log_prob(1.0)",
+            NEG_INF,
+            "единица вне (0, 1)",
+        ),
+        p("Gamma(2.0, 1.0).log_prob(0.0)", NEG_INF, "ноль вне (0, ∞)"),
+        p(
+            "Gamma(2.0, 1.0).log_prob(-1.0)",
+            NEG_INF,
+            "отрицательное вне (0, ∞)",
+        ),
+        p(
+            "Exponential(1.5).log_prob(-1.0)",
+            NEG_INF,
+            "отрицательное вне [0, ∞)",
+        ),
+        // --- Край носителя: значение конечно, и оно точное ---
+        // Плотность `Exponential(λ)` в нуле равна λ, поэтому логарифм — ln 1.5.
+        p(
+            "Exponential(1.5).log_prob(0.0)",
+            0.4054651081081644,
+            "ln 1.5: плотность в нуле равна λ, а не нулю",
+        ),
+        // `Uniform` замкнут: на обоих концах плотность 1/(b − a) = 1, логарифм — ноль.
+        p(
+            "Uniform(0.0, 1.0).log_prob(0.0)",
+            0.0,
+            "ln 1 на левом конце",
+        ),
+        p(
+            "Uniform(0.0, 1.0).log_prob(1.0)",
+            0.0,
+            "ln 1 на правом конце",
+        ),
+        // --- Вырожденные параметры: `0·ln 0` не должно стать `NaN` ---
+        // При p = 0 весь вес на нуле успехов: log p(0) = 0, всё остальное -inf.
+        p("Binomial(10, 0.0).log_prob(0)", 0.0, "ln 1 при p = 0"),
+        p("Binomial(10, 0.0).log_prob(1)", NEG_INF, "ln 0 при p = 0"),
+        p("Binomial(10, 0.0).log_prob(10)", NEG_INF, "ln 0 при p = 0"),
+        // При p = 1 — зеркально, весь вес на n успехах.
+        p("Binomial(10, 1.0).log_prob(10)", 0.0, "ln 1 при p = 1"),
+        p("Binomial(10, 1.0).log_prob(0)", NEG_INF, "ln 0 при p = 1"),
+        p(
+            "Bernoulli(0.0).prob(false)",
+            1.0,
+            "p = 0: весь вес на false",
+        ),
+        p("Bernoulli(0.0).prob(true)", 0.0, "p = 0: true невозможен"),
+        p("Bernoulli(1.0).prob(true)", 1.0, "p = 1: весь вес на true"),
+        // --- Закрытые формы там, где матрица отмечает пробел ---
+        // Poisson(λ) в нуле: ln p(0) = −λ, потому что p(0) = e^{−λ}.
+        p("Poisson(2.0).log_prob(0)", -2.0, "−λ: p(0) = e^{−λ}"),
+        // Normal(0, 1) в нуле: −½·ln(2π).
+        p(
+            "Normal(0.0, 1.0).log_prob(0.0)",
+            -0.9189385332046727,
+            "−½·ln(2π)",
+        ),
+        // Gamma(2, 1) в единице: 2·ln 1 + 1·ln 1 − 1·1 − ln Γ(2) = −1.
+        p(
+            "Gamma(2.0, 1.0).log_prob(1.0)",
+            -1.0,
+            "k·ln r + (k−1)·ln x − r·x − ln Γ(k)",
+        ),
+        // Beta(2, 3) в ½: 1·ln ½ + 2·ln ½ + ln Γ(5) − ln Γ(2) − ln Γ(3) = 3·ln ½ + ln 12.
+        p(
+            "Beta(2.0, 3.0).log_prob(0.5)",
+            0.4054651081081642,
+            "3·ln ½ + ln 12, где 12 = Γ(5)/(Γ(2)Γ(3))",
+        ),
+        // UniformInt(1, 6): каждая точка носителя имеет вероятность 1/6.
+        p("UniformInt(1, 6).log_prob(1)", -1.791759469228055, "−ln 6"),
+        // --- Точки, где формула видна целиком ---
+        // Одной точки внутри носителя мало: у `Gamma(2, 1)` в единице `ln rate` и `ln x`
+        // оба нули, поэтому три слагаемых из четырёх исчезают, и мутации в них
+        // невидимы. Здесь ни один множитель не единица и ни один логарифм не ноль.
+        p(
+            "Gamma(2.0, 1.5).log_prob(3.0)",
+            -2.5904574951155617,
+            "2·ln 1.5 + ln 3 − 1.5·3 − ln Γ(2)",
+        ),
+        p(
+            "Normal(1.0, 2.0).log_prob(3.0)",
+            -2.112085713764618,
+            "−½·((3−1)/2)² − ln 2 − ½·ln(2π)",
+        ),
+        p(
+            "Beta(2.0, 3.0).log_prob(0.25)",
+            0.523248143764548,
+            "ln ¼ + 2·ln ¾ + ln 12",
+        ),
+        // `Binomial` при **невырожденном** p и k на концах носителя: ветви `hits` и
+        // `misses` работают, и слагаемые `ln p` и `ln(1 − p)` различимы. При p = 0
+        // мутация `1.0 - p` в `1.0 + p` неотличима, потому что p там ноль.
+        p(
+            "Binomial(10, 0.3).log_prob(0)",
+            -3.5667494393873245,
+            "10·ln 0.7: ни одного успеха",
+        ),
+        p(
+            "Binomial(10, 0.3).log_prob(10)",
+            -12.03972804325936,
+            "10·ln 0.3: все успехи",
+        ),
+        p(
+            "Binomial(10, 0.3).log_prob(1)",
+            -2.111462206780482,
+            "ln 10 + ln 0.3 + 9·ln 0.7",
+        ),
+        // `lgamma(2) = 0`, поэтому у `Beta(2, 3)` и `Gamma(2, 1.5)` знак перед этим
+        // слагаемым невидим: клетки выше его не проверяют. Здесь параметр — половина, и
+        // `lgamma(½) = ln √π ≈ 0.5724` весит.
+        p(
+            "Beta(0.5, 0.5).log_prob(0.25)",
+            -0.30774166906356504,
+            "−½·ln ¼ − ½·ln ¾ + ln Γ(1) − 2·ln Γ(½)",
+        ),
+        p(
+            "Gamma(0.5, 2.0).log_prob(1.0)",
+            -2.2257913526447277,
+            "½·ln 2 − ½·ln 1 − 2·1 − ln Γ(½)",
+        ),
+        // Охранные условия у `Beta` и `Gamma` различимы только **снаружи** отрезка: в
+        // самом нуле и в единице формула и без охраны даёт `-inf`, потому что ln 0 это
+        // `-inf`. А при x < 0 логарифм даёт `NaN`, и вот тогда охрана видна. Мутант,
+        // меняющий `||` на `&&`, проходит клетки в нуле и единице и падает здесь.
+        p(
+            "Beta(2.0, 3.0).log_prob(-0.5)",
+            NEG_INF,
+            "левее отрезка: без охраны был бы NaN",
+        ),
+        p(
+            "Beta(2.0, 3.0).log_prob(1.5)",
+            NEG_INF,
+            "правее отрезка: без охраны был бы NaN",
+        ),
+        p(
+            "Categorical([(1, 0.5), (2, 0.5)]).log_prob(2)",
+            -std::f64::consts::LN_2,
+            "−ln 2: константа языка, а не переписанное из реализации выражение",
+        ),
+    ]
+}
+
+/// Квантили в точках, где обобщённая обратная функция ступенчата: ровно на ступени и
+/// по обе стороны от неё. Матрица спрашивает `q = 0`, `½` и `1`; ступени между ними —
+/// это отдельный класс, и именно в нём живёт поиск `count_quantile`.
+fn quantiles() -> Vec<Point> {
+    vec![
+        // Обобщённая обратная функция — это `min{k : F(k) >= q}`, и проверить это
+        // соглашение можно только там, где F(k) **точно представима**. У `UniformInt(1, 4)`
+        // ступени — четверти, а четверти в двоичной записи точны: на ровно 0.25 ответ
+        // обязан быть 1, а на один бит выше — уже 2. С шестыми долями такой клетки не
+        // построить: ближайший f64 к 5/6 лежит выше точного значения, и ответ 6 верен —
+        // это выяснилось, когда клетка с «ровно 5/6» разошлась с делом.
+        p(
+            "UniformInt(1, 4).quantile(0.25)",
+            1.0,
+            "ровно F(1) = ¼, и правило `>=` даёт 1",
+        ),
+        p(
+            "UniformInt(1, 4).quantile(0.25000000000000006)",
+            2.0,
+            "на один бит выше F(1)",
+        ),
+        p("UniformInt(1, 4).quantile(0.5)", 2.0, "ровно F(2) = ½"),
+        p("UniformInt(1, 4).quantile(0.75)", 3.0, "ровно F(3) = ¾"),
+        p(
+            "UniformInt(1, 6).quantile(0.5)",
+            3.0,
+            "ровно F(3) = ½ и у шести точек",
+        ),
+        p(
+            "UniformInt(1, 6).quantile(0.1666666666666666)",
+            1.0,
+            "ниже F(1) = 1/6",
+        ),
+        p(
+            "UniformInt(1, 6).quantile(0.16666666666666669)",
+            2.0,
+            "выше F(1) = 1/6",
+        ),
+        // `Poisson`: p(0) = e^{−2} ≈ 0.1353, p(1) = 2e^{−2}, поэтому F(0) ≈ 0.1353 и
+        // F(1) ≈ 0.406. Клетки стоят **внутри** ступеней, а не на их краю: точное
+        // положение края не выражается закрытой формой, потому что накопление
+        // вероятностей — сумма самой реализации, и клетка на краю прижимала бы
+        // реализацию, а не спецификацию. Измерено: на ближайшем f64 к e^{−2} ответ 1,
+        // и это последние биты суммы, а не нарушение правила `>=`.
+        p("Poisson(2.0).quantile(0.1)", 0.0, "ниже F(0) = e^{−2}"),
+        p("Poisson(2.0).quantile(0.2)", 1.0, "между F(0) и F(1)"),
+        p(
+            "Poisson(2.0).quantile(0.5)",
+            2.0,
+            "между F(1) ≈ 0.406 и F(2) ≈ 0.677",
+        ),
+        // Выродившийся `Binomial`: всякий квантиль — единственная точка носителя.
+        p("Binomial(10, 0.0).quantile(0.5)", 0.0, "вся масса в нуле"),
+        p("Binomial(10, 0.0).quantile(1.0)", 0.0, "вся масса в нуле"),
+        p("Binomial(10, 1.0).quantile(0.0)", 10.0, "вся масса в n"),
+        p("Binomial(10, 1.0).quantile(0.5)", 10.0, "вся масса в n"),
+        // `Categorical`: F(1) = ½ точно представима, значит и здесь правило `>=` видно.
+        p(
+            "Categorical([(1, 0.5), (2, 0.5)]).quantile(0.5)",
+            1.0,
+            "ровно F(1) = ½",
+        ),
+        p(
+            "Categorical([(1, 0.5), (2, 0.5)]).quantile(0.5000000000000001)",
+            2.0,
+            "выше F(1)",
+        ),
+        // **Край ступени не проверяется, и это записанный предел гарантии.** Соблазн
+        // велик: у `Binomial(10, ½)` все вероятности — двоичные дроби со знаменателем
+        // 1024, значит F(k) представима точно, и правило `min{k : F(k) >= q}` можно
+        // проверить ровно на краю. Измерено: при F(0) и F(1) ответ верный, при F(2) и
+        // F(3) — на ступень больше. Причина не в поиске, а в pmf: `prob(2)` даёт
+        // 0.04394531249999992 вместо точного 45/1024, потому что коэффициент считается
+        // через `lgamma`. Относительная погрешность 2·10⁻¹⁵ укладывается в объявленный
+        // § 4.9 допуск 10⁻¹², то есть реализация свой контракт держит — а клетка на краю
+        // требовала бы точности, которой контракт не обещает.
+        //
+        // Отсюда формулировка гарантии, которая теперь стоит и в § 6: квантиль точен
+        // **строго внутри** ступени; на самом краю он может отдать соседнюю ступень,
+        // потому что положение края известно не точнее, чем сама pmf. Мутанты сравнений
+        // внутри поиска различимы только на краю — им место в базовом списке с этой
+        // причиной, а не в клетке, которая закрепила бы удачу.
+        // Непрерывные: закрытая форма обратной функции.
+        p("Uniform(0.0, 1.0).quantile(0.25)", 0.25, "F⁻¹(q) = q"),
+        p(
+            "Exponential(1.5).quantile(0.5)",
+            std::f64::consts::LN_2 / 1.5,
+            "−ln(1 − q)/λ при q = ½ это ln 2 / λ",
+        ),
+    ]
+}
+
+/// Сравнение с точным ожиданием: допуск — последние биты, а не статистический зазор,
+/// и знак нуля значим (`-0.0 == 0.0` уже один раз спрятал дефект квантиля).
+fn check(cells: Vec<Point>, what: &str) {
+    let mut wrong = Vec::new();
+    for cell in &cells {
+        let src = format!("print({})\n", cell.expr);
+        match run(&src) {
+            Ok(text) => {
+                let got: f64 = text.trim().parse().unwrap_or(f64::NAN);
+                let ok = if cell.want.is_infinite() || cell.want.is_nan() {
+                    got == cell.want
+                } else {
+                    (got - cell.want).abs() <= 1e-12 * cell.want.abs().max(1.0)
+                        && got.is_sign_negative() == cell.want.is_sign_negative()
+                };
+                if !ok {
+                    wrong.push(format!(
+                        "{}: получено {got}, ожидалось {} ({})",
+                        cell.expr, cell.want, cell.why
+                    ));
+                }
+            }
+            Err((code, message)) => wrong.push(format!("{}: [{code}] {message}", cell.expr)),
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} клеток из {} расходятся ({what}):\n{}",
+        wrong.len(),
+        cells.len(),
+        wrong.join("\n")
+    );
+}
+
+#[test]
+fn densities_outside_on_the_edge_and_at_degenerate_parameters() {
+    let cells = densities();
+    assert_eq!(cells.len(), 40, "число клеток плотности изменилось");
+    check(cells, "плотности");
+}
+
+#[test]
+fn quantiles_exactly_on_a_step_and_on_both_sides_of_it() {
+    let cells = quantiles();
+    assert_eq!(cells.len(), 18, "число клеток квантиля изменилось");
+    check(cells, "квантили");
+}
+
+/// Квантиль согласован с накопленной вероятностью: середина каждой ступени даёт её
+/// номер.
+///
+/// Восемь мутантов в `count_quantile` — сравнения `<` против `<=` и `>` против `>=` в
+/// поиске — выживали все клетки с названными значениями: одна точка внутри ступени не
+/// говорит, где ступень **кончается**. Это свойство говорит: для каждого `k` из носителя
+/// берётся середина между `F(k−1)` и `F(k)`, и ответ обязан быть ровно `k`. Сдвиг
+/// сравнения на единицу сдвигает ступень — и клетка падает.
+///
+/// Оракул здесь — накопленная сумма `prob`, то есть **другая** функция того же
+/// распределения, уже прижатая клетками выше. Это слоистая проверка, а не тавтология:
+/// плотность проверена закрытыми формами, квантиль сверяется с плотностью. Края ступеней
+/// намеренно не проверяются: положение края зависит от порядка суммирования, и клетка на
+/// краю прижимала бы реализацию, а не определение (измерено на `Poisson`).
+#[test]
+fn the_quantile_of_the_middle_of_a_step_is_that_step() {
+    use kestrel_machine::{Builtin, Value};
+
+    let cases: Vec<(&str, Builtin<'static>, i64, i64)> = vec![
+        (
+            "UniformInt(1, 6)",
+            Builtin::uniform_int(1, 6).unwrap(),
+            1,
+            6,
+        ),
+        (
+            "Binomial(10, 0.3)",
+            Builtin::binomial(10, 0.3).unwrap(),
+            0,
+            10,
+        ),
+        ("Poisson(2)", Builtin::poisson(2.0).unwrap(), 0, 12),
+        ("Bernoulli(0.3)", Builtin::bernoulli(0.3).unwrap(), 0, 1),
+    ];
+
+    let mut wrong = Vec::new();
+    let mut cells = 0;
+    for (name, dist, lo, hi) in &cases {
+        // `F(k)` через `prob`: сумма вероятностей до `k` включительно.
+        let mut cumulative = 0.0;
+        for k in *lo..=*hi {
+            let previous = cumulative;
+            let point = if matches!(dist, Builtin::Bernoulli(_)) {
+                Value::Bool(k == 1)
+            } else {
+                Value::Int(k)
+            };
+            cumulative += dist.log_prob(&point).exp();
+            // Ступень нулевой ширины (вероятность ноль) серединой не проверяется: у неё
+            // нет середины, и обобщённая обратная её пропускает.
+            if cumulative - previous <= 0.0 {
+                continue;
+            }
+            let middle = 0.5 * (previous + cumulative);
+            cells += 1;
+            let got = dist.quantile(middle).expect("у дискретного есть квантиль");
+            let want = if matches!(dist, Builtin::Bernoulli(_)) {
+                f64::from(k == 1)
+            } else {
+                k as f64
+            };
+            if got != want {
+                wrong.push(format!(
+                    "{name}: quantile({middle}) = {got}, ожидалось {want} \
+                     (середина между F({}) = {previous} и F({k}) = {cumulative})",
+                    k - 1
+                ));
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} ступеней из {cells} не сошлись:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+    assert_eq!(cells, 32, "число проверенных ступеней изменилось");
+}
+```
+
+**Edit:** `crates/kestrel-infer/tests/conformance/main.rs`
+
+Заменить:
+
+```rust
+//! мутанта ядра судил весь workspace: тридцать шесть тестовых целей вместо девяти.
+//!
+//! Что где:
+//!
+//! - `support` — зеркало `Builtin` и один способ прогнать программу;
+//! - `matrix` — 9 запросов × 10 распределений × 2 размера;
+//! - `boundaries` — классы границ параметров десяти конструкторов;
+//! - `strategies` — 11 классов поведения модели × 5 стратегий;
+//! - `witnesses` — программа-свидетель на каждый код ошибки;
+//! - `codes` — что каждый код объявлен через макрос-регистр.
+
+#[macro_use]
+mod support;
+
+mod boundaries;
+mod codes;
+mod matrix;
+mod strategies;
+mod witnesses;
+```
+
+на:
+
+```rust
+//! мутанта ядра судил весь workspace: тридцать шесть тестовых целей вместо девяти.
+//!
+//! Что где:
+//!
+//! - `support` — зеркало `Builtin` и один способ прогнать программу;
+//! - `matrix` — 9 запросов × 10 распределений × 2 размера;
+//! - `points` — плотность и квантиль в точках, которых матрица не спрашивает;
+//! - `boundaries` — классы границ параметров десяти конструкторов;
+//! - `strategies` — 11 классов поведения модели × 5 стратегий;
+//! - `witnesses` — программа-свидетель на каждый код ошибки;
+//! - `codes` — что каждый код объявлен через макрос-регистр.
+
+#[macro_use]
+mod support;
+
+mod boundaries;
+mod codes;
+mod matrix;
+mod points;
+mod strategies;
+mod witnesses;
+```
+
+
+- [ ] **Шаг 3: Увидеть седьмую находку**
+
+Клетки края носителя падают сразу: логарифм плотности получается **отрицанием**, и когда он равен нулю, минус остаётся.
+
+Выполнить: `cargo test -p kestrel-infer --test conformance points`
+Ожидается: FAIL: `Uniform(0.0, 1.0).log_prob(0.0): получено -0, ожидалось 0` — и то же у `UniformInt(4, 4).log_prob(4)`
+
+
+- [ ] **Шаг 4: Назвать правило, а не поставить `+ 0.0`**
+
+Это класс находки 3 из § 2 дизайна, и он уже один раз был исправлен на месте — у квантиля `Exponential`. Третье место требует имени: функция говорит, **почему** прибавляется ноль, и её вызовы видно поиском.
+
+**Edit:** `crates/kestrel-machine/src/dist.rs`
+
+Заменить:
+
+```rust
+    // ordering mistake elsewhere should not turn into a panic here.
+    (a * (1.0 - t) + b * t).clamp(a.min(b), a.max(b))
+}
+
+/// `ln(b − a)` for a range whose width may overflow: halving both ends keeps the
+/// subtraction finite and adds back `ln 2`.
+fn log_width(a: f64, b: f64) -> f64 {
+    let width = b - a;
+    if width.is_finite() {
+        width.ln()
+    } else {
+        (0.5 * b - 0.5 * a).ln() + std::f64::consts::LN_2
+```
+
+на:
+
+```rust
+    // ordering mistake elsewhere should not turn into a panic here.
+    (a * (1.0 - t) + b * t).clamp(a.min(b), a.max(b))
+}
+
+/// `ln(b − a)` for a range whose width may overflow: halving both ends keeps the
+/// subtraction finite and adds back `ln 2`.
+/// Убирает минус у нуля, ни на что другое не влияя: `-0.0 + 0.0 == 0.0`.
+///
+/// Нужна там, где значение получается **отрицанием** и может оказаться нулём. Логарифм
+/// плотности `Uniform(0, 1)` равен `−ln 1`, то есть `-0.0`; квантиль `Exponential` в нуле
+/// — `−ln(1)/λ`, тоже `-0.0`. Арифметически это верно, а в отчёте о убытке неотличимо от
+/// ошибки знака: находка 3 § 2 дизайна плана 6 была именно такой, и конформная рамка
+/// нашла тот же класс ещё в двух местах — у `Uniform` и у `UniformInt` шириной в одну
+/// точку. Сравнение с допуском таких находок не видит, потому что `-0.0 == 0.0`.
+fn no_negative_zero(x: f64) -> f64 {
+    x + 0.0
+}
+
+fn log_width(a: f64, b: f64) -> f64 {
+    let width = b - a;
+    if width.is_finite() {
+        width.ln()
+    } else {
+        (0.5 * b - 0.5 * a).ln() + std::f64::consts::LN_2
+```
+
+**Edit:** `crates/kestrel-machine/src/dist.rs`
+
+Заменить:
+
+```rust
+                Ok(i) => ln_or_neg_inf(table[i].1),
+                Err(_) => f64::NEG_INFINITY,
+            },
+            Builtin::UniformInt(lo, hi) => match v {
+                // The span is computed in i128: `UniformInt(i64::MIN, i64::MAX)`
+                // is a valid distribution whose width overflows i64.
+                Value::Int(k) if k >= lo && k <= hi => -((int_span(*lo, *hi) as f64).ln()),
+                _ => f64::NEG_INFINITY,
+            },
+            Builtin::Binomial(n, p) => match v {
+                Value::Int(k) if *k >= 0 && k <= n => {
+                    let (k, n) = (*k as f64, *n as f64);
+                    let choose = lgamma(n + 1.0) - lgamma(k + 1.0) - lgamma(n - k + 1.0);
+```
+
+на:
+
+```rust
+                Ok(i) => ln_or_neg_inf(table[i].1),
+                Err(_) => f64::NEG_INFINITY,
+            },
+            Builtin::UniformInt(lo, hi) => match v {
+                // The span is computed in i128: `UniformInt(i64::MIN, i64::MAX)`
+                // is a valid distribution whose width overflows i64.
+                Value::Int(k) if k >= lo && k <= hi => {
+                    no_negative_zero(-((int_span(*lo, *hi) as f64).ln()))
+                }
+                _ => f64::NEG_INFINITY,
+            },
+            Builtin::Binomial(n, p) => match v {
+                Value::Int(k) if *k >= 0 && k <= n => {
+                    let (k, n) = (*k as f64, *n as f64);
+                    let choose = lgamma(n + 1.0) - lgamma(k + 1.0) - lgamma(n - k + 1.0);
+```
+
+**Edit:** `crates/kestrel-machine/src/dist.rs`
+
+Заменить:
+
+```rust
+                let z = (numeric(v) - mu) / sigma;
+                -0.5 * z * z - sigma.ln() - 0.5 * std::f64::consts::TAU.ln()
+            }
+            Builtin::Uniform(a, b) => {
+                let x = numeric(v);
+                if x >= *a && x <= *b {
+                    -log_width(*a, *b)
+                } else {
+                    f64::NEG_INFINITY
+                }
+            }
+            Builtin::Beta(alpha, beta) => {
+                let x = numeric(v);
+```
+
+на:
+
+```rust
+                let z = (numeric(v) - mu) / sigma;
+                -0.5 * z * z - sigma.ln() - 0.5 * std::f64::consts::TAU.ln()
+            }
+            Builtin::Uniform(a, b) => {
+                let x = numeric(v);
+                if x >= *a && x <= *b {
+                    no_negative_zero(-log_width(*a, *b))
+                } else {
+                    f64::NEG_INFINITY
+                }
+            }
+            Builtin::Beta(alpha, beta) => {
+                let x = numeric(v);
+```
+
+**Edit:** `crates/kestrel-machine/src/dist.rs`
+
+Заменить:
+
+```rust
+                table
+                    .iter()
+                    .map(|(v, w)| (v.clone(), ln_or_neg_inf(*w)))
+                    .collect(),
+            ),
+            Builtin::UniformInt(lo, hi) => {
+                let log_p = -((int_span(*lo, *hi) as f64).ln());
+                Some((*lo..=*hi).map(|k| (Value::Int(k), log_p)).collect())
+            }
+            Builtin::Binomial(n, _) => Some(
+                (0..=*n)
+                    .map(|k| (Value::Int(k), self.log_prob(&Value::Int(k))))
+                    .collect(),
+```
+
+на:
+
+```rust
+                table
+                    .iter()
+                    .map(|(v, w)| (v.clone(), ln_or_neg_inf(*w)))
+                    .collect(),
+            ),
+            Builtin::UniformInt(lo, hi) => {
+                let log_p = no_negative_zero(-((int_span(*lo, *hi) as f64).ln()));
+                Some((*lo..=*hi).map(|k| (Value::Int(k), log_p)).collect())
+            }
+            Builtin::Binomial(n, _) => Some(
+                (0..=*n)
+                    .map(|k| (Value::Int(k), self.log_prob(&Value::Int(k))))
+                    .collect(),
+```
+
+**Edit:** `crates/kestrel-machine/src/dist.rs`
+
+Заменить:
+
+```rust
+                    f64::INFINITY
+                } else {
+                    // `+ 0.0` turns `-0.0` into `0.0`: at `q = 0` the formula gives
+                    // `-ln(1)/rate`, which is negative zero, and a loss printed as
+                    // `-0.0` sends its reader looking for a sign error that is not
+                    // there. Every other value is unchanged — adding zero is exact.
+                    -(1.0 - q).ln() / rate + 0.0
+                }
+            }
+            Builtin::Beta(..) | Builtin::Gamma(..) => return None,
+        })
+    }
+}
+```
+
+на:
+
+```rust
+                    f64::INFINITY
+                } else {
+                    // `+ 0.0` turns `-0.0` into `0.0`: at `q = 0` the formula gives
+                    // `-ln(1)/rate`, which is negative zero, and a loss printed as
+                    // `-0.0` sends its reader looking for a sign error that is not
+                    // there. Every other value is unchanged — adding zero is exact.
+                    no_negative_zero(-(1.0 - q).ln() / rate)
+                }
+            }
+            Builtin::Beta(..) | Builtin::Gamma(..) => return None,
+        })
+    }
+}
+```
+
+
+- [ ] **Шаг 5: Записать предел гарантии квантиля**
+
+Соблазн проверить край ступени велик: у `Binomial(10, ½)` все вероятности — двоичные дроби со знаменателем 1024, значит `F(k)` представима точно. Измерено: при `F(0)` и `F(1)` ответ совпадает с определением, при `F(2)` и `F(3)` — на ступень больше, потому что `prob(2)` даёт 0.04394531249999992 вместо 45/1024 (коэффициент идёт через `lgamma`). Погрешность 2·10⁻¹⁵ укладывается в объявленный допуск 10⁻¹², то есть контракт pmf соблюдён, а положение края известно не точнее её самой. Поэтому клетки на краю **нет**, а в § 6 есть формулировка предела.
+
+**Edit:** `docs/superpowers/specs/2026-09-21-kestrel-core-v0.1-design.md`
+
+Заменить:
+
+```markdown
+распределение, которое не подошло бы и маленьким. Предел `samples` достижим только у
+`Empirical`, где точки есть, и сообщение тогда говорит про их число, а не про
+широкий носитель, которого у `Empirical` нет.
+
+**`quantile` у `Beta` и `Gamma` остаётся K0510**, хотя точная CDF (`betainc`) в
+численном ядре появилась: для квантиля нужна **обратная** функция со своим
+```
+
+на:
+
+```markdown
+распределение, которое не подошло бы и маленьким. Предел `samples` достижим только у
+`Empirical`, где точки есть, и сообщение тогда говорит про их число, а не про
+широкий носитель, которого у `Empirical` нет.
+**Предел гарантии квантиля: строго внутри ступени.** У дискретного распределения квантиль — обобщённая обратная функция, `min{k : F(k) ≥ q}`, и у неё есть край: при `q`, в точности равном `F(k)`, ответ может оказаться соседней ступенью. Причина не в поиске, а в pmf: у `Binomial(10, ½)` все вероятности — двоичные дроби со знаменателем 1024, но `prob(2)` даёт 0.04394531249999992 вместо точного 45/1024, потому что коэффициент считается через `lgamma`. Относительная погрешность 2·10⁻¹⁵ укладывается в допуск 10⁻¹² этого раздела, то есть контракт pmf соблюдён — а положение края ступени известно не точнее самой pmf. Поэтому **гарантируется**: строго внутри ступени квантиль отдаёт её номер; на самом краю — её или соседнюю. Измерено конформной рамкой плана 6: при `F(0)` и `F(1)` ответ совпадает с определением, при `F(2)` и `F(3)` — на ступень больше.
+
+**`quantile` у `Beta` и `Gamma` остаётся K0510**, хотя точная CDF (`betainc`) в
+численном ядре появилась: для квантиля нужна **обратная** функция со своим
+```
+
+
+- [ ] **Шаг 6: Догнать остальных выживших и признать оставшихся**
+
+Ещё два мутанта невидимы потому, что `lgamma(2) = 0`: знак перед этим слагаемым у `Beta(2, 3)` и `Gamma(2, 1.5)` ничего не меняет. Клетки с параметром `½`, где `lgamma(½) = ln √π`, его прижимают.
+
+Выполнить: `cargo mutants --jobs 3 --timeout 60 -F 'log_prob|quantile' --test-package kestrel-machine --test-package kestrel-infer --file crates/kestrel-machine/src/dist.rs`
+Ожидается: PASS: в `log_prob` выживших **не осталось** (было 16); в `quantile` остаются 17 — восемь сравнений поиска, различимых только на краю ступени, восемь эвристик окна, которое поиск сам себе исправляет, и один мутант, эквивалентный по построению (`fraction | (1 << 52)` против `^`: бит 52 всегда ноль). Все семнадцать идут в базовый список задачи 9
+
+
+- [ ] **Шаг 7: Проверки и коммит**
+
+Перед коммитом все три проверки должны быть чистыми.
+
+```bash
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+git add crates/kestrel-infer/tests/conformance/points.rs crates/kestrel-infer/tests/conformance/main.rs crates/kestrel-machine/src/dist.rs docs/superpowers/specs/2026-09-21-kestrel-core-v0.1-design.md
+git commit -m "test(points): density and quantile where the matrix never asked, and the seventh finding"
+```
+
+
+---
+
+### Задача 9: Базовый список, CI и документ
 
 **Files:**
 - Create: `docs/mutation-baseline.txt`
@@ -3820,7 +4701,50 @@ cargo mutants --jobs 4 --test-workspace=true \
 **File:** `docs/mutation-baseline.txt` (базовый список, полученный этим прогоном)
 
 ```text
-# заглушка, будет заменена результатом полного прогона
+# Базовый список мутационного гейта: мутанты, которых прогон не поймал.
+#
+# Правила (§ 3.5 дизайна плана 6):
+#
+#   * список правится **руками** и только через ревью; CI не имеет права его
+#     перегенерировать, потому что гейт «падать только при росте» иначе позволяет
+#     копить долг тихо;
+#   * каждая строка несёт причину — почему мутант не пойман и почему это приемлемо;
+#   * список обязан периодически **уменьшаться**, а не только не расти: если скрипт
+#     сообщает «эти мутанты больше не выживают», строки убираются тем же коммитом;
+#   * **таймаут — не «поймано»**: мутант, на котором прогон не закончился, не проверен
+#     ни в ту, ни в другую сторону, поэтому тоже требует строки.
+#
+# Формат: строка мутанта как её печатает `cargo-mutants`, затем `#` и причина.
+# Всё после `#` скрипт отбрасывает.
+
+# --- Эквивалентные мутации: различия не наблюдаемы из программы -----------------
+
+crates/kestrel-infer/src/driver.rs:229:24: delete ! in Driver<'p, '_, '_>::run_once  # сокращение «`Forward` не считает плотность наблюдения» — оптимизация, а не семантика: веса `Forward` отбрасываются при построении результата, а применимость `observe` (K0513) проверяется до сокращения, поэтому мутант меняет только цену
+crates/kestrel-infer/src/mh.rs:169:57: replace < with <= in Driver<'p, '_, '_>::propose  # принятие при **точном** равенстве `log u == log alpha`: событие нулевой вероятности на непрерывной равномерной, и отличить принятие от отказа в этой точке нельзя ни одним тестом
+crates/kestrel-infer/src/mh.rs:191:13: delete match arm Value::Bool(b) in chain_ess_of  # для цепочки из двух значений частотная ветвь считает ту же автокорреляцию, что и числовая: индикатор одного значения — сама цепочка, индикатор другого — её дополнение с тем же ESS. Измерено на четырёх блочных узорах: совпадение до последнего бита
+crates/kestrel-infer/src/mh.rs:248:45: replace - with + in pick  # зажим `min(n - 1)` не срабатывает никогда: `unit` строго меньше единицы, поэтому `(unit·n) as usize <= n − 1`. Зажим — защита от будущего изменения `unit`, и мутант её не нарушает
+crates/kestrel-infer/src/mh.rs:248:45: replace - with / in pick  # то же: недостижимая ветвь зажима
+
+# --- Сообщения внутренних инвариантов: недостижимо из программы -----------------
+
+crates/kestrel-infer/src/driver.rs:487:5: replace step_name -> &'static str with ""  # `step_name` используется единственный раз — в тексте `unreachable!` о шаге, которого на верхнем уровне быть не может. Тест потребовал бы нарушить инвариант машины
+crates/kestrel-infer/src/driver.rs:487:5: replace step_name -> &'static str with "xyzzy"  # то же
+
+# --- Частотная ветвь ESS цепи: учёт, видимый только в вырожденных цепочках ------
+
+crates/kestrel-infer/src/mh.rs:220:23: replace - with + in chain_ess_of  # длина серии равных значений; в цепочках, где каждое значение встречается достаточно часто, ответ определяется набором значений, а не длинами серий
+crates/kestrel-infer/src/mh.rs:221:18: replace > with == in chain_ess_of  # `best` читается только когда **ни одно** значение не дошло до порога в сотую часть цепочки: нечисловая цепочка длиннее ста состояний, в которой все значения различны
+crates/kestrel-infer/src/mh.rs:221:18: replace > with < in chain_ess_of  # то же
+crates/kestrel-infer/src/mh.rs:221:18: replace > with >= in chain_ess_of  # то же, и при уникальном максимуме мутант вовсе эквивалентен: он меняет лишь выбор среди равных частот, который сам произволен
+crates/kestrel-infer/src/mh.rs:239:76: replace == with != in chain_ess_of  # индикатор заменяется на дополнение; у цепочки, где частые значения симметричны по расположению, ESS дополнения совпадает с ESS индикатора
+
+# --- Таймауты: мутация делает выполнение бесконечным ---------------------------
+
+crates/kestrel-infer/src/mh.rs:43:29: replace + with * in Driver<'p, '_, '_>::metropolis  # длина цепи становится произведением, а не суммой: прогон не заканчивается. Зависание — не молча неверный ответ, но и не проверенный мутант
+crates/kestrel-infer/src/smc.rs:31:9: replace Particle<'p>::is_done -> bool with false  # ни одна частица не заканчивается, цикл шагов бесконечен
+crates/kestrel-machine/src/dist.rs:341:5: replace unit -> f64 with 0.0  # отбор с огибающей никогда не принимает значение: цикл отбора бесконечен
+
+# таймаутов: 3
 ```
 
 
@@ -3979,11 +4903,12 @@ jobs:
 | `conformance/witnesses.rs` | программу-свидетеля на каждый код | 33 свидетеля + 1 записанный пробел |
 | `conformance/matrix.rs` | 9 запросов (квантиль — при `q = 0`, `½`, `1`) × 10 встроенных распределений × 2 размера | 220 |
 | `conformance/boundaries.rs` | классы границ параметров у десяти конструкторов | 78 |
-| `conformance/strategies.rs` | 11 классов поведения модели × 5 стратегий | 55 |
+| `conformance/points.rs` | плотность и квантиль вне носителя, на его краю и при вырожденных параметрах; плюс свойство «середина ступени даёт её номер» | 58 + 32 ступени |
+| `conformance/strategies.rs` | 12 классов поведения модели × 5 стратегий | 60 |
 
 Все пять модулей живут в одной цели сборки — `crates/kestrel-infer/tests/conformance/` — и это не вкусовщина, а следствие измерения: см. «Мутационный гейт» ниже.
 
-Всего 353 клетки и 33 свидетеля. Числа **измерены** самими тестами и утверждаются в них: клетка, потерянная при слиянии, роняет набор, а не тихо уменьшает покрытие.
+Всего 448 клеток и 33 свидетеля. Числа **измерены** самими тестами и утверждаются в них: клетка, потерянная при слиянии, роняет набор, а не тихо уменьшает покрытие.
 
 ## Чем держится полнота — и чем не держится
 
@@ -4004,15 +4929,18 @@ jobs:
 4. **Сообщение предохранителя** говорило выборочному распределению про носитель, которого у него нет.
 5. **Среднее выродившегося апостериора** было 2.000000000000001 вместо 2: веса хранятся логарифмами, поэтому «нормированы при построении» — условие, которое потребитель проверить не может. Нашла ось стратегий; ни одна клетка «запрос × распределение» этого не видит, потому что виновато взаимодействие стратегии с равными весами и запроса, предполагающего точную нормировку.
 
-И шестая находка, другого рода: **K0513 — ошибка, обещанная спецификацией с v0.1 и не существовавшая**. `observe` непрерывного значения против распределения из сэмплов — вопрос без ответа; `Importance` отвечал K0512 «апостериорное распределение не определено», а `Forward`, который наблюдения игнорирует, считал модель, которая никогда не может быть выполнена, и не говорил ничего. Нашлось не клеткой: выживший мутант в сокращении `Forward` заставил спросить, чем это сокращение вообще наблюдаемо, — и ответ был «только там, где `observe` обязан отказать». Отказа не было. Когда код появился в регистре, тест свидетелей упал сам, пока свидетель не появился: так эта рамка и должна работать.
+6. **`Uniform(0,1).log_prob(0.0)` и `UniformInt(4,4).log_prob(4)` возвращали `-0`** — тот же класс, что находка 3, в двух новых местах: логарифм плотности получается **отрицанием**, и когда он равен нулю, минус остаётся. Нашёл модуль `points.rs`, появившийся из списка выживших мутантов; теперь в машине есть названная функция `no_negative_zero`, а не разбросанные `+ 0.0`.
+
+И седьмая находка, другого рода: **K0513 — ошибка, обещанная спецификацией с v0.1 и не существовавшая**. `observe` непрерывного значения против распределения из сэмплов — вопрос без ответа; `Importance` отвечал K0512 «апостериорное распределение не определено», а `Forward`, который наблюдения игнорирует, считал модель, которая никогда не может быть выполнена, и не говорил ничего. Нашлось не клеткой: выживший мутант в сокращении `Forward` заставил спросить, чем это сокращение вообще наблюдаемо, — и ответ был «только там, где `observe` обязан отказать». Отказа не было. Когда код появился в регистре, тест свидетелей упал сам, пока свидетель не появился: так эта рамка и должна работать.
 
 ## Чего рамка не покрывает
 
 - **Точность вывода.** Матрица стратегий утверждает *реакцию*: ответ или названный код. Насколько ответ близок к правде — предмет § 10 спецификации: статистические тесты под `#[ignore]`, с объявленным ESS и допуском, измеренным на **отдельном** наборе семян. Допуск, выведенный из тех же прогонов, которые он судит, растёт вместе с шумом реализации, поэтому таких тестов в быстром наборе нет по решению, а не по недосмотру.
-- **109 клеток без эталона** (80 в матрице запросов, 29 в матрице стратегий). Они проверяют, что ответ — число, и не говорят какое. Это записанные пробелы: видимые, посчитанные и утверждённые числом, а не выданные за проверенные значения. Эталона нет там, где он был бы копией реализации: квантиль `Binomial(10⁸, ½)` считается численно, и «ожидаемое» значение пришлось бы взять из того же кода.
+- **114 клеток без эталона** (80 в матрице запросов, 34 в матрице стратегий). Они проверяют, что ответ — число, и не говорят какое. Это записанные пробелы: видимые, посчитанные и утверждённые числом, а не выданные за проверенные значения. Эталона нет там, где он был бы копией реализации: квантиль `Binomial(10⁸, ½)` считается численно, и «ожидаемое» значение пришлось бы взять из того же кода.
 - **Семантические утверждения спецификации.** «Предложение MH переиспользует значение безусловно», «`log Z` накапливается до нормализации», «адрес — структурный путь» — это свойства, которые не перечисляются механически. Их проверяют адресные тесты, и полноту там даёт ревью.
 - **Восстановление после ошибок в парсере и проверке типов.** У каждого кода есть свидетель, но сколько диагностик выдаётся на испорченной программе и какие у них спаны — не перечислено. В мутационный гейт эти два слоя не входят по той же причине: там много намеренно гибкого поведения, и список выживших мутантов перестал бы читаться.
 - **Полные тексты сообщений.** Клетка с отказом утверждает, что сообщение **называет виновника** — распределение и параметр. Формулировка целиком не фиксируется: тест, который держит текст дословно, ломается от исправления запятой и ничего при этом не охраняет.
+- **Край ступени у дискретного квантиля.** Гарантия — строго **внутри** ступени: там квантиль отдаёт её номер. Ровно на краю (`q = F(k)`) он может отдать соседнюю, и это не пробел, а предел, выведенный из контракта pmf: `Binomial(10, ½).prob(2)` даёт 0.04394531249999992 вместо точного 45/1024, погрешность 2·10⁻¹⁵ при объявленном допуске 10⁻¹². Положение края известно не точнее самой pmf, поэтому клетка на краю закрепляла бы удачу. § 6 спецификации теперь это говорит, а восемь мутантов сравнений внутри поиска лежат в базовом списке с этой причиной.
 - **Производительность и память.** Пределы (`--fuel`, `--max-paths`, глубина) проверяются как *диагнозы*, а не как время или байты.
 
 ## Мутационный гейт
