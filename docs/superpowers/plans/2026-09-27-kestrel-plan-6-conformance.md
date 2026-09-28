@@ -24,7 +24,7 @@
 - **Границы берутся у всего, что клетка задаёт** — и у параметров распределения, и у аргумента запроса, и у предела (`--max-paths`, топливо, глубина): клетка **на** границе и клетка **за** ней.
 - **Статистических допусков в быстром наборе нет.** Точность вывода — предмет § 10: тесты под `#[ignore]` с объявленным ESS и допуском, измеренным на отдельном наборе семян. Матрица стратегий утверждает реакцию, а не точность.
 - Полнота бывает четырёх сортов, и в каждом файле сказано, какой у него: компилятор (исчерпывающий `match`), макрос, соглашение плюс тест по исходникам, ревью. Выдавать один за другой нельзя.
-- Мутационный гейт запускается с `--test-workspace=true`: по умолчанию `cargo-mutants` судит мутанта тестами его собственного крейта, и тогда матрица, живущая в `kestrel-cli`, не судит ядро вовсе.
+- Мутационный гейт судят тесты `kestrel-machine` и `kestrel-infer` (`--test-package`), потому что конформная рамка живёт рядом с ядром: по умолчанию `cargo-mutants` берёт тесты только того крейта, где сидит мутант, а весь workspace обошёлся бы линковкой тридцати шести тестовых целей на каждого из 1729 мутантов. Число задач и предел времени — **одна** настройка, и оба выведены из измеренного времени набора под нагрузкой.
 - Базовый список выживших мутантов правится руками и только через ревью; CI не имеет права его перегенерировать. Каждому выжившему — причина в том же коммите.
 - Перед каждым коммитом: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` — чисто.
 
@@ -76,6 +76,7 @@ docs/conformance.md        что рамка покрывает и что нет
 - Modify: `crates/kestrel-syntax/src/diagnostic.rs`
 - Modify: `crates/kestrel-types/src/codes.rs`
 - Modify: `crates/kestrel-machine/src/error.rs`
+- Create: `crates/kestrel-infer/tests/conformance/main.rs`
 - Test: `crates/kestrel-infer/tests/conformance/codes.rs`
 
 **Interfaces:**
@@ -402,6 +403,33 @@ pub struct RuntimeError {
 
 Чего макрос не видит: код, объявленный рядом с ним, или литерал прямо в месте, где ошибка возникает. Тест читает исходники и сверяет найденное с регистрами. Это **единственная** клетка рамки, стоящая на соглашении, а не на типах, и файл говорит это в своём же комментарии.
 
+**File:** `crates/kestrel-infer/tests/conformance/main.rs` (корень цели: пока один модуль)
+
+```rust
+//! Конформная рамка: одна цель сборки на все матрицы (дизайн плана 6, § 3).
+//!
+//! Корень цели — `tests/conformance/main.rs`, потому что подмодули корня cargo ищет
+//! рядом с ним: файл `tests/conformance.rs` заставил бы искать их в `tests/`, где
+//! каждый стал бы отдельной целью, и экономия линковки пропала бы.
+//!
+//! **Почему один бинарник, а не пять.** Мутационный гейт платит за каждого мутанта
+//! пересборкой и перелинковкой всех тестовых целей, которые зависят от изменённого
+//! крейта. Пять отдельных целей — пять линковок на каждого из 1726 мутантов; измерено:
+//! именно линковка, а не прогон, и составляет основную цену. Модули здесь дают то же
+//! разделение по смыслу при одной цели.
+//!
+//! **Почему в `kestrel-infer`, а не в `kestrel-cli`.** Матрицы прогоняют программы
+//! через библиотечный интерфейс — `parse`, `check`, `lower`, `run_program`, — и в
+//! исполняемом файле не нуждаются вовсе. Пока они лежали рядом с тестами CLI,
+//! мутанта ядра судил весь workspace: тридцать шесть тестовых целей вместо девяти.
+//!
+//! Что где:
+//!
+//! - `codes` — что каждый код объявлен через макрос-регистр.
+
+mod codes;
+```
+
 **File:** `crates/kestrel-infer/tests/conformance/codes.rs`
 
 ```rust
@@ -580,7 +608,7 @@ fn the_only_gap_in_the_numbering_is_the_retired_code() {
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
-git add crates/kestrel-syntax/src/codes_macro.rs crates/kestrel-syntax/src/lib.rs crates/kestrel-syntax/src/diagnostic.rs crates/kestrel-types/src/codes.rs crates/kestrel-machine/src/error.rs crates/kestrel-infer/tests/conformance/codes.rs
+git add crates/kestrel-syntax/src/codes_macro.rs crates/kestrel-syntax/src/lib.rs crates/kestrel-syntax/src/diagnostic.rs crates/kestrel-types/src/codes.rs crates/kestrel-machine/src/error.rs crates/kestrel-infer/tests/conformance/main.rs crates/kestrel-infer/tests/conformance/codes.rs
 git commit -m "feat(codes): a macro registry, and a test that no code is declared around it"
 ```
 
@@ -590,7 +618,7 @@ git commit -m "feat(codes): a macro registry, and a test that no code is declare
 ### Задача 2: Запросы × виды × размер
 
 **Files:**
-- Create: `crates/kestrel-infer/tests/conformance/main.rs`
+- Modify: `crates/kestrel-infer/tests/conformance/main.rs`
 - Create: `crates/kestrel-infer/tests/conformance/support.rs`
 - Test: `crates/kestrel-infer/tests/conformance/matrix.rs`
 
@@ -602,22 +630,25 @@ git commit -m "feat(codes): a macro registry, and a test that no code is declare
 
 Два набора обязаны согласиться о том, какие есть десять распределений. Если каждый объявит свой список, одиннадцатое придётся помнить дважды; объявленное здесь один раз, оно держится компилятором. Сообщение едет рядом с кодом, потому что § 3.3 требует проверять текст: одна из четырёх находок разведки была именно в сообщении при верном коде.
 
-**File:** `crates/kestrel-infer/tests/conformance/main.rs`
+**Edit:** `crates/kestrel-infer/tests/conformance/main.rs`
+
+Заменить:
 
 ```rust
-//! Конформная рамка: одна цель сборки на все матрицы (дизайн плана 6, § 3).
+//! через библиотечный интерфейс — `parse`, `check`, `lower`, `run_program`, — и в
+//! исполняемом файле не нуждаются вовсе. Пока они лежали рядом с тестами CLI,
+//! мутанта ядра судил весь workspace: тридцать шесть тестовых целей вместо девяти.
 //!
-//! Корень цели — `tests/conformance/main.rs`, потому что подмодули корня cargo ищет
-//! рядом с ним: файл `tests/conformance.rs` заставил бы искать их в `tests/`, где
-//! каждый стал бы отдельной целью, и экономия линковки пропала бы.
+//! Что где:
 //!
-//! **Почему один бинарник, а не пять.** Мутационный гейт платит за каждого мутанта
-//! пересборкой и перелинковкой всех тестовых целей, которые зависят от изменённого
-//! крейта. Пять отдельных целей — пять линковок на каждого из 1726 мутантов; измерено:
-//! именно линковка, а не прогон, и составляет основную цену. Модули здесь дают то же
-//! разделение по смыслу при одной цели.
-//!
-//! **Почему в `kestrel-infer`, а не в `kestrel-cli`.** Матрицы прогоняют программы
+//! - `codes` — что каждый код объявлен через макрос-регистр.
+
+mod codes;
+```
+
+на:
+
+```rust
 //! через библиотечный интерфейс — `parse`, `check`, `lower`, `run_program`, — и в
 //! исполняемом файле не нуждаются вовсе. Пока они лежали рядом с тестами CLI,
 //! мутанта ядра судил весь workspace: тридцать шесть тестовых целей вместо девяти.
@@ -626,19 +657,13 @@ git commit -m "feat(codes): a macro registry, and a test that no code is declare
 //!
 //! - `support` — зеркало `Builtin` и один способ прогнать программу;
 //! - `matrix` — 9 запросов × 10 распределений × 2 размера;
-//! - `boundaries` — классы границ параметров десяти конструкторов;
-//! - `strategies` — 11 классов поведения модели × 5 стратегий;
-//! - `witnesses` — программа-свидетель на каждый код ошибки;
 //! - `codes` — что каждый код объявлен через макрос-регистр.
 
 #[macro_use]
 mod support;
 
-mod boundaries;
 mod codes;
 mod matrix;
-mod strategies;
-mod witnesses;
 ```
 
 **File:** `crates/kestrel-infer/tests/conformance/support.rs`
@@ -1297,6 +1322,7 @@ git commit -m "test(matrix): queries against distributions at two sizes, 220 cel
 
 **Files:**
 - Test: `crates/kestrel-infer/tests/conformance/boundaries.rs`
+- Modify: `crates/kestrel-infer/tests/conformance/main.rs`
 
 **Interfaces:**
 - Consumes: модуль `support` задачи 2 — `mirror_enum!`, `Kind`, `Kind::ALL`, `conformance::run`.
@@ -1601,6 +1627,46 @@ fn every_boundary_class_of_every_constructor() {
 }
 ```
 
+**Edit:** `crates/kestrel-infer/tests/conformance/main.rs`
+
+Заменить:
+
+```rust
+//! мутанта ядра судил весь workspace: тридцать шесть тестовых целей вместо девяти.
+//!
+//! Что где:
+//!
+//! - `support` — зеркало `Builtin` и один способ прогнать программу;
+//! - `matrix` — 9 запросов × 10 распределений × 2 размера;
+//! - `codes` — что каждый код объявлен через макрос-регистр.
+
+#[macro_use]
+mod support;
+
+mod codes;
+mod matrix;
+```
+
+на:
+
+```rust
+//! мутанта ядра судил весь workspace: тридцать шесть тестовых целей вместо девяти.
+//!
+//! Что где:
+//!
+//! - `support` — зеркало `Builtin` и один способ прогнать программу;
+//! - `matrix` — 9 запросов × 10 распределений × 2 размера;
+//! - `boundaries` — классы границ параметров десяти конструкторов;
+//! - `codes` — что каждый код объявлен через макрос-регистр.
+
+#[macro_use]
+mod support;
+
+mod boundaries;
+mod codes;
+mod matrix;
+```
+
 
 - [ ] **Шаг 2: Прогнать границы**
 
@@ -1616,7 +1682,7 @@ fn every_boundary_class_of_every_constructor() {
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
-git add crates/kestrel-infer/tests/conformance/boundaries.rs
+git add crates/kestrel-infer/tests/conformance/boundaries.rs crates/kestrel-infer/tests/conformance/main.rs
 git commit -m "test(boundaries): 78 boundary classes of ten constructors"
 ```
 
@@ -1627,6 +1693,7 @@ git commit -m "test(boundaries): 78 boundary classes of ten constructors"
 
 **Files:**
 - Test: `crates/kestrel-infer/tests/conformance/strategies.rs`
+- Modify: `crates/kestrel-infer/tests/conformance/main.rs`
 - Modify: `crates/kestrel-machine/src/dist.rs`
 - Modify: `docs/superpowers/specs/2026-09-21-kestrel-core-v0.1-design.md`
 
@@ -1942,12 +2009,54 @@ fn every_plan_is_reached_by_a_strategy() {
 }
 ```
 
+**Edit:** `crates/kestrel-infer/tests/conformance/main.rs`
+
+Заменить:
+
+```rust
+//!
+//! Что где:
+//!
+//! - `support` — зеркало `Builtin` и один способ прогнать программу;
+//! - `matrix` — 9 запросов × 10 распределений × 2 размера;
+//! - `boundaries` — классы границ параметров десяти конструкторов;
+//! - `codes` — что каждый код объявлен через макрос-регистр.
+
+#[macro_use]
+mod support;
+
+mod boundaries;
+mod codes;
+mod matrix;
+```
+
+на:
+
+```rust
+//!
+//! Что где:
+//!
+//! - `support` — зеркало `Builtin` и один способ прогнать программу;
+//! - `matrix` — 9 запросов × 10 распределений × 2 размера;
+//! - `boundaries` — классы границ параметров десяти конструкторов;
+//! - `strategies` — 11 классов поведения модели × 5 стратегий;
+//! - `codes` — что каждый код объявлен через макрос-регистр.
+
+#[macro_use]
+mod support;
+
+mod boundaries;
+mod codes;
+mod matrix;
+mod strategies;
+```
+
 
 - [ ] **Шаг 2: Прогнать матрицу стратегий и увидеть дефект**
 
 Клетка «выродившийся апостериор» обязана упасть: `condition(x == 2)` на двухточечном приоре оставляет апостериор точкой, а `MH` отвечает 2.000000000000001.
 
-Выполнить: `cargo test -p kestrel-cli --test strategies`
+Выполнить: `cargo test -p kestrel-infer --test conformance strategies`
 Ожидается: FAIL: `Mh / ConditionedToAPoint : ожидалось Value(2.0), значение 2.000000000000001`
 
 
@@ -2244,7 +2353,7 @@ fn weighted_quantile(points: &[(Value<'_>, f64)], q: f64) -> f64 {
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
-git add crates/kestrel-infer/tests/conformance/strategies.rs crates/kestrel-machine/src/dist.rs docs/superpowers/specs/2026-09-21-kestrel-core-v0.1-design.md
+git add crates/kestrel-infer/tests/conformance/strategies.rs crates/kestrel-infer/tests/conformance/main.rs crates/kestrel-machine/src/dist.rs docs/superpowers/specs/2026-09-21-kestrel-core-v0.1-design.md
 git commit -m "test(strategies): 50 cells, and the mean of a degenerate posterior"
 ```
 
@@ -2255,6 +2364,7 @@ git commit -m "test(strategies): 50 cells, and the mean of a degenerate posterio
 
 **Files:**
 - Test: `crates/kestrel-infer/tests/conformance/witnesses.rs`
+- Modify: `crates/kestrel-infer/tests/conformance/main.rs`
 
 **Interfaces:**
 - Consumes: `codes::ALL` из трёх модулей задачи 1; `kestrel_infer::{Limits, run_program}`.
@@ -2471,6 +2581,50 @@ fn every_code_has_a_witness_or_a_recorded_gap() {
 }
 ```
 
+**Edit:** `crates/kestrel-infer/tests/conformance/main.rs`
+
+Заменить:
+
+```rust
+//! Что где:
+//!
+//! - `support` — зеркало `Builtin` и один способ прогнать программу;
+//! - `matrix` — 9 запросов × 10 распределений × 2 размера;
+//! - `boundaries` — классы границ параметров десяти конструкторов;
+//! - `strategies` — 11 классов поведения модели × 5 стратегий;
+//! - `codes` — что каждый код объявлен через макрос-регистр.
+
+#[macro_use]
+mod support;
+
+mod boundaries;
+mod codes;
+mod matrix;
+mod strategies;
+```
+
+на:
+
+```rust
+//! Что где:
+//!
+//! - `support` — зеркало `Builtin` и один способ прогнать программу;
+//! - `matrix` — 9 запросов × 10 распределений × 2 размера;
+//! - `boundaries` — классы границ параметров десяти конструкторов;
+//! - `strategies` — 11 классов поведения модели × 5 стратегий;
+//! - `witnesses` — программа-свидетель на каждый код ошибки;
+//! - `codes` — что каждый код объявлен через макрос-регистр.
+
+#[macro_use]
+mod support;
+
+mod boundaries;
+mod codes;
+mod matrix;
+mod strategies;
+mod witnesses;
+```
+
 
 - [ ] **Шаг 2: Прогнать свидетелей**
 
@@ -2486,7 +2640,7 @@ fn every_code_has_a_witness_or_a_recorded_gap() {
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
-git add crates/kestrel-infer/tests/conformance/witnesses.rs
+git add crates/kestrel-infer/tests/conformance/witnesses.rs crates/kestrel-infer/tests/conformance/main.rs
 git commit -m "test(witnesses): a program for every error code"
 ```
 
@@ -2504,7 +2658,7 @@ git commit -m "test(witnesses): a program for every error code"
 - Modify: `.gitignore`
 
 **Interfaces:**
-- Consumes: тесты задач 2–5 — именно они судят мутантов ядра, и только при `--test-workspace=true`.
+- Consumes: тесты задач 2–5 — именно они судят мутантов ядра, и судят только потому, что живут рядом с ним (`--test-package kestrel-machine --test-package kestrel-infer`).
 - Produces: `should_resample(&[f64], bool) -> bool` в `smc.rs`; `scripts/mutation-gate.sh <базовый список> <missed.txt>`. Базовый список пишет задача 8: список, снятый до последней правки ядра, устарел бы по построению.
 
 - [ ] **Шаг 1: Пилот: получить фактические числа**
@@ -2520,10 +2674,12 @@ cargo mutants --list \
   --file crates/kestrel-infer/src/driver.rs \
   --file crates/kestrel-infer/src/mh.rs \
   --file crates/kestrel-infer/src/smc.rs | wc -l
-cargo mutants --jobs 4 --test-workspace=true --file crates/kestrel-infer/src/smc.rs
+cargo mutants --jobs 2 --timeout 90 --test-package kestrel-machine --test-package kestrel-infer --file crates/kestrel-infer/src/smc.rs
 ```
 
-Ожидается: **около 1720** мутантов (`dist.rs` 950, `num.rs` 523, `prim.rs` 68, `mh.rs` 67, `smc.rs` 60, `driver.rs` 54) и порядка минуты на шестьдесят мутантов при четырёх потоках, то есть около часа на всё. Пилот по `smc.rs` даёт девять выживших.
+Ожидается: **около 1730** мутантов (`dist.rs` 954, `num.rs` 523, `prim.rs` 68, `mh.rs` 67, `smc.rs` 60, `driver.rs` 54) и порядка десяти минут на шестьдесят мутантов при двух задачах. Пилот по `smc.rs` даёт девять выживших.
+
+**Почему две задачи, а не четыре.** Набор сам многопоточный, поэтому несколько задач переподписывают ядра, и прогон, занимающий в покое пятнадцать секунд, выходит за минуту. Измерено на 68 мутантах `Builtin::sample`: при четырёх задачах почти все становятся «таймаутом», при двух — 36 выжило, 29 поймано, 3 таймаута. Ошибка в любую сторону портит сигнал: щедрый предел при нагрузке выдумывает таймауты, тесный прячет за ними настоящих выживших.
 
 
 - [ ] **Шаг 2: Назвать решение о перевыборке и проверить его таблицей**
@@ -3199,7 +3355,7 @@ mutants.out.old/
 
 ```bash
 chmod +x scripts/mutation-gate.sh
-cargo mutants --jobs 4 --test-workspace=true \
+cargo mutants --jobs 2 --timeout 90 --test-package kestrel-machine --test-package kestrel-infer \
   --file crates/kestrel-infer/src/smc.rs \
   --file crates/kestrel-infer/src/mh.rs
 ```
@@ -3893,8 +4049,7 @@ git commit -m "feat(K0513): the error the specification promised in v0.1 and nob
 Из 121 выжившего мутанта 73 сидят в коде выборки — их видят только статистические тесты § 10, и это записанный пробел. А вот 16 в `log_prob` и 19 в `quantile` — в коде, который матрица **гоняет**, и это значит, что клеток мало. Разбор показывает, чего именно нет: клетка спрашивает плотность **в одной точке на распределение**, поэтому не проверяются ни охранные условия вне носителя (`x <= 0 || x >= 1` у `Beta` — мутант меняет `||` на `&&`, и это нигде не видно), ни вырожденные ветви `p = 0` и `p = 1` у `Binomial`, где `0·ln 0` не должно стать `NaN`, ни слагаемые, которые при `rate = 1` и `x = 1` все обращаются в нули.
 
 ```bash
-cargo mutants --jobs 3 --timeout 60 -F 'log_prob|quantile' \
-  --test-package kestrel-machine --test-package kestrel-infer \
+cargo mutants --jobs 2 --timeout 90 --test-package kestrel-machine --test-package kestrel-infer -F 'log_prob|quantile' \
   --file crates/kestrel-machine/src/dist.rs
 cat mutants.out/missed.txt
 ```
@@ -4008,6 +4163,14 @@ fn densities() -> Vec<Point> {
             "Exponential(1.5).log_prob(0.0)",
             0.4054651081081644,
             "ln 1.5: плотность в нуле равна λ, а не нулю",
+        ),
+        // Вырожденный `UniformInt` шириной в одну точку: вероятность этой точки —
+        // единица, логарифм — ноль. Знак у него обязан быть плюсовым: `−ln 1` даёт
+        // `-0.0`, и это третье место того же класса, что находка 3.
+        p(
+            "UniformInt(4, 4).log_prob(4)",
+            0.0,
+            "ln 1: носитель из одной точки",
         ),
         // `Uniform` замкнут: на обоих концах плотность 1/(b − a) = 1, логарифм — ноль.
         p(
@@ -4259,7 +4422,7 @@ fn check(cells: Vec<Point>, what: &str) {
 #[test]
 fn densities_outside_on_the_edge_and_at_degenerate_parameters() {
     let cells = densities();
-    assert_eq!(cells.len(), 40, "число клеток плотности изменилось");
+    assert_eq!(cells.len(), 41, "число клеток плотности изменилось");
     check(cells, "плотности");
 }
 
@@ -4652,7 +4815,7 @@ fn log_width(a: f64, b: f64) -> f64 {
 
 Ещё два мутанта невидимы потому, что `lgamma(2) = 0`: знак перед этим слагаемым у `Beta(2, 3)` и `Gamma(2, 1.5)` ничего не меняет. Клетки с параметром `½`, где `lgamma(½) = ln √π`, его прижимают.
 
-Выполнить: `cargo mutants --jobs 3 --timeout 60 -F 'log_prob|quantile' --test-package kestrel-machine --test-package kestrel-infer --file crates/kestrel-machine/src/dist.rs`
+Выполнить: `cargo mutants --jobs 2 --timeout 90 --test-package kestrel-machine --test-package kestrel-infer -F 'log_prob|quantile' --file crates/kestrel-machine/src/dist.rs || true`
 Ожидается: PASS: в `log_prob` выживших **не осталось** (было 16); в `quantile` остаются 17 — восемь сравнений поиска, различимых только на краю ступени, восемь эвристик окна, которое поиск сам себе исправляет, и один мутант, эквивалентный по построению (`fraction | (1 << 52)` против `^`: бит 52 всегда ноль). Все семнадцать идут в базовый список задачи 9
 
 
@@ -4685,10 +4848,10 @@ git commit -m "test(points): density and quantile where the matrix never asked, 
 
 - [ ] **Шаг 1: Полный прогон и базовый список**
 
-С `--test-workspace=true`, иначе матрица из `kestrel-cli` не судит ядро вовсе. Каждому выжившему — причина; выжившие, которых ловят только статистические тесты § 10, помечаются именно этой причиной.
+Тесты двух крейтов, одна задача и предел с большим запасом: рамка живёт рядом с ядром, а переподписка ядер превращает пойманных мутантов в «таймауты» (измерено). Каждому выжившему — причина; те, которых ловят только статистические тесты § 10, помечаются именно этой причиной, и их большинство.
 
 ```bash
-cargo mutants --jobs 4 --test-workspace=true \
+cargo mutants --jobs 2 --timeout 90 --test-package kestrel-machine --test-package kestrel-infer \
   --file crates/kestrel-machine/src/dist.rs \
   --file crates/kestrel-machine/src/num.rs \
   --file crates/kestrel-machine/src/prim.rs \
@@ -4850,18 +5013,21 @@ jobs:
       #    workspace: мутанта судят тесты ядра и конформная рамка, живущая рядом с
       #    ним, и это девять тестовых целей вместо тридцати шести. Цена мутанта —
       #    это линковка, а не прогон.
-      #  * `--timeout 120` явно, при базовых девяти секундах прогона: с автоматическим
-      #    пределом перегруженная машина выдала 941 «таймаут» из 1726, и ни один из
-      #    них не был бесконечным циклом.
-      #  * `--shard i/4`: 1726 мутантов это около 70 минут на десяти ядрах и заметно
-      #    больше на раннере с двумя, поэтому ночь идёт четырьмя параллельными
-      #    задачами.
-      #
+      #  * `--jobs 1 --timeout 90`, и это **измерено, а не выбрано**. Набор сам
+      #    многопоточный, поэтому несколько задач `cargo-mutants` на одной машине
+      #    переподписывают ядра и выбивают предел на мутантах, которые ничего не
+      #    замедляют. Контролируемый опыт на 68 мутантах `Builtin::sample`: при
+      #    четырёх задачах почти все превращались в «таймаут», при двух — 36 выжило,
+      #    29 поймано, 3 таймаута, то есть та же картина, что при трёх с пределом 120.
+      #    У раннера два ядра, значит одна задача на прогон и предел с шестикратным
+      #    запасом к базовым 15 секундам. Ошибка в любую сторону портит сигнал:
+      #    щедрый предел при нагрузке выдумывает таймауты, тесный — прячет за ними
+      #    настоящих выживших.
       # `|| true`: код возврата говорит лишь «выжившие были». Ошибка это или нет —
       # решает базовый список, и решает следующий шаг.
       - name: Прогнать мутантов
         run: |
-          cargo mutants --jobs 2 --timeout 120 --shard ${{ matrix.shard }}/4 \
+          cargo mutants --jobs 1 --timeout 90 --shard ${{ matrix.shard }}/4 \
             --test-package kestrel-machine --test-package kestrel-infer \
             --file crates/kestrel-machine/src/dist.rs \
             --file crates/kestrel-machine/src/num.rs \
