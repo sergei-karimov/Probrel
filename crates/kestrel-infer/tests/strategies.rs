@@ -396,6 +396,47 @@ print(d.mean)
     close(numbers(&forward)[0], 2.5, 0.6, "the prior mean of 1..4");
 }
 
+/// `Value::contains_float` walks into tuples, constructors and lists — this is the
+/// program-level check that the recursion is actually wired into `observe`, not
+/// just true of the function in isolation (`kestrel-machine`'s unit table covers
+/// that half). `observe(d, (0.5, 1))` has to fail exactly as `observe(d, 0.5)`
+/// does, because the `Float` hides one level down instead of sitting bare.
+#[test]
+fn observe_finds_a_float_hidden_inside_a_tuple() {
+    let hidden = err("\
+model inner() -> (Float, Int) {
+    (sample(Normal(0.0, 1.0)), 1)
+}
+model m() -> Int {
+    let d = infer(Forward(4), inner())
+    observe(d, (0.5, 1))
+    1
+}
+let r = infer(Forward(2), m())
+print(r.mean)
+");
+    assert_eq!(hidden.code, codes::OBSERVE_EMPIRICAL_CONTINUOUS);
+
+    // The pair: the same shape, but every element is an `Int`. A distribution
+    // sampled over tuples of `Int` does have a probability at each of its atoms,
+    // so observing one is an ordinary weighted observation — legal. Without this
+    // half, the row above could mean "no tuple may be observed", which is false;
+    // it is specifically a tuple with a `Float` inside that has no density.
+    let plain = out("\
+model inner() -> (Int, Int) {
+    (sample(UniformInt(1, 2)), sample(UniformInt(1, 2)))
+}
+model m() -> Int {
+    let d = infer(Forward(200), inner())
+    observe(d, (1, 1))
+    1
+}
+let r = infer(Importance(50), m())
+print(r.mean)
+");
+    assert_eq!(numbers(&plain), vec![1.0]);
+}
+
 #[test]
 fn strategy_parameters_are_validated() {
     for (strategy, what) in [

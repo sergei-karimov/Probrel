@@ -318,3 +318,126 @@ fn write_all<'a, 'p: 'a>(
 fn variant_name(p: &Program, tag: Tag) -> &str {
     &p.enums[tag.enum_id as usize].variants[tag.variant as usize].name
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dist::Builtin;
+    use kestrel_core::ir::{Atom, Expr};
+    use kestrel_syntax::ast::Lit;
+
+    /// One value of every `Value` variant — plus a tuple, a constructor and a list
+    /// each with and without a `Float`, and a shape nested two levels deep — matched
+    /// against what `contains_float` should say, written by hand from what the
+    /// variant *is*, not read off a call to the function under test.
+    ///
+    /// The `match` is exhaustive over `Value` with no wildcard: a variant added
+    /// tomorrow, to this or to `contains_float`, fails this file to compile until
+    /// it has a row here too — the same discipline that holds `Kind` and `Strategy`
+    /// complete in the conformance frame
+    /// (`crates/kestrel-infer/tests/conformance/support.rs`).
+    #[test]
+    fn contains_float_matches_the_definition_for_every_variant() {
+        let lam = Lam {
+            arity: 0,
+            params: Vec::new(),
+            body: Expr::Ret(Atom::Lit(Lit::Unit)),
+        };
+        let tag = Tag {
+            enum_id: 0,
+            variant: 0,
+        };
+        let cases: [(&str, Value<'_>, bool); 18] = [
+            ("Int", Value::Int(1), false),
+            ("Float", Value::Float(1.0), true),
+            ("Bool", Value::Bool(true), false),
+            ("Str", Value::str("s"), false),
+            ("Unit", Value::Unit, false),
+            (
+                "Tuple без Float",
+                Value::Tuple(Rc::from(vec![Value::Int(1), Value::Bool(false)])),
+                false,
+            ),
+            (
+                "Tuple с Float",
+                Value::Tuple(Rc::from(vec![Value::Int(1), Value::Float(2.0)])),
+                true,
+            ),
+            (
+                "Ctor без Float",
+                Value::Ctor(tag, Rc::from(vec![Value::Int(1)])),
+                false,
+            ),
+            (
+                "Ctor с Float",
+                Value::Ctor(tag, Rc::from(vec![Value::Float(1.0)])),
+                true,
+            ),
+            (
+                "List без Float",
+                Value::List(ValueList::new().push(Value::Bool(false))),
+                false,
+            ),
+            (
+                "List с Float",
+                Value::List(ValueList::new().push(Value::Float(3.0))),
+                true,
+            ),
+            (
+                "Tuple(List) без Float, два уровня",
+                Value::Tuple(Rc::from(vec![Value::List(
+                    ValueList::new().push(Value::Int(1)),
+                )])),
+                false,
+            ),
+            (
+                "Tuple(List) с Float, два уровня",
+                Value::Tuple(Rc::from(vec![Value::List(
+                    ValueList::new().push(Value::Float(1.0)),
+                )])),
+                true,
+            ),
+            (
+                "Closure",
+                Value::Closure(Rc::new(Closure {
+                    lam: &lam,
+                    env: Env::new(),
+                })),
+                false,
+            ),
+            ("Builtin", Value::Builtin(PrimOp::Len), false),
+            ("CtorFn", Value::CtorFn(tag, 1), false),
+            (
+                "Model",
+                Value::Model(Rc::new(ModelValue {
+                    global: 0,
+                    args: Rc::from(Vec::new()),
+                })),
+                false,
+            ),
+            (
+                "Dist",
+                Value::Dist(Rc::new(Dist::Builtin(Builtin::bernoulli(0.5).unwrap()))),
+                false,
+            ),
+        ];
+        for (label, value, want) in &cases {
+            match value {
+                Value::Int(_)
+                | Value::Float(_)
+                | Value::Bool(_)
+                | Value::Str(_)
+                | Value::Unit
+                | Value::Tuple(_)
+                | Value::List(_)
+                | Value::Ctor(..)
+                | Value::Closure(_)
+                | Value::Builtin(_)
+                | Value::CtorFn(..)
+                | Value::Model(_)
+                | Value::Dist(_) => {}
+            }
+            assert_eq!(value.contains_float(), *want, "{label}");
+        }
+    }
+}
