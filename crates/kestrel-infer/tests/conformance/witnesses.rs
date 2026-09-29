@@ -330,6 +330,12 @@ fn every_witness_produces_its_code_first() {
 fn every_witness_names_its_culprit_or_its_subject() {
     let mut wrong = Vec::new();
     for witness in witnesses() {
+        assert!(
+            !witness.contains.is_empty(),
+            "{}: у свидетеля нет ни одной подстроки — проверка сообщения для него \
+             ничего не требует",
+            witness.code
+        );
         for needle in &witness.contains {
             assert!(
                 needle.chars().count() >= 3,
