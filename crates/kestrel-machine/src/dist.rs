@@ -244,8 +244,12 @@ impl<'p> Builtin<'p> {
         ok_param("Beta", "α", alpha)?;
         ok_param("Beta", "β", beta)?;
         require(
-            alpha > 0.0 && beta > 0.0,
-            format!("у `Beta` оба параметра должны быть положительными, а не {alpha} и {beta}"),
+            alpha > 0.0,
+            format!("у `Beta` параметр `α` должен быть положительным, а не {alpha}"),
+        )?;
+        require(
+            beta > 0.0,
+            format!("у `Beta` параметр `β` должен быть положительным, а не {beta}"),
         )?;
         Ok(Builtin::Beta(alpha, beta))
     }
@@ -254,8 +258,12 @@ impl<'p> Builtin<'p> {
         ok_param("Gamma", "k", shape)?;
         ok_param("Gamma", "rate", rate)?;
         require(
-            shape > 0.0 && rate > 0.0,
-            format!("у `Gamma` оба параметра должны быть положительными, а не {shape} и {rate}"),
+            shape > 0.0,
+            format!("у `Gamma` параметр `k` должен быть положительным, а не {shape}"),
+        )?;
+        require(
+            rate > 0.0,
+            format!("у `Gamma` параметр `rate` должен быть положительным, а не {rate}"),
         )?;
         Ok(Builtin::Gamma(shape, rate))
     }
