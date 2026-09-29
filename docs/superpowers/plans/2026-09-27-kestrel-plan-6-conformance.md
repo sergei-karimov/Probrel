@@ -1905,7 +1905,7 @@ fn expected(b: Behaviour, p: Plan) -> Expect {
             Plan::Forward => Expect::AnyNumber,
             _ => Expect::Code(NO_EVIDENCE),
         },
-        // A sampled nested inference yields an `Empirical`, and § 6 of the main
+        // A sampled nested inference yields an `Empirical`, and § 7.2 of the main
         // specification is explicit that an `Empirical` has no support — it has points,
         // whose weights came from sampling. `Enumerate` therefore cannot pass through
         // one: enumerating those weights would present Monte-Carlo noise as an exact
@@ -2147,7 +2147,7 @@ fn weighted_quantile(points: &[(Value<'_>, f64)], q: f64) -> f64 {
     sum + compensation
 }
 
-/// The total weight, which § 6 says is one — and which in floating point is one only
+/// The total weight, which § 7.2 says is one — and which in floating point is one only
 /// to within rounding.
 ///
 /// The weights are **stored as logarithms**, so even a producer that normalized them
@@ -2296,7 +2296,7 @@ fn weighted_quantile(points: &[(Value<'_>, f64)], q: f64) -> f64 {
 ```
 
 
-- [ ] **Шаг 4: Поправить § 6 основной спецификации**
+- [ ] **Шаг 4: Поправить § 7.2 основной спецификации**
 
 Спецификация говорила «веса нормируются при построении» — условие, которое потребитель проверить не может. Теперь там сказано, как нормирует каждый взвешенный запрос и почему.
 
@@ -3397,7 +3397,7 @@ git commit -m "test(mutants): the gate, and the four classes of survivor the pil
 
 - [ ] **Шаг 1: Увидеть пробел**
 
-Эту задачу нашла не клетка. В задаче 6 выжил мутант, удаляющий отрицание в сокращении `Forward` («наблюдения игнорируются, значит плотность не считается»), и вопрос «чем это сокращение вообще наблюдаемо?» имеет единственный ответ: только там, где `log_prob` обязан отказать. § 6 основной спецификации обещает такой отказ с самой v0.1 — `observe` непрерывного значения против выборочного распределения. Проверьте, что его нет.
+Эту задачу нашла не клетка. В задаче 6 выжил мутант, удаляющий отрицание в сокращении `Forward` («наблюдения игнорируются, значит плотность не считается»), и вопрос «чем это сокращение вообще наблюдаемо?» имеет единственный ответ: только там, где `log_prob` обязан отказать. § 7.2 основной спецификации обещает такой отказ с самой v0.1 — `observe` непрерывного значения против выборочного распределения. Проверьте, что его нет.
 
 ```bash
 cat > /tmp/observe-empirical.ksr <<'EOF'
@@ -3456,7 +3456,7 @@ cargo run -p kestrel-cli -- run /tmp/observe-empirical.ksr
     /// Whether a `Float` sits anywhere inside this value.
     ///
     /// Asked at `observe`: a distribution made of samples has no density, so observing
-    /// a continuous value against it is a question with no answer (§ 6). The search is
+    /// a continuous value against it is a question with no answer (§ 7.2). The search is
     /// recursive because a `Float` can hide inside a tuple, a constructor or a list —
     /// `observe(d, (0.5, 1))` is as continuous as `observe(d, 0.5)`.
     pub fn contains_float(&self) -> bool {
@@ -3553,13 +3553,13 @@ pub struct RuntimeError {
     }
 
     /// The log-density of an **observation**, or why this distribution cannot answer at
-    /// all (§ 6).
+    /// all (§ 7.2).
     ///
     /// A distribution of samples has no density: its points are atoms, and a continuous
     /// value almost never lands on one. Answering `-inf` would be arithmetically true and
     /// practically a trap — the model can never be satisfied, and what the user hears is
     /// «the posterior is undefined» (K0512) under a weighted strategy and *nothing at
-    /// all* under `Forward`, which ignores observations. § 6 has promised a dedicated
+    /// all* under `Forward`, which ignores observations. § 7.2 has promised a dedicated
     /// error since v0.1; it was never built, and no test asked for it through five plans.
     pub fn observe_log_prob(&self, value: &Value<'p>) -> Result<f64, BuildError> {
         if matches!(self, Dist::Empirical { .. }) && value.contains_float() {
@@ -3726,7 +3726,7 @@ pub struct RuntimeError {
             },
         ),
         w("K0510", "print(Beta(2.0, 3.0).quantile(0.5))\n"),
-        // Observing a continuous value against a distribution of samples. § 6 has
+        // Observing a continuous value against a distribution of samples. § 7.2 has
         // promised this error since v0.1 and nothing raised it until the conformance
         // frame asked for a witness — the code was added because this table demanded
         // one, which is the mechanism working as designed.
@@ -3966,7 +3966,7 @@ fn every_strategy_against_every_class_of_model() {
 ```
 
 
-- [ ] **Шаг 7: Поправить § 6 основной спецификации**
+- [ ] **Шаг 7: Поправить § 7.2 основной спецификации**
 
 Обещание стояло там с v0.1 и не было выполнено. Теперь там сказано, что именно выдаётся, почему проверка идёт до сокращения, и что пробел нашла конформная рамка — не клеткой, а требованием свидетеля на код, которого в регистре не оказалось.
 
@@ -4044,7 +4044,7 @@ git commit -m "feat(K0513): the error the specification promised in v0.1 and nob
 
 **Interfaces:**
 - Consumes: `support::run` задачи 2; список выживших мутантов задачи 6.
-- Produces: `no_negative_zero` в `dist.rs` — названная замена разбросанным `+ 0.0`; в § 6 спецификации — предел гарантии квантиля.
+- Produces: `no_negative_zero` в `dist.rs` — названная замена разбросанным `+ 0.0`; в § 4.11 спецификации — предел гарантии квантиля.
 
 - [ ] **Шаг 1: Прочитать, что сказал гейт**
 
@@ -4372,7 +4372,7 @@ fn quantiles() -> Vec<Point> {
         // § 4.9 допуск 10⁻¹², то есть реализация свой контракт держит — а клетка на краю
         // требовала бы точности, которой контракт не обещает.
         //
-        // Отсюда формулировка гарантии, которая теперь стоит и в § 6: квантиль точен
+        // Отсюда формулировка гарантии, которая теперь стоит и в § 4.11: квантиль точен
         // **строго внутри** ступени; на самом краю он может отдать соседнюю ступень,
         // потому что положение края известно не точнее, чем сама pmf. Мутанты сравнений
         // внутри поиска различимы только на краю — им место в базовом списке с этой
@@ -4785,7 +4785,7 @@ fn log_width(a: f64, b: f64) -> f64 {
 
 - [ ] **Шаг 5: Записать предел гарантии квантиля**
 
-Соблазн проверить край ступени велик: у `Binomial(10, ½)` все вероятности — двоичные дроби со знаменателем 1024, значит `F(k)` представима точно. Измерено: при `F(0)` и `F(1)` ответ совпадает с определением, при `F(2)` и `F(3)` — на ступень больше, потому что `prob(2)` даёт 0.04394531249999992 вместо 45/1024 (коэффициент идёт через `lgamma`). Погрешность 2·10⁻¹⁵ укладывается в объявленный допуск 10⁻¹², то есть контракт pmf соблюдён, а положение края известно не точнее её самой. Поэтому клетки на краю **нет**, а в § 6 есть формулировка предела.
+Соблазн проверить край ступени велик: у `Binomial(10, ½)` все вероятности — двоичные дроби со знаменателем 1024, значит `F(k)` представима точно. Измерено: при `F(0)` и `F(1)` ответ совпадает с определением, при `F(2)` и `F(3)` — на ступень больше, потому что `prob(2)` даёт 0.04394531249999992 вместо 45/1024 (коэффициент идёт через `lgamma`). Погрешность 2·10⁻¹⁵ укладывается в объявленный допуск 10⁻¹², то есть контракт pmf соблюдён, а положение края известно не точнее её самой. Поэтому клетки на краю **нет**, а в § 4.11 есть формулировка предела.
 
 **Edit:** `docs/superpowers/specs/2026-09-21-kestrel-core-v0.1-design.md`
 
@@ -4983,7 +4983,7 @@ crates/kestrel-machine/src/dist.rs:995:35: replace > with >= in Builtin<'p>::sam
 # не нашёл. Мутанты в вычислении моды, σ и ширины окна меняют, откуда начинается обход,
 # а не его результат: ответ остаётся тем же, меняется цена. Сравнения внутри обхода
 # различимы только **ровно на краю ступени**, а край известен не точнее самой pmf
-# (§ 6: `Binomial(10, ½).prob(2)` даёт 0.04394531249999992 вместо 45/1024, погрешность
+# (§ 4.11: `Binomial(10, ½).prob(2)` даёт 0.04394531249999992 вместо 45/1024, погрешность
 # 2·10⁻¹⁵ при допуске 10⁻¹²), поэтому клетка на краю закрепляла бы удачу.
 
 crates/kestrel-machine/src/dist.rs:436:38: replace + with * in count_quantile
@@ -5223,7 +5223,7 @@ jobs:
 - **Семантические утверждения спецификации.** «Предложение MH переиспользует значение безусловно», «`log Z` накапливается до нормализации», «адрес — структурный путь» — это свойства, которые не перечисляются механически. Их проверяют адресные тесты, и полноту там даёт ревью.
 - **Восстановление после ошибок в парсере и проверке типов.** У каждого кода есть свидетель, но сколько диагностик выдаётся на испорченной программе и какие у них спаны — не перечислено. В мутационный гейт эти два слоя не входят по той же причине: там много намеренно гибкого поведения, и список выживших мутантов перестал бы читаться.
 - **Полные тексты сообщений.** Клетка с отказом утверждает, что сообщение **называет виновника** — распределение и параметр. Формулировка целиком не фиксируется: тест, который держит текст дословно, ломается от исправления запятой и ничего при этом не охраняет.
-- **Край ступени у дискретного квантиля.** Гарантия — строго **внутри** ступени: там квантиль отдаёт её номер. Ровно на краю (`q = F(k)`) он может отдать соседнюю, и это не пробел, а предел, выведенный из контракта pmf: `Binomial(10, ½).prob(2)` даёт 0.04394531249999992 вместо точного 45/1024, погрешность 2·10⁻¹⁵ при объявленном допуске 10⁻¹². Положение края известно не точнее самой pmf, поэтому клетка на краю закрепляла бы удачу. § 6 спецификации теперь это говорит, а восемь мутантов сравнений внутри поиска лежат в базовом списке с этой причиной.
+- **Край ступени у дискретного квантиля.** Гарантия — строго **внутри** ступени: там квантиль отдаёт её номер. Ровно на краю (`q = F(k)`) он может отдать соседнюю, и это не пробел, а предел, выведенный из контракта pmf: `Binomial(10, ½).prob(2)` даёт 0.04394531249999992 вместо точного 45/1024, погрешность 2·10⁻¹⁵ при объявленном допуске 10⁻¹². Положение края известно не точнее самой pmf, поэтому клетка на краю закрепляла бы удачу. § 4.11 спецификации теперь это говорит, а восемь мутантов сравнений внутри поиска лежат в базовом списке с этой причиной.
 - **Производительность и память.** Пределы (`--fuel`, `--max-paths`, глубина) проверяются как *диагнозы*, а не как время или байты.
 
 ## Мутационный гейт

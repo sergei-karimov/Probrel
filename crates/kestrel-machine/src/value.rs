@@ -92,7 +92,7 @@ impl<'p> Value<'p> {
     /// Whether a `Float` sits anywhere inside this value.
     ///
     /// Asked at `observe`: a distribution made of samples has no density, so observing
-    /// a continuous value against it is a question with no answer (§ 6). The search is
+    /// a continuous value against it is a question with no answer (§ 7.2). The search is
     /// recursive because a `Float` can hide inside a tuple, a constructor or a list —
     /// `observe(d, (0.5, 1))` is as continuous as `observe(d, 0.5)`.
     pub fn contains_float(&self) -> bool {

@@ -244,7 +244,7 @@ fn expected(b: Behaviour, p: Plan) -> Expect {
             Plan::Forward => Expect::AnyNumber,
             _ => Expect::Code(NO_EVIDENCE),
         },
-        // A sampled nested inference yields an `Empirical`, and § 6 of the main
+        // A sampled nested inference yields an `Empirical`, and § 7.2 of the main
         // specification is explicit that an `Empirical` has no support — it has points,
         // whose weights came from sampling. `Enumerate` therefore cannot pass through
         // one: enumerating those weights would present Monte-Carlo noise as an exact

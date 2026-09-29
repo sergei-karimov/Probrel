@@ -1420,13 +1420,13 @@ impl<'p> Dist<'p> {
     }
 
     /// The log-density of an **observation**, or why this distribution cannot answer at
-    /// all (§ 6).
+    /// all (§ 7.2).
     ///
     /// A distribution of samples has no density: its points are atoms, and a continuous
     /// value almost never lands on one. Answering `-inf` would be arithmetically true and
     /// practically a trap — the model can never be satisfied, and what the user hears is
     /// «the posterior is undefined» (K0512) under a weighted strategy and *nothing at
-    /// all* under `Forward`, which ignores observations. § 6 has promised a dedicated
+    /// all* under `Forward`, which ignores observations. § 7.2 has promised a dedicated
     /// error since v0.1; it was never built, and no test asked for it through five plans.
     pub fn observe_log_prob(&self, value: &Value<'p>) -> Result<f64, BuildError> {
         if matches!(self, Dist::Empirical { .. }) && value.contains_float() {
@@ -1608,7 +1608,7 @@ fn compensated_sum(terms: impl Iterator<Item = f64>) -> f64 {
     sum + compensation
 }
 
-/// The total weight, which § 6 says is one — and which in floating point is one only
+/// The total weight, which § 7.2 says is one — and which in floating point is one only
 /// to within rounding.
 ///
 /// The weights are **stored as logarithms**, so even a producer that normalized them

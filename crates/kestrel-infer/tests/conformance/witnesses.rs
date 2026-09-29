@@ -294,7 +294,7 @@ fn witnesses() -> Vec<Witness> {
             // `Beta` is a `Dist::Builtin`, hence "встроенного" (§ `Dist::kind`).
             &["`quantile`", "встроенного"],
         ),
-        // Observing a continuous value against a distribution of samples. § 6 has
+        // Observing a continuous value against a distribution of samples. § 7.2 has
         // promised this error since v0.1 and nothing raised it until the conformance
         // frame asked for a witness — the code was added because this table demanded
         // one, which is the mechanism working as designed.
