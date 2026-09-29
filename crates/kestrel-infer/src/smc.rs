@@ -224,12 +224,16 @@ mod tests {
     /// is one of the six mutants this test exists to kill.
     #[test]
     fn the_resampling_decision_over_every_small_particle_count() {
+        // Counted, not assumed: a scenario deleted from the loop below would leave every
+        // remaining assertion green, and only this count would notice it is gone.
+        let mut cells = 0usize;
         for n in 1..=8usize {
             let equal = vec![-(n as f64).ln(); n];
             assert!(
                 !should_resample(&equal, true),
                 "n = {n}: равные веса дают ESS = n, перевыбирать нечего"
             );
+            cells += 1;
 
             // One particle holds everything: ESS = 1, so resampling is due as soon as
             // half of the particles is more than one — that is, from three onwards.
@@ -240,6 +244,7 @@ mod tests {
                 n > 2,
                 "n = {n}: ESS = 1 против половины от {n}"
             );
+            cells += 1;
 
             // Two particles split it: ESS = 2, and the decision turns over at n = 5,
             // where half of five is 2.5.
@@ -252,6 +257,7 @@ mod tests {
                     n > 4,
                     "n = {n}: ESS = 2 против половины от {n}"
                 );
+                cells += 1;
             }
 
             // Nothing is running any more, so the weights no longer matter: the step
@@ -262,7 +268,17 @@ mod tests {
                 !should_resample(&collapsed, false),
                 "n = {n}: все частицы закончили — перевыборка ничего не меняет"
             );
+            cells += 1;
         }
+        // Eight values of n, four scenarios each, minus the "two particles split it"
+        // scenario at n = 1 (there is no second particle to split anything with): 8×4 − 1.
+        // A count below 31 means a scenario disappeared from the loop above, not that the
+        // number itself simply moved.
+        assert_eq!(
+            cells, 31,
+            "таблица проверила {cells} клеток вместо 31 — какой-то сценарий пропал из \
+             цикла, а не просто число стало другим"
+        );
     }
 
     /// The driver's uniform really varies. Replacing the whole function with `0.0`
