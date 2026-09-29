@@ -310,6 +310,18 @@ fn lerp(a: f64, b: f64, t: f64) -> f64 {
 
 /// `ln(b − a)` for a range whose width may overflow: halving both ends keeps the
 /// subtraction finite and adds back `ln 2`.
+/// Убирает минус у нуля, ни на что другое не влияя: `-0.0 + 0.0 == 0.0`.
+///
+/// Нужна там, где значение получается **отрицанием** и может оказаться нулём. Логарифм
+/// плотности `Uniform(0, 1)` равен `−ln 1`, то есть `-0.0`; квантиль `Exponential` в нуле
+/// — `−ln(1)/λ`, тоже `-0.0`. Арифметически это верно, а в отчёте о убытке неотличимо от
+/// ошибки знака: находка 3 § 2 дизайна плана 6 была именно такой, и конформная рамка
+/// нашла тот же класс ещё в двух местах — у `Uniform` и у `UniformInt` шириной в одну
+/// точку. Сравнение с допуском таких находок не видит, потому что `-0.0 == 0.0`.
+fn no_negative_zero(x: f64) -> f64 {
+    x + 0.0
+}
+
 fn log_width(a: f64, b: f64) -> f64 {
     let width = b - a;
     if width.is_finite() {
@@ -862,7 +874,9 @@ impl<'p> Builtin<'p> {
             Builtin::UniformInt(lo, hi) => match v {
                 // The span is computed in i128: `UniformInt(i64::MIN, i64::MAX)`
                 // is a valid distribution whose width overflows i64.
-                Value::Int(k) if k >= lo && k <= hi => -((int_span(*lo, *hi) as f64).ln()),
+                Value::Int(k) if k >= lo && k <= hi => {
+                    no_negative_zero(-((int_span(*lo, *hi) as f64).ln()))
+                }
                 _ => f64::NEG_INFINITY,
             },
             Builtin::Binomial(n, p) => match v {
@@ -895,7 +909,7 @@ impl<'p> Builtin<'p> {
             Builtin::Uniform(a, b) => {
                 let x = numeric(v);
                 if x >= *a && x <= *b {
-                    -log_width(*a, *b)
+                    no_negative_zero(-log_width(*a, *b))
                 } else {
                     f64::NEG_INFINITY
                 }
@@ -1047,7 +1061,7 @@ impl<'p> Builtin<'p> {
                     .collect(),
             ),
             Builtin::UniformInt(lo, hi) => {
-                let log_p = -((int_span(*lo, *hi) as f64).ln());
+                let log_p = no_negative_zero(-((int_span(*lo, *hi) as f64).ln()));
                 Some((*lo..=*hi).map(|k| (Value::Int(k), log_p)).collect())
             }
             Builtin::Binomial(n, _) => Some(
@@ -1212,7 +1226,7 @@ impl<'p> Builtin<'p> {
                     // `-ln(1)/rate`, which is negative zero, and a loss printed as
                     // `-0.0` sends its reader looking for a sign error that is not
                     // there. Every other value is unchanged — adding zero is exact.
-                    -(1.0 - q).ln() / rate + 0.0
+                    no_negative_zero(-(1.0 - q).ln() / rate)
                 }
             }
             Builtin::Beta(..) | Builtin::Gamma(..) => return None,
