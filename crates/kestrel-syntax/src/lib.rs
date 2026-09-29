@@ -1,3 +1,5 @@
+#[macro_use]
+mod codes_macro;
 pub mod ast;
 mod diagnostic;
 mod lexer;

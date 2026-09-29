@@ -5,13 +5,23 @@ use crate::Span;
 /// Stable error codes (spec § 8). Syntax errors use K00xx; the type checker's
 /// codes (K01xx–K04xx) live in `kestrel-types`.
 pub mod codes {
-    pub const UNEXPECTED_CHAR: &str = "K0001";
-    pub const UNTERMINATED_COMMENT: &str = "K0002";
-    pub const INT_OVERFLOW: &str = "K0003";
-    pub const BAD_ESCAPE: &str = "K0004";
-    pub const EXPECTED: &str = "K0010";
-    pub const ONE_TUPLE: &str = "K0011";
-    pub const TOO_DEEP: &str = "K0012";
+    crate::codes! {
+        /// A character that starts no token.
+        UNEXPECTED_CHAR = "K0001";
+        /// A block comment that the file ends inside of.
+        UNTERMINATED_COMMENT = "K0002";
+        /// An integer literal too large for `Int`.
+        INT_OVERFLOW = "K0003";
+        /// An escape sequence a string literal does not define.
+        BAD_ESCAPE = "K0004";
+        /// Something else was expected here; the message says what.
+        EXPECTED = "K0010";
+        /// `(e)` with one element is not a tuple, and writing it as one is a mistake
+        /// worth naming rather than silently reading as a parenthesised expression.
+        ONE_TUPLE = "K0011";
+        /// The program nests deeper than the parser's bound.
+        TOO_DEEP = "K0012";
+    }
 }
 
 /// Errors make a check fail; warnings are reported but do not (spec § 8).
