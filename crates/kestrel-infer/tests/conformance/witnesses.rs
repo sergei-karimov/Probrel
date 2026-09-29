@@ -11,52 +11,95 @@
 //! **test** that compares the witness table against the registry. That is weaker than
 //! a compile error and stronger than a convention, and the difference is worth
 //! knowing.
+//!
+//! Two more things a witness has to earn, not just its code:
+//!
+//! - **its code first.** A program that raises the right code *and* a spurious one
+//!   ahead of it is not a witness for the right code — it is a witness for whichever
+//!   diagnostic the pipeline reports first. So the check is `codes.first()`, not
+//!   `codes.contains`; a witness whose diagnostics legitimately cascade would need a
+//!   declared list compared whole, not a relaxed `contains` — none of the 32 below
+//!   needed that, checked by dumping every diagnostic of every witness once while
+//!   writing this file;
+//! - **the message names something.** Where the message quotes a culprit — a name, a
+//!   type, a count, a distribution — `contains` holds that culprit, read off the
+//!   *program* (what identifier it used, what counts its call/definition imply), never
+//!   copied from the message text itself. Where the message is the same words
+//!   regardless of the program (an unterminated comment, a one-element tuple, a
+//!   step limit), `contains` holds a subject word instead — not "message is
+//!   non-empty", because a message rewritten to a different topic still has to fail
+//!   this. Every needle is at least three characters and, where the source writes the
+//!   name in backticks, includes them — a bare `"a"` would be satisfied by the letter
+//!   inside `` `Gamma` `` (task 3 already paid for that lesson once).
 
 use kestrel_infer::{Limits, run_program};
 
-/// The first stage that produced a diagnostic, and the codes it produced.
-fn diagnose(src: &str, limits: &Limits) -> Vec<&'static str> {
+/// The first stage that produced a diagnostic, and every code and message it gave, in
+/// order. Only the first pair is what a witness is judged by; the rest is context for
+/// a failure message, and the eventual home of a witness whose stage legitimately
+/// cascades.
+fn diagnose(src: &str, limits: &Limits) -> Vec<(&'static str, String)> {
     let parsed = kestrel_syntax::parse(src);
     if !parsed.diagnostics.is_empty() {
-        return parsed.diagnostics.iter().map(|d| d.code).collect();
+        return parsed
+            .diagnostics
+            .iter()
+            .map(|d| (d.code, d.message.clone()))
+            .collect();
     }
     let checked = kestrel_types::check(&parsed.program);
     if !checked.diagnostics.is_empty() {
-        return checked.diagnostics.iter().map(|d| d.code).collect();
+        return checked
+            .diagnostics
+            .iter()
+            .map(|d| (d.code, d.message.clone()))
+            .collect();
     }
     let program = kestrel_core::lower(&checked.hir.expect("no diagnostics, so HIR exists"));
     let mut out = Vec::new();
     match run_program(&program, &mut out, limits, 0) {
         Ok(()) => Vec::new(),
-        Err(e) => vec![e.code],
+        Err(e) => vec![(e.code, e.message)],
     }
 }
 
-/// How a code is produced: a program, and the limits it needs.
+/// How a code is produced: a program, the limits it needs, and the substrings its
+/// message is required to contain — the culprit the message names, or the subject
+/// word that stands in for one when the message is static (see the file docs).
 struct Witness {
     code: &'static str,
     src: String,
     limits: Limits,
+    contains: Vec<&'static str>,
 }
 
-fn w(code: &'static str, src: impl Into<String>) -> Witness {
+fn w(code: &'static str, src: impl Into<String>, contains: &[&'static str]) -> Witness {
     Witness {
         code,
         src: src.into(),
         limits: Limits::default(),
+        contains: contains.to_vec(),
     }
 }
 
-fn w_limits(code: &'static str, src: impl Into<String>, limits: Limits) -> Witness {
+fn w_limits(
+    code: &'static str,
+    src: impl Into<String>,
+    limits: Limits,
+    contains: &[&'static str],
+) -> Witness {
     Witness {
         code,
         src: src.into(),
         limits,
+        contains: contains.to_vec(),
     }
 }
 
 /// Codes with no witness here, each with the reason. A reason is not an excuse: it
-/// says where the code *is* covered, or why it cannot be reached from a program.
+/// says where the code *is* covered, or why it cannot be reached from a program. A
+/// recorded gap has no `contains` for the same reason it has no program: there is no
+/// message to check.
 const GAPS: &[(&str, &str)] = &[(
     "K0505",
     "«вероятностная конструкция без драйвера вывода» недостижима из программы: \
@@ -68,22 +111,67 @@ fn witnesses() -> Vec<Witness> {
     let deep = format!("let x = 1{}\n", " + 1".repeat(50_000));
     vec![
         // --- Syntax, K00xx ---
-        w("K0001", "let x = §\n"),
-        w("K0002", "/* не закрыт\nlet x = 1\n"),
-        w("K0003", "let x = 99999999999999999999999\n"),
-        w("K0004", "let s = \"\\q\"\n"),
-        w("K0010", "let x =\n"),
-        w("K0011", "let x = (1,)\n"),
-        w("K0012", deep),
+        w("K0001", "let x = §\n", &["`§`"]),
+        w(
+            "K0002",
+            "/* не закрыт\nlet x = 1\n",
+            // Static message (`lexer.rs`): fixed text, no program content quoted.
+            &["комментарий"],
+        ),
+        w(
+            "K0003",
+            "let x = 99999999999999999999999\n",
+            &["`99999999999999999999999`"],
+        ),
+        w(
+            "K0004",
+            "let s = \"\\q\"\n",
+            // Static message: it lists the escapes that *are* valid, never the one
+            // the program wrote (`\q` never appears in the text).
+            &["escape-последовательность"],
+        ),
+        w(
+            "K0010",
+            "let x =\n",
+            // Dynamic: "выражение" is what this call site expects, "конец файла" is
+            // `TokenKind::Eof::describe()` — both follow from the program's shape.
+            &["выражение", "конец файла"],
+        ),
+        w(
+            "K0011",
+            "let x = (1,)\n",
+            // Static message (`expr.rs`): fixed text regardless of the element.
+            &["кортеж"],
+        ),
+        w(
+            "K0012",
+            deep,
+            // Static message: names the fixed nesting bound, not this program's depth.
+            &["вложенность"],
+        ),
         // --- Checking, K01xx–K04xx ---
-        w("K0101", "print(nope)\n"),
+        w("K0101", "print(nope)\n", &["`nope`"]),
         w(
             "K0102",
             "fn f() -> Int {\n    1\n}\nfn f() -> Int {\n    2\n}\nprint(1)\n",
+            &["`f`"],
         ),
-        w("K0103", "fn f(x: Nope) -> Int {\n    1\n}\nprint(1)\n"),
-        w("K0104", "fn f(x: List) -> Int {\n    1\n}\nprint(1)\n"),
-        w("K0105", "let a = 1\nfn f() -> Int {\n    a\n}\nprint(1)\n"),
+        w(
+            "K0103",
+            "fn f(x: Nope) -> Int {\n    1\n}\nprint(1)\n",
+            &["`Nope`"],
+        ),
+        w(
+            "K0104",
+            "fn f(x: List) -> Int {\n    1\n}\nprint(1)\n",
+            // `List` takes 1 argument; the program gives it none.
+            &["`List`", "передано 0"],
+        ),
+        w(
+            "K0105",
+            "let a = 1\nfn f() -> Int {\n    a\n}\nprint(1)\n",
+            &["`a`"],
+        ),
         // A model or an effect used as a value — *not* an enum constructor, which is
         // a perfectly good function value. The first version of this witness assumed
         // otherwise and produced no diagnostic at all, which is how the table earns
@@ -91,28 +179,78 @@ fn witnesses() -> Vec<Witness> {
         w(
             "K0106",
             "model m() -> Int {\n    1\n}\nlet x = m\nprint(1)\n",
+            &["модель `m`"],
         ),
-        w("K0201", "let x: Int = true\nprint(1)\n"),
-        w("K0202", "fn f(a: Int) -> Int {\n    a\n}\nprint(f(1, 2))\n"),
-        w("K0203", "let x = 1\nprint(x(2))\n"),
-        w("K0204", "let f = |x| x(x)\nprint(1)\n"),
-        w("K0205", "print(Bernoulli(0.3).mean)\n"),
-        w("K0301", "print(sample(Bernoulli(0.5)))\n"),
+        w(
+            "K0201",
+            "let x: Int = true\nprint(1)\n",
+            &["`Int`", "`Bool`"],
+        ),
+        w(
+            "K0202",
+            "fn f(a: Int) -> Int {\n    a\n}\nprint(f(1, 2))\n",
+            // `f` takes 1 argument (from its definition); the call passes 2.
+            &["ожидалось 1", "передано 2"],
+        ),
+        w(
+            "K0203",
+            "let x = 1\nprint(x(2))\n",
+            // `x` is `Int` (from the literal `1`), and that is what gets called.
+            &["`Int`"],
+        ),
+        w(
+            "K0204",
+            "let f = |x| x(x)\nprint(1)\n",
+            // Static in spirit: the type variables named in the message are fresh
+            // internal names, not anything the program wrote, so the check names the
+            // shape of the failure instead of pinning names an allocator assigns.
+            &["бесконечный"],
+        ),
+        w(
+            "K0205",
+            "print(Bernoulli(0.3).mean)\n",
+            // `mean` needs `Dist<N: Num>`; `Bernoulli` builds a `Dist<Bool>`, and
+            // `Bool` is not `Num` — the culprit type follows from that signature.
+            &["`Bool`"],
+        ),
+        w("K0301", "print(sample(Bernoulli(0.5)))\n", &["`sample`"]),
         w(
             "K0401",
             "enum E { A, B }\nlet x = match A {\n    A => 1\n}\nprint(x)\n",
+            // The match covers `A`; `B` is the enum's only other variant.
+            &["`B`"],
         ),
         w(
             "K0402",
             "enum E { A, B }\nlet x = match A {\n    A => 1\n    A => 2\n    B => 3\n}\nprint(x)\n",
+            // Static message (`exhaustive.rs`): fixed text, no arm is named.
+            &["ветка"],
         ),
-        w("K0403", "enum E { A, B }\nlet A = A\nprint(1)\n"),
+        w(
+            "K0403",
+            "enum E { A, B }\nlet A = A\nprint(1)\n",
+            // Same exhaustiveness check as K0401, over the pattern's type: `B` is the
+            // variant the irrefutable `let` does not cover.
+            &["`B`"],
+        ),
         // --- Runtime, K05xx ---
-        w("K0501", "print(1 / 0)\n"),
-        w("K0502", "let xs: List<Int> = []\nprint(head(xs))\n"),
+        w(
+            "K0501",
+            "print(1 / 0)\n",
+            // One of three fixed strings, picked by which arithmetic op failed; `/`
+            // with a zero divisor selects "деление на ноль".
+            &["деление"],
+        ),
+        w(
+            "K0502",
+            "let xs: List<Int> = []\nprint(head(xs))\n",
+            &["`head`"],
+        ),
         w(
             "K0503",
             "let a = Normal(0.0, 1.0)\nlet b = Normal(0.0, 1.0)\nprint(a == b)\n",
+            // Static message: fixed text, no type is named.
+            &["сравнивать"],
         ),
         w_limits(
             "K0504",
@@ -121,13 +259,24 @@ fn witnesses() -> Vec<Witness> {
                 fuel: 100,
                 ..Limits::default()
             },
+            // Static message: names the exhausted limit, not a step count.
+            &["лимит шагов"],
         ),
-        w("K0506", "print(Normal(0.0, -1.0).mean)\n"),
+        w(
+            "K0506",
+            "print(Normal(0.0, -1.0).mean)\n",
+            &["`Normal`", "`σ`"],
+        ),
         w(
             "K0507",
             "model m() -> Int {\n    sample(Poisson(2.0))\n}\nlet d = infer(Enumerate, m())\nprint(d.mean)\n",
+            &["`Enumerate`", "`Poisson`"],
         ),
-        w("K0508", "print(len(Binomial(100000000, 0.5).table))\n"),
+        w(
+            "K0508",
+            "print(len(Binomial(100000000, 0.5).table))\n",
+            &["`table`", "`Binomial`"],
+        ),
         w_limits(
             "K0509",
             "model inner() -> Int {\n    sample(UniformInt(1, 2))\n}\nmodel outer(depth: Int) -> Int {\n    if depth == 0 {\n        sample(UniformInt(1, 2))\n    } else {\n        sample(infer(Forward(1), outer(depth - 1)))\n    }\n}\nlet d = infer(Forward(1), outer(5))\nprint(d.mean)\n",
@@ -135,32 +284,77 @@ fn witnesses() -> Vec<Witness> {
                 max_depth: 2,
                 ..Limits::default()
             },
+            // `max_depth` is this witness's own limit, not a value read off the
+            // program's structure — declared here, not guessed from the output.
+            &["глубже 2 уровней"],
         ),
-        w("K0510", "print(Beta(2.0, 3.0).quantile(0.5))\n"),
+        w(
+            "K0510",
+            "print(Beta(2.0, 3.0).quantile(0.5))\n",
+            // `Beta` is a `Dist::Builtin`, hence "встроенного" (§ `Dist::kind`).
+            &["`quantile`", "встроенного"],
+        ),
         w(
             "K0512",
             "model m() -> Int {\n    let x = sample(UniformInt(1, 2))\n    condition(false)\n    x\n}\nlet d = infer(Importance(10), m())\nprint(d.mean)\n",
+            // `Importance(10)` is 10 executions, named in the message.
+            &["`Importance`", "10 выполнениях"],
         ),
     ]
 }
 
 #[test]
-fn every_witness_produces_its_code() {
+fn every_witness_produces_its_code_first() {
     let mut wrong = Vec::new();
     for witness in witnesses() {
-        let codes = diagnose(&witness.src, &witness.limits);
-        if !codes.contains(&witness.code) {
+        let diags = diagnose(&witness.src, &witness.limits);
+        let first = diags.first().map(|(c, _)| *c);
+        if first != Some(witness.code) {
             wrong.push(format!(
-                "{}: получено {:?}\n    программа: {}",
+                "{}: первая диагностика {:?} (все коды: {:?})\n    программа: {}",
                 witness.code,
-                codes,
+                first,
+                diags.iter().map(|(c, _)| c).collect::<Vec<_>>(),
                 witness.src.replace('\n', " ⏎ ")
             ));
         }
     }
     assert!(
         wrong.is_empty(),
-        "свидетели, не дающие своего кода:\n{}",
+        "свидетели, чья первая диагностика — не их код:\n{}",
+        wrong.join("\n")
+    );
+}
+
+#[test]
+fn every_witness_names_its_culprit_or_its_subject() {
+    let mut wrong = Vec::new();
+    for witness in witnesses() {
+        for needle in &witness.contains {
+            assert!(
+                needle.chars().count() >= 3,
+                "{}: подстрока {needle:?} короче трёх символов — она проверила бы \
+                 не то, что задумано",
+                witness.code
+            );
+        }
+        let diags = diagnose(&witness.src, &witness.limits);
+        let Some((_, message)) = diags.first() else {
+            wrong.push(format!("{}: свидетель не дал диагностики", witness.code));
+            continue;
+        };
+        for needle in &witness.contains {
+            if !message.contains(needle) {
+                wrong.push(format!(
+                    "{}: сообщение не содержит {needle:?}: {message:?}",
+                    witness.code
+                ));
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "свидетели, чьё сообщение не называет виновника/предмет:\n{}",
         wrong.join("\n")
     );
 }
