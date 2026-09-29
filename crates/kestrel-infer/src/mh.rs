@@ -251,3 +251,153 @@ fn pick(rng: &mut ChaCha20Rng, n: usize) -> usize {
 fn unit(rng: &mut ChaCha20Rng) -> f64 {
     (rng.next_u64() >> 11) as f64 * (1.0 / (1u64 << 53) as f64)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kestrel_core::ir::Tag;
+    use std::rc::Rc;
+
+    fn points(values: Vec<Value<'static>>) -> Vec<(Value<'static>, f64)> {
+        let log_w = -(values.len() as f64).ln();
+        values.into_iter().map(|v| (v, log_w)).collect()
+    }
+
+    /// A chain of numbers is summarized by the numeric kernel, whatever kind of number
+    /// it holds — and the chain has to be one where the two branches *disagree*.
+    ///
+    /// The first version of this test used a chain that cycled through eleven values:
+    /// both branches answered 64, so deleting the `Int` arm changed nothing and the
+    /// mutant survived a test written to kill it. A ramp of distinct values separates
+    /// them properly: the numeric kernel sees a slowly drifting series and answers about
+    /// 3.1, while the frequency branch, which can pin nothing when every value occurs
+    /// once, answers 64.
+    ///
+    /// `Bool` has no such chain, and that is a fact about the mathematics rather than a
+    /// gap: a two-valued chain's frequency branch measures the autocorrelation of one
+    /// value's indicator, which *is* the chain, and the other's indicator is its
+    /// complement with the same autocorrelation. Measured on four block patterns, the
+    /// two branches agree to the last bit. Deleting the `Bool` arm is therefore an
+    /// equivalent mutant, and it is recorded in the mutation baseline with this reason
+    /// instead of being chased with a test that cannot exist.
+    #[test]
+    fn a_chain_of_numbers_goes_through_the_numeric_kernel() {
+        let ramp: Vec<i64> = (0..64).collect();
+        let as_values = points(ramp.iter().map(|k| Value::Int(*k)).collect());
+        let series: Vec<f64> = ramp.iter().map(|k| *k as f64).collect();
+        let numeric = chain_ess(&series);
+        assert_eq!(chain_ess_of(&as_values), numeric, "цепочка `Int`");
+
+        let floats: Vec<f64> = (0..64).map(|i| i as f64 * 0.25).collect();
+        let as_values = points(floats.iter().map(|x| Value::Float(*x)).collect());
+        assert_eq!(
+            chain_ess_of(&as_values),
+            chain_ess(&floats),
+            "цепочка `Float`"
+        );
+
+        // The separation the test rests on: a frequency branch fed the same chain would
+        // answer the length of the chain, so the equality above really does say which
+        // branch ran.
+        assert!(
+            numeric < 4.0 && numeric > 3.0,
+            "плавно дрейфующая цепочка обязана дать ESS около трёх, а не {numeric}"
+        );
+    }
+
+    /// A chain of enum values has no numbers in it, so the frequencies answer: the
+    /// effective size of the **worst-pinned** value above the threshold. The expectation
+    /// is that definition, restated in the test — indicator series built by hand, the
+    /// numeric kernel applied to each, the minimum taken — not a number copied from a
+    /// run.
+    ///
+    /// The layout matters. The most frequent value sits on every even position, so its
+    /// own indicator alternates and its effective size is the whole chain, 64; the
+    /// answer must be the 8.83 of the value that occupies one half. A chain where the
+    /// most frequent value were also the worst-pinned one would let the threshold
+    /// mutants through: with the threshold raised past every count, the implementation
+    /// falls back to the most frequent value alone, and only a layout like this one can
+    /// tell that apart.
+    ///
+    /// This path had **no test at all** before the mutation pilot — while the project's
+    /// own example in the README returns an `enum` and asks for `ess`, and a mutant that
+    /// turned `i < n && …` into `i < n || …` reads one past the end of the chain.
+    #[test]
+    fn a_chain_of_enum_values_is_summarized_by_the_worst_pinned_value() {
+        let tag = |variant: u32| {
+            Value::Ctor(
+                Tag {
+                    enum_id: 0,
+                    variant,
+                },
+                Rc::from(vec![]),
+            )
+        };
+        let chain: Vec<Value<'static>> = (0..64)
+            .map(|i| {
+                if i % 2 == 0 {
+                    tag(0)
+                } else if i < 32 {
+                    tag(1)
+                } else {
+                    tag(2)
+                }
+            })
+            .collect();
+
+        let ess_of = |variant: u32| {
+            let t = tag(variant);
+            let indicators: Vec<f64> = chain
+                .iter()
+                .map(|v| f64::from(values_equal(v, &t) == Some(true)))
+                .collect();
+            chain_ess(&indicators)
+        };
+        let worst = (0..3).map(ess_of).fold(f64::INFINITY, f64::min);
+
+        assert_eq!(chain_ess_of(&points(chain.clone())), worst);
+        // The most frequent value is not the answer, and that is what the cell sees.
+        assert_eq!(
+            ess_of(0),
+            64.0,
+            "самое частое значение чередуется — его ESS полный"
+        );
+        assert!(
+            worst < 9.0,
+            "ответ обязан быть у хуже всех закреплённого: {worst}"
+        );
+
+        // The same layout past a hundred states, where the threshold stops being one.
+        // Below a hundred every count clears a threshold of one, so the comparison that
+        // detects a run of equal values is unobservable: a mutant that never sees two
+        // states as equal treats each state as its own run, and the set of *values* it
+        // then measures is the same. Past a hundred the threshold is two, that mutant
+        // finds nothing above it, and only then does the run detection become visible.
+        let long: Vec<Value<'static>> = (0..128)
+            .map(|i| {
+                if i % 2 == 0 {
+                    tag(0)
+                } else if i < 64 {
+                    tag(1)
+                } else {
+                    tag(2)
+                }
+            })
+            .collect();
+        let ess_long = |variant: u32| {
+            let t = tag(variant);
+            let indicators: Vec<f64> = long
+                .iter()
+                .map(|v| f64::from(values_equal(v, &t) == Some(true)))
+                .collect();
+            chain_ess(&indicators)
+        };
+        let worst_long = (0..3).map(ess_long).fold(f64::INFINITY, f64::min);
+        assert_eq!(chain_ess_of(&points(long.clone())), worst_long);
+        assert!(
+            worst_long < ess_long(0),
+            "и здесь ответ не у самого частого: {worst_long} против {}",
+            ess_long(0)
+        );
+    }
+}

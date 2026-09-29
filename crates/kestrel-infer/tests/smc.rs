@@ -281,6 +281,49 @@ print(d.mean)
     );
 }
 
+/// The message names **which** barrier killed the particles, and the number is the
+/// barrier's own: two observations then an impossible condition is the third step.
+///
+/// The counter behind that number is used nowhere else, so mutating `step += 1` into
+/// `step *= 1` left the whole suite green while every such message said "step 0". Two
+/// programs differing only in how many observations precede the fatal one pin the
+/// counter down: a constant cannot satisfy both.
+#[test]
+fn the_message_names_the_step_at_which_the_particles_died() {
+    let one_barrier_before = err("\
+model m() -> Int {
+    let x = sample(UniformInt(1, 2))
+    observe(Bernoulli(0.5), true)
+    condition(false)
+    x
+}
+let d = infer(SMC(8), m())
+print(d.mean)
+");
+    assert!(
+        one_barrier_before.message.contains("на шаге 2"),
+        "{}",
+        one_barrier_before.message
+    );
+
+    let two_barriers_before = err("\
+model m() -> Int {
+    let x = sample(UniformInt(1, 2))
+    observe(Bernoulli(0.5), true)
+    observe(Bernoulli(0.5), true)
+    condition(false)
+    x
+}
+let d = infer(SMC(8), m())
+print(d.mean)
+");
+    assert!(
+        two_barriers_before.message.contains("на шаге 3"),
+        "{}",
+        two_barriers_before.message
+    );
+}
+
 /// The same seed reproduces the run; another seed moves the answer but not far.
 ///
 /// The bound is derived, not chosen: the filter runs at `SMC(500)`, the count the

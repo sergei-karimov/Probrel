@@ -274,6 +274,78 @@ print(d.mean)
     close(values[0], 7.0, 1e-12, "mean of two dice");
 }
 
+/// The path budget at its exact edge, from both sides: thirty-six paths fit a budget of
+/// thirty-six, and a budget of thirty-five refuses — naming how many values it could not
+/// take and how much room was left.
+///
+/// A limit is a boundary, and a boundary needs a cell on it and a cell past it (§ 3.4 of
+/// the plan-6 design). Without them three mutants of this comparison survived the suite:
+/// `>` into `>=`, `>` into `==`, and the sum `done + stack` into a product. The message's
+/// numbers are asserted for the same reason: the product mutant still fails, but with the
+/// *other* error, and only the text tells them apart.
+#[test]
+fn the_path_budget_is_exact_at_its_edge() {
+    let src = "\
+model dice() -> Int {
+    let a = sample(UniformInt(1, 6))
+    let b = sample(UniformInt(1, 6))
+    a + b
+}
+let d = infer(Enumerate, dice())
+print(d.mean)
+";
+    let exactly_enough = Limits {
+        max_paths: 36,
+        ..Limits::default()
+    };
+    let (text, error) = run_with(src, &exactly_enough, 0);
+    assert!(
+        error.is_none(),
+        "тридцать шесть путей обязаны уместиться в бюджет тридцати шести: {error:?}"
+    );
+    close(numbers(&text)[0], 7.0, 1e-12, "mean of two dice");
+
+    let one_short = Limits {
+        max_paths: 35,
+        ..Limits::default()
+    };
+    let (_, error) = run_with(src, &one_short, 0);
+    let error = error.expect("тридцать пять путей не хватает");
+    assert_eq!(error.code, codes::TOO_MANY_PATHS);
+    assert!(
+        error.message.contains("из 6 значений") && error.message.contains("осталось 5 путей"),
+        "сообщение обязано называть и носитель, и остаток бюджета: {}",
+        error.message
+    );
+}
+
+/// Every place that prunes a branch counts it. There are three — a support value of zero
+/// probability, an impossible observation, and a failed condition — and the count in the
+/// K0512 message is the only thing that reads them. A test that exercises one site leaves
+/// the counters at the other two mutable: both `pruned += 1` there could become `*=` and
+/// the suite stayed green.
+#[test]
+fn pruning_at_a_sample_and_at_an_observation_is_counted() {
+    // `Bernoulli(0.0)` has `true` in its support with probability zero — pruned at the
+    // sample. The surviving branch then meets an observation of that same impossible
+    // `true` — pruned at the observation. Two branches died, at two different sites.
+    let error = err("\
+model m() -> Int {
+    let b = sample(Bernoulli(0.0))
+    observe(Bernoulli(0.0), true)
+    0
+}
+let d = infer(Enumerate, m())
+print(d.mean)
+");
+    assert_eq!(error.code, codes::ZERO_LIKELIHOOD);
+    assert!(
+        error.message.contains("2 отброшено"),
+        "обе отсечённые ветви обязаны попасть в счёт: {}",
+        error.message
+    );
+}
+
 /// A posterior that conditions everything away does not exist, and that is
 /// K0512 — not a failure of the program's own arithmetic.
 #[test]

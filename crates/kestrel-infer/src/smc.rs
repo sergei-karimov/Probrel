@@ -117,8 +117,7 @@ impl<'p> Driver<'p, '_, '_> {
             // Systematic resampling, once the weights have collapsed onto too few
             // particles. One uniform for the whole operation, not `n`: cheaper, and
             // with lower variance than drawing each index on its own.
-            let ess = 1.0 / log_w.iter().map(|w| (2.0 * w).exp()).sum::<f64>();
-            if ess < n as f64 / 2.0 && particles.iter().any(|p| !p.is_done()) {
+            if should_resample(&log_w, particles.iter().any(|p| !p.is_done())) {
                 resample(&mut particles, &mut log_w, &mut rng);
             }
         }
@@ -192,6 +191,21 @@ fn systematic_indices(log_w: &[f64], u: f64) -> Vec<usize> {
     chosen
 }
 
+/// Whether the weights have collapsed onto too few particles to go on without
+/// resampling: the effective sample size has fallen below half of them, and something is
+/// still running.
+///
+/// This decision used to be two lines inside the loop, where nothing could reach it. The
+/// mutation pilot of plan 6 made the case for naming it: six mutants of those two lines
+/// survived the whole suite — the comparison `<` turned into `<=`, the half turned into a
+/// double, the `&&` turned into `||` — because no test could see the decision, only its
+/// statistical consequences. A decision worth making is worth naming.
+fn should_resample(log_w: &[f64], any_running: bool) -> bool {
+    let n = log_w.len();
+    let ess = 1.0 / log_w.iter().map(|w| (2.0 * w).exp()).sum::<f64>();
+    ess < n as f64 / 2.0 && any_running
+}
+
 fn unit(rng: &mut ChaCha20Rng) -> f64 {
     (rng.next_u64() >> 11) as f64 * (1.0 / (1u64 << 53) as f64)
 }
@@ -199,6 +213,74 @@ fn unit(rng: &mut ChaCha20Rng) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The resampling decision, over every particle count from one to eight and three
+    /// shapes of weight: equal, collapsed onto one particle, and split evenly between
+    /// two. The domain is small enough to enumerate, so the test does not sample it.
+    ///
+    /// The table's boundary is the row that matters: with exactly two of four particles
+    /// carrying the weight the effective size is 2, which is *not* below half of four,
+    /// so nothing is resampled. A comparison written `<=` would resample there, and that
+    /// is one of the six mutants this test exists to kill.
+    #[test]
+    fn the_resampling_decision_over_every_small_particle_count() {
+        for n in 1..=8usize {
+            let equal = vec![-(n as f64).ln(); n];
+            assert!(
+                !should_resample(&equal, true),
+                "n = {n}: равные веса дают ESS = n, перевыбирать нечего"
+            );
+
+            // One particle holds everything: ESS = 1, so resampling is due as soon as
+            // half of the particles is more than one — that is, from three onwards.
+            let mut collapsed = vec![f64::NEG_INFINITY; n];
+            collapsed[0] = 0.0;
+            assert_eq!(
+                should_resample(&collapsed, true),
+                n > 2,
+                "n = {n}: ESS = 1 против половины от {n}"
+            );
+
+            // Two particles split it: ESS = 2, and the decision turns over at n = 5,
+            // where half of five is 2.5.
+            if n >= 2 {
+                let mut halved = vec![f64::NEG_INFINITY; n];
+                halved[0] = -2.0_f64.ln();
+                halved[1] = -2.0_f64.ln();
+                assert_eq!(
+                    should_resample(&halved, true),
+                    n > 4,
+                    "n = {n}: ESS = 2 против половины от {n}"
+                );
+            }
+
+            // Nothing is running any more, so the weights no longer matter: the step
+            // that would follow a resampling does not exist.
+            let mut collapsed = vec![f64::NEG_INFINITY; n];
+            collapsed[0] = 0.0;
+            assert!(
+                !should_resample(&collapsed, false),
+                "n = {n}: все частицы закончили — перевыборка ничего не меняет"
+            );
+        }
+    }
+
+    /// The driver's uniform really varies. Replacing the whole function with `0.0`
+    /// survived the suite: systematic resampling with a fixed offset still returns a
+    /// plausible set of indices, and only its bias — which no fast test measures — is
+    /// wrong. A deterministic check of the stream itself closes that without statistics.
+    #[test]
+    fn the_uniform_varies_and_stays_in_the_unit_interval() {
+        let mut rng = ChaCha20Rng::seed_from_u64(0);
+        let draws: Vec<f64> = (0..100).map(|_| unit(&mut rng)).collect();
+        for u in &draws {
+            assert!((0.0..1.0).contains(u), "{u} вне [0, 1)");
+        }
+        let mut sorted = draws.clone();
+        sorted.sort_by(f64::total_cmp);
+        sorted.dedup();
+        assert_eq!(sorted.len(), draws.len(), "сто значений, но не сто разных");
+    }
 
     /// The defining property of systematic resampling: with one uniform for the
     /// whole operation, a particle of weight `w` gets `⌊n·w⌋` or `⌈n·w⌉` copies —
