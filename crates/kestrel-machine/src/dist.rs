@@ -1427,8 +1427,13 @@ impl<'p> Dist<'p> {
                 Some(*given)
             }
             Dist::Empirical { points, .. } => {
-                let sum_sq: f64 = points.iter().map(|(_, w)| (2.0 * w).exp()).sum();
-                Some(1.0 / sum_sq)
+                // `(Σw)² / Σw²`, the general form. With weights that sum to exactly one
+                // it is the familiar `1 / Σw²`; with weights that sum to one only up to
+                // the rounding of `exp(ln w)`, it is the form that still answers `n` for
+                // `n` equal weights.
+                let sum_sq = compensated_sum(points.iter().map(|(_, w)| (2.0 * w).exp()));
+                let total = total_weight(points);
+                Some(normalized(total * total, sum_sq))
             }
             _ => None,
         }
@@ -1568,16 +1573,64 @@ fn compensated_sum(terms: impl Iterator<Item = f64>) -> f64 {
     sum + compensation
 }
 
+/// The total weight, which § 6 says is one — and which in floating point is one only
+/// to within rounding.
+///
+/// The weights are **stored as logarithms**, so even a producer that normalized them
+/// exactly in linear space hands us `exp(ln w)`, and that round trip has error. The
+/// consequence is observable: a posterior conditioned to a single point — `MH` with
+/// `condition(x == 2)`, 48 states all holding 2 — reported a mean of
+/// 2.000000000000001. A degenerate distribution's mean must be its value, with no
+/// tolerance, so every weighted query divides by this total instead of assuming it.
+fn total_weight(points: &[(Value<'_>, f64)]) -> f64 {
+    compensated_sum(points.iter().map(|(_, log_w)| log_w.exp()))
+}
+
+/// Divides by the total weight when there is one to divide by. A total of zero means
+/// every point was rejected, and the caller reports K0512 before reaching here; not
+/// dividing keeps the answer a zero rather than turning it into `NaN`.
+fn normalized(sum: f64, total: f64) -> f64 {
+    if total > 0.0 && total.is_finite() {
+        sum / total
+    } else {
+        sum
+    }
+}
+
+/// The weighted mean, computed **around the first value** rather than around zero.
+///
+/// `Σ wᵢxᵢ / Σ wᵢ` does not give `x` back when every value is `x`: each product `wᵢx`
+/// rounds on its own, so the numerator is not exactly `x` times the denominator.
+/// Measured: with five equal weights the answer for a constant 3 was not 3. Subtracting
+/// the first value first makes every term of a degenerate distribution an exact zero, so
+/// the mean is the value itself — and the shifted form is no worse anywhere else, since
+/// summing differences loses less than summing magnitudes.
 fn weighted_mean(points: &[(Value<'_>, f64)]) -> f64 {
-    compensated_sum(points.iter().map(|(v, log_w)| numeric(v) * log_w.exp()))
+    let Some((first, _)) = points.first() else {
+        return 0.0;
+    };
+    let base = numeric(first);
+    if !base.is_finite() {
+        // Shifting by an infinity would turn every difference into `NaN`; the plain form
+        // at least answers the infinity.
+        let sum = compensated_sum(points.iter().map(|(v, log_w)| numeric(v) * log_w.exp()));
+        return normalized(sum, total_weight(points));
+    }
+    let offset = compensated_sum(
+        points
+            .iter()
+            .map(|(v, log_w)| (numeric(v) - base) * log_w.exp()),
+    );
+    base + normalized(offset, total_weight(points))
 }
 
 fn weighted_variance(points: &[(Value<'_>, f64)]) -> f64 {
     let mean = weighted_mean(points);
-    compensated_sum(points.iter().map(|(v, log_w)| {
+    let sum = compensated_sum(points.iter().map(|(v, log_w)| {
         let d = numeric(v) - mean;
         d * d * log_w.exp()
-    }))
+    }));
+    normalized(sum, total_weight(points))
 }
 
 /// The generalized inverse CDF over weighted points: the smallest value whose
@@ -2908,6 +2961,52 @@ mod tests {
         let b = Builtin::binomial(COUNT_LIMIT as i64, 0.5).unwrap();
         let m = b.quantile(0.5).unwrap();
         assert!((0.0..=COUNT_LIMIT).contains(&m) && (m - COUNT_LIMIT / 2.0).abs() < 1e5);
+    }
+
+    /// A distribution whose every point holds the same value has that value as its
+    /// mean — exactly, with no tolerance — and zero variance.
+    ///
+    /// This is not a nicety. A posterior conditioned to a point is an ordinary result:
+    /// `condition(x == 2)` on a two-point prior leaves `MH` with 48 states all holding
+    /// 2, and the mean came out 2.000000000000001, because the weights are stored as
+    /// logarithms and `Σ exp(ln w)` is one only to within rounding. Every chain length
+    /// from one to a hundred is checked, so the test does not rest on the one length
+    /// that happened to be used when the defect was found.
+    #[test]
+    fn a_degenerate_empirical_has_an_exact_mean_and_no_variance() {
+        for n in 1..=100usize {
+            let log_w = -(n as f64).ln();
+            let points: Vec<(Value<'_>, f64)> = (0..n).map(|_| (Value::Int(3), log_w)).collect();
+            let d = Dist::Empirical {
+                points,
+                log_z: None,
+                ess: None,
+            };
+            assert_eq!(d.mean(), 3.0, "длина {n}: среднее не ровно 3");
+            assert_eq!(d.variance(), 0.0, "длина {n}: дисперсия не ровно 0");
+        }
+    }
+
+    /// `n` equal weights are `n` effective samples. The general form `(Σw)²/Σw²` says
+    /// so for any scaling of the weights; the older `1/Σw²` said so only if they summed
+    /// to exactly one, which stored logarithms cannot promise.
+    #[test]
+    fn n_equal_weights_are_n_effective_samples() {
+        for n in 1..=100usize {
+            let log_w = -(n as f64).ln();
+            let points: Vec<(Value<'_>, f64)> = (0..n).map(|_| (Value::Int(1), log_w)).collect();
+            let d = Dist::Empirical {
+                points,
+                log_z: None,
+                ess: None,
+            };
+            let ess = d.ess().expect("`Empirical` reports an ESS");
+            let want = n as f64;
+            assert!(
+                (ess - want).abs() <= 1e-9 * want,
+                "длина {n}: ESS {ess}, ожидалось {want}"
+            );
+        }
     }
 
     /// `UniformInt`'s quantile is exact in integers, which matters once the span
