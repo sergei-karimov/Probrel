@@ -28,21 +28,23 @@ fn crates_dir() -> PathBuf {
 }
 
 /// Every `"Kxxxx"` literal that appears in a crate's `src/`, with the file it is in.
+///
+/// Only `src/`: the check is "a code the implementation uses is in the registry",
+/// and a test naming a code it expects (in `tests/`), or a literal in `examples/`
+/// or `benches/`, is not the implementation.
 fn literals_in_sources() -> Vec<(String, PathBuf)> {
     let mut found = Vec::new();
-    let mut stack = vec![crates_dir()];
+    let mut stack: Vec<PathBuf> = std::fs::read_dir(crates_dir())
+        .expect("read crates dir")
+        .map(|entry| entry.expect("dir entry").path())
+        .filter(|path| path.is_dir())
+        .map(|krate| krate.join("src"))
+        .filter(|src| src.is_dir())
+        .collect();
     while let Some(dir) = stack.pop() {
-        for entry in std::fs::read_dir(&dir).expect("read crates dir") {
+        for entry in std::fs::read_dir(&dir).expect("read src dir") {
             let path = entry.expect("dir entry").path();
             if path.is_dir() {
-                // Only `src`: a test may name a code it expects, which is the point
-                // of a test, and the registry says nothing about those.
-                if path
-                    .file_name()
-                    .is_some_and(|n| n == "target" || n == "tests")
-                {
-                    continue;
-                }
                 stack.push(path);
                 continue;
             }
@@ -127,6 +129,14 @@ fn the_registries_have_no_duplicates() {
 /// The numbering has no accidental gaps: a missing number is either retired on
 /// purpose (K0511) or a code someone forgot to declare. The test names the gaps it
 /// finds so the reader decides which, rather than leaving the question unasked.
+///
+/// This only sees a gap **between** two codes that are both registered, plus — via
+/// the minimum-of-group check below — a gap at the **start** of a group. A gap at
+/// the **end** of a group (the last number a group would otherwise reach, never
+/// declared) is invisible to it: nothing here knows where a group is supposed to
+/// stop. That gap is caught by `every_code_in_the_sources_is_in_a_registry` instead:
+/// a code removed from the registry but still raised somewhere shows up there as a
+/// literal with no registry entry.
 #[test]
 fn the_only_gap_in_the_numbering_is_the_retired_code() {
     let codes = registered();
@@ -144,6 +154,14 @@ fn the_only_gap_in_the_numbering_is_the_retired_code() {
             .filter(|n| n / 100 == group)
             .collect();
         in_group.sort_unstable();
+        if let Some(&min) = in_group.first() {
+            let expected = group * 100 + 1;
+            assert_eq!(
+                min, expected,
+                "группа K{group:02}xx: коды в группе начинаются с K{expected:04}, а \
+                 наименьший найденный — K{min:04}"
+            );
+        }
         for pair in in_group.windows(2) {
             for missing in (pair[0] + 1)..pair[1] {
                 gaps.push(format!("K{missing:04}"));
