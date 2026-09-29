@@ -37,6 +37,8 @@ pub mod codes {
         // every code it lists, and a retired code has none.
         /// Every execution got zero weight, so there is no posterior.
         ZERO_LIKELIHOOD = "K0512";
+        /// `observe` against a distribution of samples, at a continuous value.
+        OBSERVE_EMPIRICAL_CONTINUOUS = "K0513";
     }
 }
 

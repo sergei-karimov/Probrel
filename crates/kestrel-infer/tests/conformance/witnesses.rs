@@ -294,6 +294,17 @@ fn witnesses() -> Vec<Witness> {
             // `Beta` is a `Dist::Builtin`, hence "встроенного" (§ `Dist::kind`).
             &["`quantile`", "встроенного"],
         ),
+        // Observing a continuous value against a distribution of samples. § 6 has
+        // promised this error since v0.1 and nothing raised it until the conformance
+        // frame asked for a witness — the code was added because this table demanded
+        // one, which is the mechanism working as designed.
+        w(
+            "K0513",
+            "model inner() -> Float {\n    sample(Normal(0.0, 1.0))\n}\nmodel m() -> Int {\n    let d = infer(Forward(4), inner())\n    observe(d, 0.5)\n    1\n}\nlet r = infer(Forward(2), m())\nprint(r.mean)\n",
+            // Static message: names the topic (a distribution of samples, a
+            // continuous observation), not anything this program contributes.
+            &["эмпирическом", "непрерывном"],
+        ),
         w(
             "K0512",
             "model m() -> Int {\n    let x = sample(UniformInt(1, 2))\n    condition(false)\n    x\n}\nlet d = infer(Importance(10), m())\nprint(d.mean)\n",

@@ -92,6 +92,14 @@ mirror_enum!(Behaviour {
     /// `--max-paths` allows: `Enumerate` refuses by budget, and a sampling strategy,
     /// which never counts paths, does not notice the budget at all.
     TooManyPaths,
+    /// An observation of a continuous value against a distribution of samples: a
+    /// question with no answer, and the same non-answer for every strategy.
+    ObserveContinuousEmpirical,
+    /// The same shape, but the values are whole numbers: a distribution of samples over
+    /// `Int` **does** have a probability for each of its atoms, so this model is legal.
+    /// Without this row the check for the row above could be written as «`Empirical`
+    /// **or** continuous» and nothing would notice.
+    ObserveDiscreteEmpirical,
 });
 
 /// The model, and the expression printed from the distribution it is inferred into.
@@ -149,6 +157,14 @@ fn program(b: Behaviour) -> Program {
             "model m() -> Int {\n    let a = sample(UniformInt(1, 6))\n    let b = sample(UniformInt(1, 6))\n    a + b\n}\n",
             "mean",
         ),
+        Behaviour::ObserveContinuousEmpirical => (
+            "model inner() -> Float {\n    sample(Normal(0.0, 1.0))\n}\nmodel m() -> Int {\n    let d = infer(Forward(4), inner())\n    observe(d, 0.5)\n    1\n}\n",
+            "mean",
+        ),
+        Behaviour::ObserveDiscreteEmpirical => (
+            "model inner() -> Int {\n    sample(UniformInt(1, 2))\n}\nmodel m() -> Int {\n    let d = infer(Forward(4), inner())\n    observe(d, 1)\n    1\n}\n",
+            "mean",
+        ),
     };
     let limits = match b {
         // One level of nesting is allowed, so `Nested` fits and `TooDeep` does not:
@@ -201,6 +217,8 @@ const TOO_DEEP: &str = "K0509";
 const NO_FUEL: &str = "K0504";
 /// `Enumerate` needs more paths than `--max-paths` allows.
 const TOO_MANY_PATHS: &str = "K0508";
+/// `observe` against a distribution of samples, at a continuous value.
+const NO_DENSITY: &str = "K0513";
 
 /// The expectation of one cell, derived from § 7 (what each strategy does) and § 8
 /// (which limit stops which thing) — not from a run.
@@ -249,6 +267,15 @@ fn expected(b: Behaviour, p: Plan) -> Expect {
             Plan::Enumerate => Expect::Code(TOO_MANY_PATHS),
             _ => Expect::AnyNumber,
         },
+        // The same code from every strategy, `Forward` included. `Forward` ignores
+        // observations, so it would otherwise answer as though this one were not
+        // there — a silent answer to a model that cannot be interpreted. That is why
+        // the applicability check stands before the shortcut, and this row is what
+        // holds it there.
+        Behaviour::ObserveContinuousEmpirical => Expect::Code(NO_DENSITY),
+        // Legal: the atoms of a sampled `Int` distribution have probabilities, and
+        // observing one of them is an ordinary weighted observation.
+        Behaviour::ObserveDiscreteEmpirical => Expect::AnyNumber,
     }
 }
 
@@ -302,15 +329,16 @@ fn every_strategy_against_every_class_of_model() {
         wrong.join("\n")
     );
     assert_eq!(cells, Plan::ALL.len() * Behaviour::ALL.len());
-    // 55 клеток: 18 с кодом (по два у `Enumerate` на непрерывном и бесконечном
+    // 65 клеток: 23 с кодом (по два у `Enumerate` на непрерывном и бесконечном
     // носителе, 4 у `Impossible`, 1 у `Enumerate` на выборочном вложенном `infer`,
-    // 5 на глубине, 5 на топливе, 1 у `Enumerate` на бюджете путей), 4 с точным
-    // значением (выродившийся апостериор у всех стратегий, кроме `Forward`) и
-    // 33 — «вышло число». Последние честны: они утверждают реакцию, а точность —
-    // предмет § 10, где есть объявленный ESS и допуск, измеренный на отдельном
-    // наборе семян.
+    // 5 на глубине, 5 на топливе, 1 у `Enumerate` на бюджете путей, 5 на `observe`
+    // непрерывного выборочного — у всех пяти стратегий, `Forward` включительно), 4 с
+    // точным значением (выродившийся апостериор у всех стратегий, кроме `Forward`) и
+    // 38 — «вышло число» (включая `observe` выборочного распределения целых, у всех
+    // пяти стратегий). Последние честны: они утверждают реакцию, а точность — предмет
+    // § 10, где есть объявленный ESS и допуск, измеренный на отдельном наборе семян.
     assert_eq!(
-        gaps, 33,
+        gaps, 38,
         "число клеток без утверждения о значении изменилось — они честны, но их \
          количество должно быть на виду"
     );

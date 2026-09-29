@@ -88,6 +88,29 @@ impl<'p> Value<'p> {
             Value::Unit | Value::Bool(_) | Value::Int(_) | Value::Float(_) | Value::Str(_) => true,
         }
     }
+
+    /// Whether a `Float` sits anywhere inside this value.
+    ///
+    /// Asked at `observe`: a distribution made of samples has no density, so observing
+    /// a continuous value against it is a question with no answer (§ 6). The search is
+    /// recursive because a `Float` can hide inside a tuple, a constructor or a list —
+    /// `observe(d, (0.5, 1))` is as continuous as `observe(d, 0.5)`.
+    pub fn contains_float(&self) -> bool {
+        match self {
+            Value::Float(_) => true,
+            Value::Tuple(xs) | Value::Ctor(_, xs) => xs.iter().any(Value::contains_float),
+            Value::List(xs) => xs.iter().any(Value::contains_float),
+            Value::Unit
+            | Value::Bool(_)
+            | Value::Int(_)
+            | Value::Str(_)
+            | Value::Closure(_)
+            | Value::Builtin(_)
+            | Value::CtorFn(..)
+            | Value::Model(_)
+            | Value::Dist(_) => false,
+        }
+    }
 }
 
 /// Developer-facing form, used by test failures. It has no program at hand, so

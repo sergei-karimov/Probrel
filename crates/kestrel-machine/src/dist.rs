@@ -1405,6 +1405,27 @@ impl<'p> Dist<'p> {
         }
     }
 
+    /// The log-density of an **observation**, or why this distribution cannot answer at
+    /// all (§ 6).
+    ///
+    /// A distribution of samples has no density: its points are atoms, and a continuous
+    /// value almost never lands on one. Answering `-inf` would be arithmetically true and
+    /// practically a trap — the model can never be satisfied, and what the user hears is
+    /// «the posterior is undefined» (K0512) under a weighted strategy and *nothing at
+    /// all* under `Forward`, which ignores observations. § 6 has promised a dedicated
+    /// error since v0.1; it was never built, and no test asked for it through five plans.
+    pub fn observe_log_prob(&self, value: &Value<'p>) -> Result<f64, BuildError> {
+        if matches!(self, Dist::Empirical { .. }) && value.contains_float() {
+            return Err(
+                "`observe` на эмпирическом непрерывном распределении не поддерживается: \
+                 его точки — атомы, и плотности у него нет; наблюдайте встроенное \
+                 распределение или сравнивайте значения через `condition`"
+                    .to_string(),
+            );
+        }
+        Ok(self.log_prob(value))
+    }
+
     /// `None` for a built-in distribution and for `Forward`, which has no
     /// evidence to report (§ 6).
     pub fn log_evidence(&self) -> Option<f64> {

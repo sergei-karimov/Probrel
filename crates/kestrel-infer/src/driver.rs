@@ -214,13 +214,22 @@ impl<'p> Driver<'p, '_, '_> {
                     machine = k.resume(value);
                 }
                 Step::Observe { dist, value, k, .. } => {
+                    let d = dist_of(&dist);
+                    // Applicability before the shortcut, and before the weight: a model
+                    // that observes a continuous value against a distribution of samples
+                    // cannot be interpreted by *any* strategy, so every strategy says the
+                    // same thing. `Forward` would otherwise ignore the question and
+                    // answer as though the observation were not there.
+                    let log_p = d.observe_log_prob(&value).map_err(|m| {
+                        RuntimeError::new(codes::OBSERVE_EMPIRICAL_CONTINUOUS, m, k.span())
+                    })?;
                     // `Forward` ignores observations, so it does not pay for a
-                    // density it will never look at.
+                    // density it will never look at — but it does pay for the check
+                    // above, which costs a walk of one value.
                     if !run_as.barrier && !run_as.weighted {
                         machine = k.resume(Value::Unit);
                         continue;
                     }
-                    let log_p = dist_of(&dist).log_prob(&value);
                     if run_as.barrier {
                         return Ok(Halt::Barrier {
                             log_alpha: log_p,
@@ -370,7 +379,9 @@ impl<'p> Driver<'p, '_, '_> {
                     }
                 }
                 Step::Observe { dist, value, k, .. } => {
-                    let log_p = dist_of(&dist).log_prob(&value);
+                    let log_p = dist_of(&dist).observe_log_prob(&value).map_err(|m| {
+                        RuntimeError::new(codes::OBSERVE_EMPIRICAL_CONTINUOUS, m, k.span())
+                    })?;
                     if log_p > f64::NEG_INFINITY {
                         stack.push((k.resume(Value::Unit), log_w + log_p, fuel));
                     } else {
