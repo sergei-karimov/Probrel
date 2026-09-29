@@ -97,6 +97,13 @@ enum Expect {
     /// A number whose closed form is not written down here: the cell then checks only
     /// that the query answers rather than fails. A **recorded gap** (§ 3.3) — visible,
     /// counted by the test's own report, and not mistaken for a checked value.
+    ///
+    /// `NaN` is rejected here as it is in the strategy matrix — a mean or a variance
+    /// cannot legitimately be `NaN`. An infinity, though, stays admissible: unlike the
+    /// strategy matrix, whose gaps are all posterior means, this matrix's gaps include
+    /// `Poisson`'s and `Normal`'s quantile at `q = 1`, which has no finite value because
+    /// the support has no upper end — requiring finiteness here would turn that correct
+    /// answer into a failure.
     AnyNumber,
     /// A diagnostic code, at whatever stage produces it.
     Code(&'static str),
@@ -402,7 +409,10 @@ fn every_query_on_every_builtin_at_both_sizes() {
                         (Expect::Code(want), Err(code)) => want == code,
                         (Expect::AnyNumber, Ok(text)) => {
                             gaps += 1;
-                            text.trim().parse::<f64>().is_ok()
+                            // `NaN` is not a legitimate mean, variance or quantile and
+                            // must not pass as one; an infinity may be (the unbounded
+                            // quantile above), so only `NaN` is excluded.
+                            text.trim().parse::<f64>().is_ok_and(|v| !v.is_nan())
                         }
                         (Expect::Value(want), Ok(text)) => {
                             let got: f64 = text.trim().parse().expect("a number was printed");

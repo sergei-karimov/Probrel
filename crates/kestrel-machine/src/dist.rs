@@ -1582,6 +1582,13 @@ fn compensated_sum(terms: impl Iterator<Item = f64>) -> f64 {
 /// `condition(x == 2)`, 48 states all holding 2 — reported a mean of
 /// 2.000000000000001. A degenerate distribution's mean must be its value, with no
 /// tolerance, so every weighted query divides by this total instead of assuming it.
+///
+/// Precondition: `points` is never empty and every weight already passed
+/// `check_weights` — not `NaN`, and either finite or `-∞` — because the only callers
+/// are the queries on an already-built `Dist`, and building one runs that check first.
+/// Nothing here re-checks it: called on an empty slice this returns `0.0` (the fold's
+/// starting value, vacuously), and there is no code path that reaches it with an
+/// unvalidated weight to say what would happen instead.
 fn total_weight(points: &[(Value<'_>, f64)]) -> f64 {
     compensated_sum(points.iter().map(|(_, log_w)| log_w.exp()))
 }
@@ -1589,6 +1596,14 @@ fn total_weight(points: &[(Value<'_>, f64)]) -> f64 {
 /// Divides by the total weight when there is one to divide by. A total of zero means
 /// every point was rejected, and the caller reports K0512 before reaching here; not
 /// dividing keeps the answer a zero rather than turning it into `NaN`.
+///
+/// Precondition: in practice `total` is always a finite positive number, because a
+/// `Dist` whose total weight is zero is exactly the all-rejected posterior that K0512
+/// refuses to build — a query never reaches a `total_weight` of zero through the public
+/// interface. The `total > 0.0 && total.is_finite()` guard is not decoration for a case
+/// that happens; it is what makes the fallback well-defined *if* that invariant is ever
+/// wrong: it returns `sum` itself rather than `NaN` or a panic, so a violated
+/// precondition shows up as a wrong number to chase, not a crash.
 fn normalized(sum: f64, total: f64) -> f64 {
     if total > 0.0 && total.is_finite() {
         sum / total
@@ -1603,8 +1618,17 @@ fn normalized(sum: f64, total: f64) -> f64 {
 /// rounds on its own, so the numerator is not exactly `x` times the denominator.
 /// Measured: with five equal weights the answer for a constant 3 was not 3. Subtracting
 /// the first value first makes every term of a degenerate distribution an exact zero, so
-/// the mean is the value itself — and the shifted form is no worse anywhere else, since
-/// summing differences loses less than summing magnitudes.
+/// the mean is the value itself.
+///
+/// This is a deliberate trade, not a free improvement. Shifting sharpens the answer when
+/// the values sit far from zero but close together — the degenerate case is the extreme
+/// of that — because the differences summed are small compared to what a plain sum of
+/// magnitudes would carry. It can lose the opposite way: if the first value is far
+/// larger in magnitude than the spread of the rest, `base + normalized(offset, …)` adds
+/// back a large number to a small one, and that final addition rounds off low bits of
+/// the offset just as the unshifted sum would have rounded off low bits of the values.
+/// A conditioned-to-a-point posterior is an ordinary inference result, not a corner
+/// case, so getting it exactly right was worth that trade.
 fn weighted_mean(points: &[(Value<'_>, f64)]) -> f64 {
     let Some((first, _)) = points.first() else {
         return 0.0;

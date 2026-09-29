@@ -14,6 +14,14 @@
 //! two-point prior admits one answer, and every strategy must give 2 with no tolerance
 //! at all); or that a number came out, which is a recorded gap (§ 3.3) and counted.
 //!
+//! **A code cell here checks the code, not the message.** The axis of this matrix is
+//! *diagnosis* — which code a strategy gives for a class of model — and the message is
+//! someone else's subject: the boundary matrix (task 3, 78 cells) checks that a
+//! parameter's error names the culprit, and the targeted tests in `kestrel-infer`
+//! (`tests/strategies.rs` — "2 отброшено", the depth and fuel messages) check the
+//! wording each code carries. Nobody should read the absence of a message check here as
+//! the absence of one anywhere.
+//!
 //! **Where completeness comes from and where it does not.** The axis of strategies is
 //! held by the compiler: `mirror_strategy` matches on `Strategy` exhaustively, so the
 //! sixth strategy will not compile until it has a column here. The axis of behaviours is
@@ -79,6 +87,11 @@ mirror_enum!(Behaviour {
     TooDeep,
     /// A model that needs more fuel than the limit gives.
     OutOfFuel,
+    /// A model with a finite number of paths — unlike `Continuous` and
+    /// `InfiniteSupport`, where there is no bound to raise — but more of them than
+    /// `--max-paths` allows: `Enumerate` refuses by budget, and a sampling strategy,
+    /// which never counts paths, does not notice the budget at all.
+    TooManyPaths,
 });
 
 /// The model, and the expression printed from the distribution it is inferred into.
@@ -128,6 +141,14 @@ fn program(b: Behaviour) -> Program {
             "fn count(n: Int) -> Int {\n    if n == 0 {\n        0\n    } else {\n        count(n - 1)\n    }\n}\nmodel m() -> Int {\n    count(100000) + sample(UniformInt(1, 2))\n}\n",
             "mean",
         ),
+        // Two dice: 36 paths, none of them impossible — the model is `crates/
+        // kestrel-infer/tests/strategies.rs`'s `enumerate_respects_the_path_budget`,
+        // shared rather than re-derived, so the two tests cannot describe two
+        // different notions of "too many paths".
+        Behaviour::TooManyPaths => (
+            "model m() -> Int {\n    let a = sample(UniformInt(1, 6))\n    let b = sample(UniformInt(1, 6))\n    a + b\n}\n",
+            "mean",
+        ),
     };
     let limits = match b {
         // One level of nesting is allowed, so `Nested` fits and `TooDeep` does not:
@@ -139,6 +160,11 @@ fn program(b: Behaviour) -> Program {
         },
         Behaviour::OutOfFuel => Limits {
             fuel: 5_000,
+            ..Limits::default()
+        },
+        // Ten paths hold none of the thirty-six a pair of dice opens.
+        Behaviour::TooManyPaths => Limits {
+            max_paths: 10,
             ..Limits::default()
         },
         _ => Limits::default(),
@@ -155,8 +181,11 @@ fn program(b: Behaviour) -> Program {
 enum Expect {
     /// An exact value: no tolerance, because the posterior admits one answer.
     Value(f64),
-    /// A number came out and this file does not say which — a recorded gap (§ 3.3).
-    /// Accuracy belongs to the statistical tests of § 10.
+    /// A **finite** number came out and this file does not say which — a recorded gap
+    /// (§ 3.3). Accuracy belongs to the statistical tests of § 10, but finiteness does
+    /// not: every model here has a proper posterior, so `NaN` or an infinity is not an
+    /// unchecked answer, it is a broken one — a weight that overflowed or a mean that
+    /// divided by zero — and a gap must not wave that through.
     AnyNumber,
     /// A diagnostic code.
     Code(&'static str),
@@ -170,6 +199,8 @@ const NO_EVIDENCE: &str = "K0512";
 const TOO_DEEP: &str = "K0509";
 /// Fuel ran out.
 const NO_FUEL: &str = "K0504";
+/// `Enumerate` needs more paths than `--max-paths` allows.
+const TOO_MANY_PATHS: &str = "K0508";
 
 /// The expectation of one cell, derived from § 7 (what each strategy does) and § 8
 /// (which limit stops which thing) — not from a run.
@@ -211,6 +242,13 @@ fn expected(b: Behaviour, p: Plan) -> Expect {
         Behaviour::NestedExact => Expect::AnyNumber,
         Behaviour::TooDeep => Expect::Code(TOO_DEEP),
         Behaviour::OutOfFuel => Expect::Code(NO_FUEL),
+        // The paths are finite — unlike `Continuous`/`InfiniteSupport` — but there are
+        // more of them than the budget holds, so only `Enumerate`, which counts paths
+        // at all, refuses; a sampling strategy draws without ever enumerating one.
+        Behaviour::TooManyPaths => match p {
+            Plan::Enumerate => Expect::Code(TOO_MANY_PATHS),
+            _ => Expect::AnyNumber,
+        },
     }
 }
 
@@ -236,7 +274,8 @@ fn every_strategy_against_every_class_of_model() {
                 (Expect::AnyNumber, Ok(text)) => {
                     gaps += 1;
                     match text.trim().parse::<f64>() {
-                        Ok(_) => None,
+                        Ok(v) if v.is_finite() => None,
+                        Ok(v) => Some(format!("напечатано не конечное число: {v}")),
                         Err(_) => Some(format!("напечатано не число: {text:?}")),
                     }
                 }
@@ -263,14 +302,15 @@ fn every_strategy_against_every_class_of_model() {
         wrong.join("\n")
     );
     assert_eq!(cells, Plan::ALL.len() * Behaviour::ALL.len());
-    // 50 клеток: 17 с кодом (по два у `Enumerate` на непрерывном и бесконечном
+    // 55 клеток: 18 с кодом (по два у `Enumerate` на непрерывном и бесконечном
     // носителе, 4 у `Impossible`, 1 у `Enumerate` на выборочном вложенном `infer`,
-    // 5 на глубине, 5 на топливе), 4 с точным значением (выродившийся апостериор у
-    // всех стратегий, кроме `Forward`) и 29 — «вышло число». Последние честны: они
-    // утверждают реакцию, а точность — предмет § 10, где есть объявленный ESS и
-    // допуск, измеренный на отдельном наборе семян.
+    // 5 на глубине, 5 на топливе, 1 у `Enumerate` на бюджете путей), 4 с точным
+    // значением (выродившийся апостериор у всех стратегий, кроме `Forward`) и
+    // 33 — «вышло число». Последние честны: они утверждают реакцию, а точность —
+    // предмет § 10, где есть объявленный ESS и допуск, измеренный на отдельном
+    // наборе семян.
     assert_eq!(
-        gaps, 29,
+        gaps, 33,
         "число клеток без утверждения о значении изменилось — они честны, но их \
          количество должно быть на виду"
     );
