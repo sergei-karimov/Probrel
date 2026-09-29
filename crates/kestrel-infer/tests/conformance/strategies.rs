@@ -17,10 +17,10 @@
 //! **A code cell here checks the code, not the message.** The axis of this matrix is
 //! *diagnosis* — which code a strategy gives for a class of model — and the message is
 //! someone else's subject: the boundary matrix (task 3, 78 cells) checks that a
-//! parameter's error names the culprit, and the targeted tests in `kestrel-infer`
-//! (`tests/strategies.rs` — "2 отброшено", the depth and fuel messages) check the
-//! wording each code carries. Nobody should read the absence of a message check here as
-//! the absence of one anywhere.
+//! parameter's error names the culprit, and the targeted tests in
+//! `kestrel-infer/tests/strategies.rs` check the wording each code carries — how many
+//! branches were cut off, and at which step every particle died. Nobody should read the
+//! absence of a message check here as the absence of one anywhere.
 //!
 //! **Where completeness comes from and where it does not.** The axis of strategies is
 //! held by the compiler: `mirror_strategy` matches on `Strategy` exhaustively, so the

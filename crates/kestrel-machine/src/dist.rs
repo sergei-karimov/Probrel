@@ -1635,8 +1635,8 @@ fn weighted_mean(points: &[(Value<'_>, f64)]) -> f64 {
     };
     let base = numeric(first);
     if !base.is_finite() {
-        // Shifting by an infinity would turn every difference into `NaN`; the plain form
-        // at least answers the infinity.
+        // Shifting by an infinity would turn every difference into `NaN`, and shifting
+        // by a `NaN` already is one; the plain form at least answers the infinity.
         let sum = compensated_sum(points.iter().map(|(v, log_w)| numeric(v) * log_w.exp()));
         return normalized(sum, total_weight(points));
     }
