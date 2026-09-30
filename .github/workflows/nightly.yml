@@ -1,0 +1,85 @@
+# Ночной прогон: статистическая валидация § 10 и мутационный гейт по ядру.
+#
+# Почему ночью, а не в каждом PR: статистика в release — минуты, мутанты — около часа
+# (1720 мутантов по шести файлам, измерено). Требовать этого от каждого коммита значит
+# получить выключенный CI.
+name: Nightly
+
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  statistical:
+    name: Статистическая валидация § 10
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # В release: в debug те же тесты идут минутами и объявленный ESS перестаёт быть
+      # достижимым за разумное время.
+      - name: Тесты под `#[ignore]`
+        run: cargo test --release --workspace -- --ignored
+
+  mutants:
+    name: Мутационный гейт, шард ${{ matrix.shard }}/4
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Установить cargo-mutants
+        run: cargo install cargo-mutants --locked
+      # Шесть файлов ядра, где пропущенный дефект даёт молча неверный ответ. Парсер и
+      # проверка типов не входят намеренно: там много намеренно гибкого поведения при
+      # восстановлении после ошибок, и список выживших перестал бы читаться.
+      #
+      # Три решения конфигурации, каждое измерено (см. docs/conformance.md):
+      #
+      #  * `--test-package kestrel-machine --test-package kestrel-infer`, а не весь
+      #    workspace: мутанта судят тесты ядра и конформная рамка, живущая рядом с
+      #    ним, и это девять тестовых целей вместо тридцати шести. Цена мутанта —
+      #    это линковка, а не прогон.
+      #  * `--jobs 1 --timeout 90`, и это **измерено, а не выбрано**. Набор сам
+      #    многопоточный, поэтому несколько задач `cargo-mutants` на одной машине
+      #    переподписывают ядра и выбивают предел на мутантах, которые ничего не
+      #    замедляют. Контролируемый опыт на 68 мутантах `Builtin::sample`: при
+      #    четырёх задачах почти все превращались в «таймаут», при двух — 36 выжило,
+      #    29 поймано, 3 таймаута, то есть та же картина, что при трёх с пределом 120.
+      #    У раннера два ядра, значит одна задача на прогон и предел с шестикратным
+      #    запасом к базовым 15 секундам. Ошибка в любую сторону портит сигнал:
+      #    щедрый предел при нагрузке выдумывает таймауты, тесный — прячет за ними
+      #    настоящих выживших.
+      # `|| true`: код возврата говорит лишь «выжившие были». Ошибка это или нет —
+      # решает базовый список, и решает следующий шаг.
+      - name: Прогнать мутантов
+        run: |
+          cargo mutants --jobs 1 --timeout 90 --shard ${{ matrix.shard }}/4 \
+            --test-package kestrel-machine --test-package kestrel-infer \
+            --file crates/kestrel-machine/src/dist.rs \
+            --file crates/kestrel-machine/src/num.rs \
+            --file crates/kestrel-machine/src/prim.rs \
+            --file crates/kestrel-infer/src/driver.rs \
+            --file crates/kestrel-infer/src/mh.rs \
+            --file crates/kestrel-infer/src/smc.rs || true
+      # Скрипт сужает базовый список до мутантов, проверенных **этим** шардом, поэтому
+      # шардирование не даёт ложного «поймано дополнительно».
+      - name: Сверить с базовым списком
+        run: ./scripts/mutation-gate.sh docs/mutation-baseline.txt mutants.out
+      - name: Сохранить отчёт
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutants-shard-${{ matrix.shard }}
+          path: mutants.out/

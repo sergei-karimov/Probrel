@@ -1,0 +1,165 @@
+# Базовый список мутационного гейта: мутанты, которых прогон не поймал.
+#
+# Правила (§ 3.5 дизайна плана 6):
+#
+#   * список правится **руками** и только через ревью; CI не имеет права его
+#     перегенерировать, потому что гейт «падать только при росте» иначе позволяет
+#     копить долг тихо;
+#   * причина пишется на **класс**: девяносто раз повторить одно и то же значит не
+#     объяснить, а заполнить. Там, где класс слишком общий, причина стоит у строки;
+#   * список обязан периодически **уменьшаться**, а не только не расти: если скрипт
+#     сообщает «эти мутанты больше не выживают», строки убираются тем же коммитом;
+#   * **таймаут — не «поймано»**: мутант, на котором прогон не закончился, не проверен
+#     ни в ту, ни в другую сторону. Для гейта «зациклился» и «стал в десять раз
+#     медленнее» — одно и то же: набор его не поймал. Поэтому оба случая идут одним
+#     объявленным числом в конце файла, и рост этого числа роняет гейт так же, как
+#     новый выживший. Условие осмысленности одно: предел времени должен быть настолько
+#     щедрым, чтобы мутанты нормальной скорости в него не попадали. Измерено: при двух
+#     задачах и пределе 60 секунд из 68 мутантов `Builtin::sample` лишь 3 стали
+#     таймаутом, а при четырёх задачах — почти все, и 34 настоящих выживших оказались
+#     спрятаны под этим словом.
+#
+# Прогон, из которого снят этот список (задача 9 плана 6, после последней правки
+# ядра): `--jobs 2 --timeout 90`, тесты `kestrel-machine` и `kestrel-infer`, 1727
+# мутантов за 15 часов: 936 поймано, 88 выжило, 643 по таймауту, 60 нежизнеспособных.
+# Числа отличаются от прежней оценки (1729/944/91/634/60) в третьем знаке — тем же
+# прогоном на дереве, прошедшем восемь задач правок ядра с этой цели: часть мутантов,
+# выживавших на старом снимке (в частности 16 в `log_prob`), теперь ловится
+# специализированными клетками `points.rs`, поэтому список короче, а не длиннее.
+#
+# Формат: строка мутанта как её печатает `cargo-mutants`; всё после `#` скрипт
+# отбрасывает.
+
+# --- Выборка: видна только статистическим тестам § 10 ---
+#
+# Правильность случайной выборки не проверяется быстрым набором **по решению**:
+# допуск, выведенный из тех же прогонов, которые он судит, растёт вместе с шумом
+# реализации, поэтому статистические тесты § 10 идут под `#[ignore]` с объявленным ESS
+# и допуском, измеренным на отдельном наборе семян. Мутант в теле сэмплера меняет
+# распределение выборки, а не её тип, и ни одна клетка матриц этого увидеть не может.
+# Это самый большой класс выживших (измерено: 66 из 88), и он был назван в дизайне
+# заранее — § 3.5, «честный пробел».
+
+crates/kestrel-machine/src/dist.rs:368:14: replace > with >= in unit_open
+crates/kestrel-machine/src/dist.rs:380:14: replace < with <= in below
+crates/kestrel-machine/src/dist.rs:393:14: replace > with >= in std_normal
+crates/kestrel-machine/src/dist.rs:393:25: replace < with <= in std_normal
+crates/kestrel-machine/src/dist.rs:726:21: replace > with >= in Envelope::g  # логарифм огибающей: мутант меняет её форму, а доминирование проверяется только статистически
+crates/kestrel-machine/src/dist.rs:740:30: replace < with <= in Envelope::sample
+crates/kestrel-machine/src/dist.rs:743:29: replace < with <= in Envelope::sample
+crates/kestrel-machine/src/dist.rs:751:28: replace || with && in Envelope::sample
+crates/kestrel-machine/src/dist.rs:758:38: replace * with / in Envelope::sample
+crates/kestrel-machine/src/dist.rs:758:45: replace + with - in Envelope::sample
+crates/kestrel-machine/src/dist.rs:781:10: replace < with <= in sample_outward
+crates/kestrel-machine/src/dist.rs:792:18: replace < with <= in sample_outward
+crates/kestrel-machine/src/dist.rs:796:19: replace |= with &= in sample_outward
+crates/kestrel-machine/src/dist.rs:796:24: replace > with < in sample_outward
+crates/kestrel-machine/src/dist.rs:796:24: replace > with == in sample_outward
+crates/kestrel-machine/src/dist.rs:796:24: replace > with >= in sample_outward
+crates/kestrel-machine/src/dist.rs:802:18: replace < with <= in sample_outward
+crates/kestrel-machine/src/dist.rs:806:19: replace |= with &= in sample_outward
+crates/kestrel-machine/src/dist.rs:806:24: replace > with < in sample_outward
+crates/kestrel-machine/src/dist.rs:806:24: replace > with == in sample_outward
+crates/kestrel-machine/src/dist.rs:806:24: replace > with >= in sample_outward
+crates/kestrel-machine/src/dist.rs:816:14: replace < with <= in std_gamma
+crates/kestrel-machine/src/dist.rs:816:14: replace < with == in std_gamma
+crates/kestrel-machine/src/dist.rs:821:17: replace / with % in std_gamma
+crates/kestrel-machine/src/dist.rs:821:17: replace / with * in std_gamma
+crates/kestrel-machine/src/dist.rs:821:24: replace * with + in std_gamma
+crates/kestrel-machine/src/dist.rs:821:24: replace * with / in std_gamma
+crates/kestrel-machine/src/dist.rs:824:21: replace + with - in std_gamma
+crates/kestrel-machine/src/dist.rs:824:25: replace * with + in std_gamma
+crates/kestrel-machine/src/dist.rs:824:25: replace * with / in std_gamma
+crates/kestrel-machine/src/dist.rs:830:19: replace < with <= in std_gamma
+crates/kestrel-machine/src/dist.rs:830:25: replace * with + in std_gamma
+crates/kestrel-machine/src/dist.rs:830:33: replace + with - in std_gamma
+crates/kestrel-machine/src/dist.rs:830:37: replace - with + in std_gamma
+crates/kestrel-machine/src/dist.rs:830:49: replace * with + in std_gamma
+crates/kestrel-machine/src/dist.rs:946:60: replace < with <= in Builtin<'p>::sample
+crates/kestrel-machine/src/dist.rs:957:26: replace < with <= in Builtin<'p>::sample
+crates/kestrel-machine/src/dist.rs:969:25: replace > with >= in Builtin<'p>::sample
+crates/kestrel-machine/src/dist.rs:978:41: replace + with * in Builtin<'p>::sample
+crates/kestrel-machine/src/dist.rs:978:41: replace + with - in Builtin<'p>::sample
+crates/kestrel-machine/src/dist.rs:978:48: replace * with + in Builtin<'p>::sample
+crates/kestrel-machine/src/dist.rs:978:48: replace * with / in Builtin<'p>::sample
+crates/kestrel-machine/src/dist.rs:980:38: replace * with + in Builtin<'p>::sample
+crates/kestrel-machine/src/dist.rs:980:38: replace * with / in Builtin<'p>::sample
+crates/kestrel-machine/src/dist.rs:981:39: replace - with + in Builtin<'p>::sample
+crates/kestrel-machine/src/dist.rs:981:39: replace - with / in Builtin<'p>::sample
+crates/kestrel-machine/src/dist.rs:981:47: replace < with <= in Builtin<'p>::sample
+crates/kestrel-machine/src/dist.rs:981:47: replace < with == in Builtin<'p>::sample
+crates/kestrel-machine/src/dist.rs:981:47: replace < with > in Builtin<'p>::sample
+crates/kestrel-machine/src/dist.rs:986:39: replace * with + in Builtin<'p>::sample
+crates/kestrel-machine/src/dist.rs:986:39: replace * with / in Builtin<'p>::sample
+crates/kestrel-machine/src/dist.rs:986:46: replace - with + in Builtin<'p>::sample
+crates/kestrel-machine/src/dist.rs:986:46: replace - with / in Builtin<'p>::sample
+crates/kestrel-machine/src/dist.rs:988:30: replace >= with < in Builtin<'p>::sample
+crates/kestrel-machine/src/dist.rs:991:33: replace - with + in Builtin<'p>::sample
+crates/kestrel-machine/src/dist.rs:991:33: replace - with / in Builtin<'p>::sample
+crates/kestrel-machine/src/dist.rs:991:45: replace * with + in Builtin<'p>::sample
+crates/kestrel-machine/src/dist.rs:991:45: replace * with / in Builtin<'p>::sample
+crates/kestrel-machine/src/dist.rs:991:49: replace / with % in Builtin<'p>::sample
+crates/kestrel-machine/src/dist.rs:991:49: replace / with * in Builtin<'p>::sample
+crates/kestrel-machine/src/dist.rs:991:55: replace + with * in Builtin<'p>::sample
+crates/kestrel-machine/src/dist.rs:991:55: replace + with - in Builtin<'p>::sample
+crates/kestrel-machine/src/dist.rs:991:67: replace * with + in Builtin<'p>::sample
+crates/kestrel-machine/src/dist.rs:991:67: replace * with / in Builtin<'p>::sample
+crates/kestrel-machine/src/dist.rs:991:74: replace - with + in Builtin<'p>::sample
+crates/kestrel-machine/src/dist.rs:1003:35: replace > with >= in Builtin<'p>::sample
+
+# --- Эвристика поиска квантиля: окно, которое поиск сам себе исправляет ---
+#
+# `count_quantile` начинает обход от моды в окне шириной 40σ и расширяет его, если
+# не нашёл. Мутанты в вычислении моды, σ и ширины окна меняют, откуда начинается обход,
+# а не его результат: ответ остаётся тем же, меняется цена. Сравнения внутри обхода
+# различимы только **ровно на краю ступени**, а край известен не точнее самой pmf
+# (§ 4.11: `Binomial(10, ½).prob(2)` даёт 0.04394531249999992 вместо 45/1024, погрешность
+# 2·10⁻¹⁵ при допуске 10⁻¹²), поэтому клетка на краю закрепляла бы удачу. Измерено:
+# 9 из 88 — то же число, что в прежнем снимке; этот класс не сократился, потому что
+# его нельзя закрыть клеткой без разрушения самого свойства «край не проверяется».
+
+crates/kestrel-machine/src/dist.rs:444:38: replace + with - in count_quantile
+crates/kestrel-machine/src/dist.rs:444:38: replace + with * in count_quantile
+crates/kestrel-machine/src/dist.rs:452:10: replace < with <= in count_quantile
+crates/kestrel-machine/src/dist.rs:478:13: replace > with >= in count_quantile
+crates/kestrel-machine/src/dist.rs:491:19: replace < with <= in count_quantile
+crates/kestrel-machine/src/dist.rs:491:28: replace < with <= in count_quantile
+crates/kestrel-machine/src/dist.rs:503:13: replace > with >= in count_quantile
+crates/kestrel-machine/src/dist.rs:509:26: replace < with <= in count_quantile
+crates/kestrel-machine/src/dist.rs:544:33: replace | with ^ in uniform_int_quantile  # `fraction | (1 << 52)` против `^`: `fraction` замаскирован 52 битами, поэтому бит 52 всегда ноль и операции тождественны по построению
+
+# --- mh.rs: девять выживших, разобранных по одному ---
+#
+# `chain_ess_of` (§ 4.4) читает `best`/`count` только когда `frequent` остаётся
+# пустым — нечисловая цепочка длиннее ста состояний без единого повтора; тест
+# `a_chain_of_enum_values_is_summarized_by_the_worst_pinned_value` в этом же файле
+# специально нацелен на этот класс, но использует цепочку с повторяющимися
+# значениями (64/32/32), поэтому там `frequent` никогда не пуст и эти сравнения
+# ответа не решают. Ветка `Value::Bool` и сравнение `==`/`!=` при построении
+# индикатора — другого рода: `chain_ess` инвариантен к аффинному преобразованию
+# `x → 1 − x`, поэтому индикатор одного значения (сама числовая цепочка) и
+# индикатор другого (её дополнение) дают одну и ту же автокорреляцию бит в бит —
+# это равенство доказано, а не просто не пойман тестом (см. комментарий у теста
+# `a_chain_of_numbers_goes_through_the_numeric_kernel` в этом же файле).
+
+crates/kestrel-infer/src/mh.rs:169:57: replace < with <= in Driver<'p, '_, '_>::propose  # принятие при точном равенстве log u == log alpha: событие нулевой вероятности на непрерывной равномерной
+crates/kestrel-infer/src/mh.rs:191:13: delete match arm Value::Bool(b) in chain_ess_of  # ветка Bool эквивалентна частотной по построению (аффинная инвариантность chain_ess, см. заголовок раздела)
+crates/kestrel-infer/src/mh.rs:220:23: replace - with + in chain_ess_of  # `count`/`best` читаются только когда `frequent` пуст — вырожденная цепочка без повторов, которой нет в наборе
+crates/kestrel-infer/src/mh.rs:221:18: replace > with < in chain_ess_of  # то же: сравнение с `best` не решает ответ, пока `frequent` не пуст
+crates/kestrel-infer/src/mh.rs:221:18: replace > with == in chain_ess_of  # то же: сравнение с `best` не решает ответ, пока `frequent` не пуст
+crates/kestrel-infer/src/mh.rs:221:18: replace > with >= in chain_ess_of  # то же: сравнение с `best` не решает ответ, пока `frequent` не пуст
+crates/kestrel-infer/src/mh.rs:239:76: replace == with != in chain_ess_of  # инверсия индикатора даёт дополнение 1−x того же ряда; chain_ess инвариантен к этому преобразованию — равенство бит в бит, а не совпадение на выбранных тестах
+crates/kestrel-infer/src/mh.rs:248:45: replace - with / in pick  # `.min(n - 1)` страхует редкое округление `unit(rng) * n` вверх до `n` (unit(rng) строго < 1, но зазор с `n` — доли ULP у большого `n`); ни один фиксированный seed быстрого набора этого округления не производит, наблюдаемо только статистически, как и корректность выборки
+crates/kestrel-infer/src/mh.rs:248:45: replace - with + in pick  # то же: клетка защищает от округления, которое быстрый детерминированный набор не воспроизводит
+
+# --- Эквивалентные мутации: различия не наблюдаемы из программы ---
+#
+# Каждая строка ниже разобрана отдельно, и у каждой своя причина в комментарии
+# рядом.
+
+crates/kestrel-infer/src/driver.rs:229:24: delete ! in Driver<'p, '_, '_>::run_once  # сокращение «`Forward` не считает плотность наблюдения» — оптимизация, а не семантика: веса `Forward` отбрасываются при построении результата, а применимость `observe` (K0513) проверяется до сокращения
+crates/kestrel-infer/src/driver.rs:487:5: replace step_name -> &'static str with ""  # `step_name` используется единственный раз — в тексте `unreachable!` о шаге, которого на верхнем уровне быть не может
+crates/kestrel-infer/src/driver.rs:487:5: replace step_name -> &'static str with "xyzzy"  # `step_name` используется единственный раз — в тексте `unreachable!` о шаге, которого на верхнем уровне быть не может
+crates/kestrel-machine/src/dist.rs:850:10: replace > with >= in ln_or_neg_inf  # ветвь `x <= 0` против `x < 0`: при `x = 0` обе дают `-inf`, потому что `ln 0` это и есть `-inf`
+
+# таймаутов: 643

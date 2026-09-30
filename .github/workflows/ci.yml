@@ -1,0 +1,32 @@
+# Быстрый набор: формат, линтер и все тесты, кроме статистических.
+#
+# Конформная рамка (регистр кодов, свидетели, матрица запросов, границы параметров,
+# стратегии — 348 клеток и 32 свидетеля) входит в `cargo test` и отдельной задачи не
+# требует. Статистические тесты § 10 идут ночью: в debug они занимают минуты вместо
+# секунд, и в быстром наборе им места нет.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Формат
+        run: cargo fmt --all -- --check
+      - name: Линтер
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Тесты
+        run: cargo test --workspace
