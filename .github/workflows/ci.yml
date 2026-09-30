@@ -71,5 +71,9 @@ jobs:
             --file crates/kestrel-infer/src/driver.rs \
             --file crates/kestrel-infer/src/mh.rs \
             --file crates/kestrel-infer/src/smc.rs || true
+      # `GATE_FULL_RUN` не ставится: доля таймаутов у `--in-diff` смещена по
+      # построению (правка, попавшая в медленную функцию, даёт локально высокую
+      # долю без всякой перегрузки машины), и без этой переменной скрипт долевой
+      # сигнал не проверяет — здоровый PR в медленной функции его не уронит.
       - name: Сверить с базовым списком
         run: ./scripts/mutation-gate.sh docs/mutation-baseline.txt mutants.out
