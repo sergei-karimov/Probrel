@@ -18,7 +18,7 @@
 //!   ahead of it is not a witness for the right code — it is a witness for whichever
 //!   diagnostic the pipeline reports first. So the check is `codes.first()`, not
 //!   `codes.contains`; a witness whose diagnostics legitimately cascade would need a
-//!   declared list compared whole, not a relaxed `contains` — none of the 32 below
+//!   declared list compared whole, not a relaxed `contains` — none of the 33 below
 //!   needed that, checked by dumping every diagnostic of every witness once while
 //!   writing this file;
 //! - **the message names something.** Where the message quotes a culprit — a name, a
