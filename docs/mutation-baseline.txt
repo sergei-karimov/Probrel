@@ -21,12 +21,12 @@
 #
 # Прогон, из которого снят этот список (задача 9 плана 6, после последней правки
 # ядра): `--jobs 2 --timeout 90`, тесты `kestrel-machine` и `kestrel-infer`, 1727
-# мутантов за 15 часов: **1116 поймано, 121 выжило, 430 по таймауту, 60
-# нежизнеспособных** — исправлено кругом правок 1 (см. ниже), первоначально этот же
-# прогон дал 936/88/643/60. Числа отличаются от прежней оценки (1729/944/91/634/60) в
-# третьем знаке — тем же прогоном на дереве, прошедшем восемь задач правок ядра с этой
-# цели: часть мутантов, выживавших на старом снимке (в частности 16 в `log_prob`),
-# теперь ловится специализированными клетками `points.rs`.
+# мутантов за 15 часов: **1251 поймано, 171 выжило, 245 по таймауту, 60
+# нежизнеспособных** — исправлено кругами правок 1 и 2 (см. ниже), первоначально этот
+# же прогон дал 936/88/643/60. Числа отличаются от прежней оценки (1729/944/91/634/60)
+# в третьем знаке — тем же прогоном на дереве, прошедшем восемь задач правок ядра с
+# этой цели: часть мутантов, выживавших на старом снимке (в частности 16 в
+# `log_prob`), теперь ловится специализированными клетками `points.rs`.
 #
 # Круг правок 1 добавил 33 строки и убрал 213 из «таймаута»: контролируемый повтор
 # подмножества `num.rs` (функции `erfc`/`erfc_large`/`betacf`/`kolmogorov_q`/
@@ -37,11 +37,39 @@
 # ложными: 15-часовой прогон делил машину с чем-то ещё, и переподписка ядер превратила
 # 180 пойманных и 33 настоящих выживших в слово «таймаут» — тот же дефект, что уже
 # описан выше про четыре задачи на 68 мутантах `Builtin::sample`, только в масштабе
-# целого прогона, а не настройки `--jobs`. 33 настоящих выживших добавлены ниже
-# (раздел «Численные аппроксимации статистического хвоста»); оставшиеся 235 таймаутов
-# `num.rs`, а также все таймауты `dist.rs`/`prim.rs`/`mh.rs`/`smc.rs`, этим кругом не
-# перепроверялись и остаются как в оригинальном прогоне — они не доказаны ложными, но
-# и не доказаны настоящими: следующий чистый прогон может сократить список ещё.
+# целого прогона, а не настройки `--jobs`.
+#
+# Круг правок 2 перепроверил всё, что круг 1 оставил нетронутым: все оставшиеся 430
+# таймаутов, областью из функций, в которых они сидели (`timeout.txt` исходного
+# прогона, имя функции из хвоста строки, сгруппировано по файлу), — 980 мутантов
+# (соседи по функции пересчитались заодно, дороже, но не вредно), `--jobs 2
+# --timeout 90`, свободная машина. Эталонное время `cargo test --workspace`
+# (`/usr/bin/time`) до прогона — 15.65 с, после — 19.86 с: разошлись некритично.
+# Результат: из 430 — **135 поймано, 50 выжило, 245 подтверждённый таймаут**
+# (`eval`, `unit`, `Envelope::sample` и другие функции с генетически бесконечными
+# путями при определённой мутации — именно то, что и предсказывала документация
+# скрипта гейта про огибающую и непрерывные дроби). Итого по всему прогону: из 643
+# исходных таймаутов **398 были ложными**, и среди них **83 настоящих выживших**, о
+# которых никто не знал (33 из круга 1, 50 из круга 2).
+#
+# Перепроверка круга 2 сама не была идеальна, и это стоит сказать честно: несколько
+# мутантов `erfc`/`erfc_large` (соседи по регексу `erf`, уже решённые кругом 1) в этом
+# шестичасовом прогоне снова показались таймаутом, хоть круг 1 дважды — при 60 и при
+# 90 секундах — подтвердил, что они не таймаут. Здесь доверие оставлено более раннему,
+# дважды подтверждённому результату круга 1, а не одиночному противоречащему ему
+# результату круга 2: эти строки в список не попали. Это же наблюдение — довод в
+# пользу задания 2 (автоматическая проверка в `scripts/mutation-gate.sh`): человеку
+# сверять каждый раз вручную ненадёжно и дорого.
+#
+# Директивы для автоматической проверки на перегрузку (см. `scripts/mutation-gate.sh`,
+# § 3.5 дизайна): эталонное время — среднее двух измерений `Success`-сценария
+# `cargo-mutants` (14.564 с и 14.461 с); порог подобран так, чтобы поймать именно
+# найденную перегрузку (643 «таймаута» против 245 настоящих — кратность ×2.62), а не
+# обычный шум прогона (±27%, см. замер эталона выше).
+#
+# эталонное время теста: 14.5s
+# всего мутантов в базовом прогоне: 1727
+# порог подозрения на перегрузку: 2
 #
 # Формат: строка мутанта как её печатает `cargo-mutants`; всё после `#` скрипт
 # отбрасывает.
@@ -53,8 +81,10 @@
 # реализации, поэтому статистические тесты § 10 идут под `#[ignore]` с объявленным ESS
 # и допуском, измеренным на отдельном наборе семян. Мутант в теле сэмплера меняет
 # распределение выборки, а не её тип, и ни одна клетка матриц этого увидеть не может.
-# Это самый большой класс выживших (измерено: 66 из 121), и он был назван в дизайне
-# заранее — § 3.5, «честный пробел».
+# Это самый большой класс выживших (измерено: 72 из 171 — 66 из круга 0 плюс 6,
+# найденных перепроверкой круга правок 2: пять в `Builtin::sample` и `pick` из
+# `dist.rs`, категориальный выбор по весу), и он был назван в дизайне заранее — § 3.5,
+# «честный пробел».
 
 crates/kestrel-machine/src/dist.rs:368:14: replace > with >= in unit_open
 crates/kestrel-machine/src/dist.rs:380:14: replace < with <= in below
@@ -122,17 +152,25 @@ crates/kestrel-machine/src/dist.rs:991:67: replace * with + in Builtin<'p>::samp
 crates/kestrel-machine/src/dist.rs:991:67: replace * with / in Builtin<'p>::sample
 crates/kestrel-machine/src/dist.rs:991:74: replace - with + in Builtin<'p>::sample
 crates/kestrel-machine/src/dist.rs:1003:35: replace > with >= in Builtin<'p>::sample
+crates/kestrel-machine/src/dist.rs:991:74: replace - with / in Builtin<'p>::sample
+crates/kestrel-machine/src/dist.rs:998:28: replace < with <= in Builtin<'p>::sample
+crates/kestrel-machine/src/dist.rs:998:28: replace < with == in Builtin<'p>::sample
+crates/kestrel-machine/src/dist.rs:998:28: replace < with > in Builtin<'p>::sample
+crates/kestrel-machine/src/dist.rs:1019:41: replace + with * in Builtin<'p>::sample
+crates/kestrel-machine/src/dist.rs:1584:14: replace < with <= in pick  # выбор категории по весу (`u < acc`): различим только при точном равенстве накопленной суммы и порога — то же нулевой-вероятности событие, что и в `mh.rs::propose`
 
 # --- Эвристика поиска квантиля: окно, которое поиск сам себе исправляет ---
 #
 # `count_quantile` начинает обход от моды в окне шириной 40σ и расширяет его, если
-# не нашёл. Мутанты в вычислении моды, σ и ширины окна меняют, откуда начинается обход,
-# а не его результат: ответ остаётся тем же, меняется цена. Сравнения внутри обхода
-# различимы только **ровно на краю ступени**, а край известен не точнее самой pmf
-# (§ 4.11: `Binomial(10, ½).prob(2)` даёт 0.04394531249999992 вместо 45/1024, погрешность
+# не нашёл. Мутанты в вычислении моды, σ и ширины окна — что в самом `count_quantile`,
+# что в его вызывающих (`Builtin::quantile` считает моду и σ перед вызовом, и
+# перепроверка круга 2 нашла там ещё 8) — меняют, откуда начинается обход, а не его
+# результат: ответ остаётся тем же, меняется цена. Сравнения внутри обхода различимы
+# только **ровно на краю ступени**, а край известен не точнее самой pmf (§ 4.11:
+# `Binomial(10, ½).prob(2)` даёт 0.04394531249999992 вместо 45/1024, погрешность
 # 2·10⁻¹⁵ при допуске 10⁻¹²), поэтому клетка на краю закрепляла бы удачу. Измерено:
-# 9 из 121 — то же число, что в прежнем снимке; этот класс не сократился, потому что
-# его нельзя закрыть клеткой без разрушения самого свойства «край не проверяется».
+# 17 из 171 (9 из круга 0, 8 из круга правок 2); класс не сократился, потому что его
+# нельзя закрыть клеткой без разрушения самого свойства «край не проверяется».
 
 crates/kestrel-machine/src/dist.rs:444:38: replace + with - in count_quantile
 crates/kestrel-machine/src/dist.rs:444:38: replace + with * in count_quantile
@@ -143,6 +181,84 @@ crates/kestrel-machine/src/dist.rs:491:28: replace < with <= in count_quantile
 crates/kestrel-machine/src/dist.rs:503:13: replace > with >= in count_quantile
 crates/kestrel-machine/src/dist.rs:509:26: replace < with <= in count_quantile
 crates/kestrel-machine/src/dist.rs:544:33: replace | with ^ in uniform_int_quantile  # `fraction | (1 << 52)` против `^`: `fraction` замаскирован 52 битами, поэтому бит 52 всегда ноль и операции тождественны по построению
+crates/kestrel-machine/src/dist.rs:1183:38: replace * with / in Builtin<'p>::quantile
+crates/kestrel-machine/src/dist.rs:1183:38: replace * with + in Builtin<'p>::quantile
+crates/kestrel-machine/src/dist.rs:1184:41: replace + with - in Builtin<'p>::quantile
+crates/kestrel-machine/src/dist.rs:1184:41: replace + with * in Builtin<'p>::quantile
+crates/kestrel-machine/src/dist.rs:1188:27: replace * with / in Builtin<'p>::quantile
+crates/kestrel-machine/src/dist.rs:1188:27: replace * with + in Builtin<'p>::quantile
+crates/kestrel-machine/src/dist.rs:1188:34: replace - with / in Builtin<'p>::quantile
+crates/kestrel-machine/src/dist.rs:1188:34: replace - with + in Builtin<'p>::quantile
+
+# --- Веса выборочного распределения: точны только в вырожденном случае (находка 5) ---
+#
+# `compensated_sum`, `total_weight`, `normalized`, `weighted_mean`, `Dist::ess` держат
+# арифметику весов `Empirical`-распределения. Точно, до последнего бита, она проверена
+# только там, где у неё есть точный оракул — вырожденный апостериор из находки 5
+# (`condition(x == 2)`, среднее обязано быть ровно 2, не 2.000000000000001). Везде
+# иначе клетки матрицы запросов (`matrix.rs`) на `Empirical` — это записанные пробелы
+# (§ 3.3): они спрашивают только «вышло число», а не какое, потому что эталон для
+# взвешенного среднего/дисперсии на случайной выборке был бы копией реализации.
+# Мутация, которая не трогает вырожденный случай, через эти клетки не видна. Найдено
+# перепроверкой круга правок 2 (13 строк).
+
+crates/kestrel-machine/src/dist.rs:1471:39: replace * with / in Dist<'p>::ess
+crates/kestrel-machine/src/dist.rs:1600:24: replace + with - in compensated_sum
+crates/kestrel-machine/src/dist.rs:1600:24: replace + with * in compensated_sum
+crates/kestrel-machine/src/dist.rs:1601:22: replace += with -= in compensated_sum
+crates/kestrel-machine/src/dist.rs:1601:22: replace += with *= in compensated_sum
+crates/kestrel-machine/src/dist.rs:1601:38: replace >= with < in compensated_sum
+crates/kestrel-machine/src/dist.rs:1608:9: replace + with - in compensated_sum
+crates/kestrel-machine/src/dist.rs:1628:5: replace total_weight -> f64 with -1.0
+crates/kestrel-machine/src/dist.rs:1628:5: replace total_weight -> f64 with 1.0
+crates/kestrel-machine/src/dist.rs:1643:14: replace > with >= in normalized
+crates/kestrel-machine/src/dist.rs:1643:20: replace && with || in normalized
+crates/kestrel-machine/src/dist.rs:1675:77: replace * with / in weighted_mean
+crates/kestrel-machine/src/dist.rs:1675:77: replace * with + in weighted_mean
+
+# --- Вывод: снэпшот с одним зафиксированным сидом не задевает эти пороги ---
+#
+# `crates/kestrel-infer/tests/printing.rs` держит формат вывода снэпшотами
+# (`insta::assert_snapshot!`) на фиксированном сиде: конкретные значения, которые этот
+# сид производит, не приходятся ровно на пороги, которые мутируют эти три строки
+# (сравнение `>` в `print_summary`, два `>` и `&&` в `histogram` — бины гистограммы и
+# порог «показать эту строку»). Тот же класс нечувствительности к границе, что у
+# выборки выше, только в функции печати, а не в сэмплере. Найдено перепроверкой круга
+# правок 2.
+
+crates/kestrel-machine/src/dist.rs:1740:32: replace match guard table.len() <= MAX_ROWS with false in print_dist
+crates/kestrel-machine/src/dist.rs:1843:24: replace > with >= in print_summary
+crates/kestrel-machine/src/dist.rs:1876:25: replace && with || in histogram
+crates/kestrel-machine/src/dist.rs:1889:26: replace > with >= in histogram
+crates/kestrel-machine/src/dist.rs:1901:30: replace > with >= in histogram
+
+# --- num.rs: ветвь экстремального параметра (x > 10⁸), тот же класс, что у границ ---
+#
+# `lgamma` переключается на ряд Стирлинга при `x > 1e8`; сама ветка (`>` против
+# `==`/`>=`) и всё внутри `stirling_lgamma` проверяются только клетками границ на 10⁸
+# (§ 3.4) — а те, как и клетки квантиля на `Binomial(10⁸, ½)`, честно не утверждают
+# точное значение: эталон для `lgamma` при `x` порядка 10⁸ был бы копией реализации.
+# `erf` — тот же класс нечувствительности к границе, что у выборки выше. Найдено
+# перепроверкой круга правок 2 (18 строк, 15 из них в самом `stirling_lgamma`).
+
+crates/kestrel-machine/src/num.rs:21:10: replace > with == in lgamma
+crates/kestrel-machine/src/num.rs:21:10: replace > with >= in lgamma
+crates/kestrel-machine/src/num.rs:92:11: replace < with <= in erf
+crates/kestrel-machine/src/num.rs:52:20: replace * with / in stirling_lgamma
+crates/kestrel-machine/src/num.rs:52:20: replace * with + in stirling_lgamma
+crates/kestrel-machine/src/num.rs:56:15: replace / with * in stirling_lgamma
+crates/kestrel-machine/src/num.rs:56:15: replace / with % in stirling_lgamma
+crates/kestrel-machine/src/num.rs:56:22: replace * with / in stirling_lgamma
+crates/kestrel-machine/src/num.rs:56:29: replace - with + in stirling_lgamma
+crates/kestrel-machine/src/num.rs:56:36: replace / with * in stirling_lgamma
+crates/kestrel-machine/src/num.rs:56:36: replace / with % in stirling_lgamma
+crates/kestrel-machine/src/num.rs:56:43: replace + with - in stirling_lgamma
+crates/kestrel-machine/src/num.rs:56:43: replace + with * in stirling_lgamma
+crates/kestrel-machine/src/num.rs:56:50: replace * with / in stirling_lgamma
+crates/kestrel-machine/src/num.rs:56:50: replace * with + in stirling_lgamma
+crates/kestrel-machine/src/num.rs:56:57: replace / with * in stirling_lgamma
+crates/kestrel-machine/src/num.rs:56:57: replace / with % in stirling_lgamma
+crates/kestrel-machine/src/num.rs:56:9: replace + with - in stirling_lgamma
 
 # --- mh.rs: девять выживших, разобранных по одному ---
 #
@@ -246,4 +362,4 @@ crates/kestrel-infer/src/driver.rs:487:5: replace step_name -> &'static str with
 crates/kestrel-infer/src/driver.rs:487:5: replace step_name -> &'static str with "xyzzy"  # `step_name` используется единственный раз — в тексте `unreachable!` о шаге, которого на верхнем уровне быть не может
 crates/kestrel-machine/src/dist.rs:850:10: replace > with >= in ln_or_neg_inf  # ветвь `x <= 0` против `x < 0`: при `x = 0` обе дают `-inf`, потому что `ln 0` это и есть `-inf`
 
-# таймаутов: 430
+# таймаутов: 245
