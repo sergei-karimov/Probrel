@@ -6,3 +6,6 @@ target/
 .superpowers/
 mutants.out/
 mutants.out.old/
+mutants.out.corrected/
+mutants.out.*/
+*-run.log
