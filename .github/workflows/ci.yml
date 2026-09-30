@@ -1,9 +1,11 @@
 # Быстрый набор: формат, линтер и все тесты, кроме статистических.
 #
 # Конформная рамка (регистр кодов, свидетели, матрица запросов, границы параметров,
-# стратегии — 348 клеток и 32 свидетеля) входит в `cargo test` и отдельной задачи не
-# требует. Статистические тесты § 10 идут ночью: в debug они занимают минуты вместо
-# секунд, и в быстром наборе им места нет.
+# стратегии, точки плотности и квантиля) входит в `cargo test` и отдельной задачи не
+# требует. Числа клеток и свидетелей утверждаются самими тестами (`assert_eq!`) —
+# здесь их не считаем: пересказанное здесь число дрейфует от теста первым же ростом
+# рамки, а тест дрейфовать не может. Статистические тесты § 10 идут ночью: в debug
+# они занимают минуты вместо секунд, и в быстром наборе им места нет.
 name: CI
 
 on:
@@ -30,3 +32,44 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Тесты
         run: cargo test --workspace
+
+  # Третий уровень гейта: мутанты только по строкам этого PR, а не по всем шести
+  # файлам ядра. `--in-diff` — минуты, а не часы, потому что мутирует не файл, а
+  # диапазон строк, изменённых относительно базовой ветки; это доводит мутационный
+  # сигнал до автора правки за минуты вместо суток ожидания ночного прогона.
+  #
+  # Слепое пятно, ради которого ночной прогон остаётся: `--in-diff` видит только
+  # строки, которые правка тронула. Правка в одном файле может ослабить оракул в
+  # тесте, который судит совсем другой файл — например, сделать проверку в тесте
+  # менее строгой, — и тогда сотни мутантов в нетронутых строках тихо переходят из
+  # «поймано» в «выжило», а этот уровень гейта об этом никогда не узнает: диапазон
+  # мутации ограничен диффом по построению, а не по тесту. Полный ночной прогон по
+  # всем шести файлам — единственный уровень, который это видит, и отменить его
+  # нельзя.
+  mutants-diff:
+    name: Мутанты по диффу PR
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Установить cargo-mutants
+        run: cargo install cargo-mutants --locked
+      - name: Прогнать мутантов по диффу
+        run: |
+          git fetch --depth=1 origin ${{ github.base_ref }}
+          git diff origin/${{ github.base_ref }}...HEAD -- crates/kestrel-machine/src crates/kestrel-infer/src > /tmp/pr.diff
+          cargo mutants --in-diff /tmp/pr.diff --jobs 1 --timeout 90 \
+            --test-package kestrel-machine --test-package kestrel-infer \
+            --file crates/kestrel-machine/src/dist.rs \
+            --file crates/kestrel-machine/src/num.rs \
+            --file crates/kestrel-machine/src/prim.rs \
+            --file crates/kestrel-infer/src/driver.rs \
+            --file crates/kestrel-infer/src/mh.rs \
+            --file crates/kestrel-infer/src/smc.rs || true
+      - name: Сверить с базовым списком
+        run: ./scripts/mutation-gate.sh docs/mutation-baseline.txt mutants.out
