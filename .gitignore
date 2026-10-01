@@ -3,6 +3,7 @@ target/
 *.snap.new
 *.pending-snap
 .claude/worktrees/
+.idea/
 .superpowers/
 mutants.out/
 mutants.out.old/
