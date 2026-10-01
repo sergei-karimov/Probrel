@@ -8,7 +8,7 @@
 
 **Tech Stack:** Rust 1.97 (edition 2024); крейты `kestrel-syntax`, `kestrel-types`, `kestrel-core`, `kestrel-machine`, `kestrel-infer`, `kestrel-cli`; внешний инструмент `cargo-mutants` (только в ночном CI, зависимостью не становится).
 
-**Spec:** `docs/superpowers/specs/2026-09-27-kestrel-plan-6-conformance-design.md` (дизайн плана 6), подпроект `docs/superpowers/specs/2026-09-27-kestrel-v0.2-embeddable-engine-design.md` и основная `docs/superpowers/specs/2026-09-21-kestrel-core-v0.1-design.md` (§ 4.9, § 4.11, § 6, § 7, § 8, § 10).
+**Spec:** `docs/superpowers/specs/2026-09-27-kestrel-plan-6-conformance-design.md` (дизайн плана 6) и основная `docs/superpowers/specs/2026-09-21-kestrel-core-v0.1-design.md` (§ 4.9, § 4.11, § 6, § 7, § 8, § 10).
 
 ## Место в дорожной карте
 
