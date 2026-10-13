@@ -81,6 +81,7 @@ impl<'a> Lowerer<'a> {
                     .map(|v| VariantInfo {
                         name: v.name.clone(),
                         arity: v.fields.len() as u32,
+                        field_names: v.field_names.clone(),
                     })
                     .collect(),
             })

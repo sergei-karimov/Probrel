@@ -287,8 +287,18 @@ fn write_value(v: &Value<'_>, p: &Program, out: &mut String) {
             out.push(']');
         }
         Value::Ctor(tag, fields) => {
-            out.push_str(variant_name(p, *tag));
-            if !fields.is_empty() {
+            let info = &p.enums[tag.enum_id as usize].variants[tag.variant as usize];
+            out.push_str(&info.name);
+            if !info.field_names.is_empty() {
+                out.push_str(" { ");
+                for (i, field) in info.field_names.iter().enumerate() {
+                    if i > 0 { out.push_str(", "); }
+                    out.push_str(field);
+                    out.push_str(": ");
+                    write_value(&fields[i], p, out);
+                }
+                out.push_str(" }");
+            } else if !fields.is_empty() {
                 out.push('(');
                 write_all(fields.iter(), p, out);
                 out.push(')');
@@ -313,10 +323,6 @@ fn write_all<'a, 'p: 'a>(
         }
         write_value(item, p, out);
     }
-}
-
-fn variant_name(p: &Program, tag: Tag) -> &str {
-    &p.enums[tag.enum_id as usize].variants[tag.variant as usize].name
 }
 
 #[cfg(test)]

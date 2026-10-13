@@ -134,6 +134,7 @@ pub struct EnumInfo {
 pub struct VariantInfo {
     pub name: String,
     pub arity: u32,
+    pub field_names: Vec<String>,
 }
 
 #[derive(Debug)]

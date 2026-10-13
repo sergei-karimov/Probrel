@@ -40,10 +40,12 @@ fn enums() -> Vec<EnumInfo> {
                 VariantInfo {
                     name: "Forward".into(),
                     arity: 1,
+                    field_names: vec![],
                 },
                 VariantInfo {
                     name: "Enumerate".into(),
                     arity: 0,
+                    field_names: vec![],
                 },
             ],
         },
@@ -53,10 +55,12 @@ fn enums() -> Vec<EnumInfo> {
                 VariantInfo {
                     name: "Victim".into(),
                     arity: 0,
+                    field_names: vec![],
                 },
                 VariantInfo {
                     name: "Call".into(),
                     arity: 1,
+                    field_names: vec![],
                 },
             ],
         },

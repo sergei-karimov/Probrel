@@ -403,10 +403,12 @@ mod tests {
                     VariantInfo {
                         name: "Victim".into(),
                         arity: 0,
+                        field_names: vec![],
                     },
                     VariantInfo {
                         name: "Call".into(),
                         arity: 1,
+                        field_names: vec![],
                     },
                 ],
             }],

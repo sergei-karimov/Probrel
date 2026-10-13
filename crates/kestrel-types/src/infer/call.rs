@@ -16,6 +16,17 @@ impl Checker {
     /// call (or the method name of a UFCS call).
     pub fn value_ref(&mut self, name: &str, span: Span, in_call: bool) -> R<hir::Expr> {
         let Some(res) = self.lookup(name) else {
+            if in_call {
+                if let Some(&enum_id) = self.enum_ids.get(name) {
+                    if self.enums[enum_id as usize].record_fields().is_some() {
+                        return Err(self.error(Diagnostic::new(
+                            codes::RECORD_POSITIONAL,
+                            format!("запись `{name}` не имеет позиционного конструктора; используйте `{name} {{ ... }}`"),
+                            span,
+                        )));
+                    }
+                }
+            }
             return Err(self.unknown_name(name, span));
         };
         let (kind, ty) = match res {

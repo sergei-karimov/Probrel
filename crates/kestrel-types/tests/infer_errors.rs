@@ -36,6 +36,13 @@ fn unknown_record_field_is_not_a_missing_ufcs_function() {
 }
 
 #[test]
+fn record_has_no_positional_constructor() {
+    insta::assert_snapshot!(diags("record Company { revenue: Float }\nlet c = Company(1.0)"), @r"
+    K0110 запись `Company` не имеет позиционного конструктора; используйте `Company { ... }` @42..49
+    ");
+}
+
+#[test]
 fn k0103_unknown_type() {
     insta::assert_snapshot!(diags("fn f(x: Rolee) -> Int { 1 }"), @"K0103 неизвестный тип `Rolee` @8..13");
 }
