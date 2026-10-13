@@ -18,6 +18,25 @@ fn frequency(company: Company, coefficients: Coefficients) -> Float {
     coefficients.intercept + coefficients.revenue * company.revenue + coefficients.records * to_float(company.personal_records) + coefficients.protection * company.protection_score
 }
 
+model severity_sum(n: Int, shape: Float, scale: Float) -> Float {
+    if n == 0 {
+        0.0
+    } else {
+        sample(Gamma(shape, scale)) + severity_sum(n - 1, shape, scale)
+    }
+}
+
+model annual_loss(company: Company, coefficients: Coefficients) -> Float {
+    let bad_year = sample(Gamma(4.0, 0.25))
+    let c_rate = exp(frequency(company, coefficients))
+    let i_rate = c_rate * 0.7
+    let a_rate = c_rate * 1.3
+    let c_count = sample(Poisson(bad_year * c_rate))
+    let i_count = sample(Poisson(bad_year * i_rate))
+    let a_count = sample(Poisson(bad_year * a_rate))
+    severity_sum(c_count, 2.0, 1000.0) + severity_sum(i_count, 2.5, 700.0) + severity_sum(a_count, 1.8, 500.0)
+}
+
 let company = Company {
     country: "EE",
     industry: 6201,
@@ -34,3 +53,7 @@ let coefficients = Coefficients {
 }
 
 print(frequency(company: company, coefficients: coefficients))
+let annual = infer(Forward(2000), annual_loss(company: company, coefficients: coefficients))
+print(annual.mean)
+print(annual.quantile(0.5))
+print(annual.quantile(0.99))

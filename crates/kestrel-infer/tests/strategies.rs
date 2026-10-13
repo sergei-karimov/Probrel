@@ -205,6 +205,27 @@ print(prior.log_evidence)
 }
 
 #[test]
+fn cyber_loss_small_model_has_unit_bad_year_mean_and_zero_zero_frequency_loss() {
+    let src = "\
+model year_factor() -> Float {
+    let raw = sample(Gamma(4.0, 0.25))
+    raw / 1.0
+}
+model zero_loss() -> Float {
+    let n = sample(Poisson(0.0))
+    if n == 0 { 0.0 } else { 99.0 }
+}
+let factor = infer(Forward(20000), year_factor())
+let zero = infer(Forward(1000), zero_loss())
+print(factor.mean)
+print(zero.mean)
+";
+    let values = numbers(&out(src));
+    assert!((values[0] - 1.0).abs() < 0.03, "bad-year mean = {}", values[0]);
+    close(values[1], 0.0, 0.0, "zero frequency loss");
+}
+
+#[test]
 fn enumerate_needs_a_finite_support() {
     let counted = err("\
 model m() -> Int {
