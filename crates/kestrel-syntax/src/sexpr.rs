@@ -27,7 +27,12 @@ fn record_decl(r: &RecordDecl) -> String {
         .iter()
         .map(|f| format!("({} {})", f.name.name, ty(&f.ty)))
         .collect::<Vec<_>>();
-    paren("record", &std::iter::once(r.name.name.clone()).chain(fields).collect::<Vec<_>>())
+    paren(
+        "record",
+        &std::iter::once(r.name.name.clone())
+            .chain(fields)
+            .collect::<Vec<_>>(),
+    )
 }
 
 fn enum_decl(e: &EnumDecl) -> String {
@@ -107,7 +112,11 @@ pub fn expr(e: &Expr) -> String {
         ExprKind::List(es) => paren("list", &exprs(es)),
         ExprKind::RecordLit { name, fields, base } => {
             let mut parts = vec![name.name.clone()];
-            parts.extend(fields.iter().map(|f| format!("({} {})", f.name.name, expr(&f.value))));
+            parts.extend(
+                fields
+                    .iter()
+                    .map(|f| format!("({} {})", f.name.name, expr(&f.value))),
+            );
             if let Some(base) = base {
                 parts.push(format!("(.. {})", expr(base)));
             }
@@ -115,7 +124,9 @@ pub fn expr(e: &Expr) -> String {
         }
         ExprKind::Block(b) => block(b),
         ExprKind::Call { callee, args } => {
-            let parts: Vec<String> = std::iter::once(expr(callee)).chain(exprs(args)).collect();
+            let parts: Vec<String> = std::iter::once(expr(callee))
+                .chain(args.iter().map(arg))
+                .collect();
             paren("call", &parts)
         }
         ExprKind::Method {
@@ -130,7 +141,7 @@ pub fn expr(e: &Expr) -> String {
         } => {
             let parts: Vec<String> = [expr(receiver), name.name.clone()]
                 .into_iter()
-                .chain(exprs(args))
+                .chain(args.iter().map(arg))
                 .collect();
             paren("mcall", &parts)
         }
@@ -173,6 +184,13 @@ pub fn expr(e: &Expr) -> String {
 
 fn exprs(es: &[Expr]) -> Vec<String> {
     es.iter().map(expr).collect()
+}
+
+fn arg(a: &Arg) -> String {
+    match &a.name {
+        Some(name) => format!("({} {})", name.name, expr(&a.value)),
+        None => expr(&a.value),
+    }
 }
 
 fn lit(l: &Lit) -> String {

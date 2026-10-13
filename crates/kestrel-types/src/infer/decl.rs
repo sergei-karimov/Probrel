@@ -2,7 +2,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use kestrel_syntax::ast::{self, EnumDecl, FnDecl, FnKind, PatternKind, RecordDecl, StmtKind, TopLevel};
+use kestrel_syntax::ast::{
+    self, EnumDecl, FnDecl, FnKind, PatternKind, RecordDecl, StmtKind, TopLevel,
+};
 use kestrel_syntax::{Diagnostic, Span, parse};
 
 use super::{Checker, Ctx, GlobalSig, Reason};
@@ -182,14 +184,19 @@ impl Checker {
 
     fn collect_records(&mut self, decls: &[&RecordDecl]) {
         for r in decls {
-            if BUILTIN_TYPES.contains(&r.name.name.as_str()) || self.enum_ids.contains_key(&r.name.name) {
+            if BUILTIN_TYPES.contains(&r.name.name.as_str())
+                || self.enum_ids.contains_key(&r.name.name)
+            {
                 self.duplicate(&r.name.name, r.name.span);
                 continue;
             }
             let id = self.enums.len() as EnumId;
             self.enum_ids.insert(r.name.name.clone(), id);
             let empty = HashMap::new();
-            let scope = TypeScope { enums: &self.enum_ids, gens: &empty };
+            let scope = TypeScope {
+                enums: &self.enum_ids,
+                gens: &empty,
+            };
             let mut fields = Vec::new();
             let mut names = Vec::new();
             let mut seen = HashSet::new();
@@ -209,7 +216,11 @@ impl Checker {
             }
             self.enums.push(EnumDef {
                 name: r.name.name.clone(),
-                variants: vec![VariantDef { name: r.name.name.clone(), fields, field_names: names }],
+                variants: vec![VariantDef {
+                    name: r.name.name.clone(),
+                    fields,
+                    field_names: names,
+                }],
                 prelude: false,
             });
         }
@@ -271,6 +282,7 @@ impl Checker {
                 ty: Ty::func(tys, ret),
             },
             gen_names: f.generics.iter().map(|g| g.name.clone()).collect(),
+            param_names: f.params.iter().map(|p| p.name.name.clone()).collect(),
         });
         Some(id)
     }

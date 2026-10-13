@@ -142,11 +142,25 @@ impl Parser {
     }
 
     /// `(` expr,* `)` with an optional trailing comma.
-    fn args(&mut self) -> PResult<Vec<Expr>> {
+    fn args(&mut self) -> PResult<Vec<Arg>> {
         self.expect(&TokenKind::LParen, "`(`")?;
         let mut args = Vec::new();
         while !self.at(&TokenKind::RParen) {
-            args.push(self.expr()?);
+            let start = self.span();
+            let (name, value) = if matches!(self.peek(), TokenKind::Ident(_))
+                && matches!(self.peek_at(1), TokenKind::Colon)
+            {
+                let name = self.ident()?;
+                self.expect(&TokenKind::Colon, "`:`")?;
+                (Some(name), self.expr()?)
+            } else {
+                (None, self.expr()?)
+            };
+            args.push(Arg {
+                name,
+                span: start.to(value.span),
+                value,
+            });
             if !self.eat(&TokenKind::Comma) {
                 break;
             }
@@ -168,7 +182,10 @@ impl Parser {
                 ExprKind::Var(name)
             }
             TokenKind::UIdent(name) => {
-                let ident = Ident { name, span: self.bump().span };
+                let ident = Ident {
+                    name,
+                    span: self.bump().span,
+                };
                 if self.record_literals && self.at(&TokenKind::LBrace) {
                     return self.record_literal(ident);
                 }

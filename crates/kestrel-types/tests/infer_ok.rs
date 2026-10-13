@@ -54,6 +54,14 @@ fn ufcs_and_lambda_parameters_typed_from_context() {
 }
 
 #[test]
+fn named_arguments_are_checked_in_parameter_order() {
+    insta::assert_snapshot!(hir("fn exposure(company: Int, multiplier: Float) -> Float { multiplier }\nlet x = exposure(multiplier: 2.0, company: 7)"), @r#"
+    (fn exposure ((company : Int) (multiplier : Float)) -> Float (block multiplier))
+    (let (x : Float) (call : Float exposure 7 2.0))
+    "#);
+}
+
+#[test]
 fn recursion_and_mutual_recursion() {
     insta::assert_snapshot!(hir("fn fact(n: Int) -> Int {\n    if n <= 1 { 1 } else { n * fact(n - 1) }\n}\nfn even(n: Int) -> Bool { if n == 0 { true } else { odd(n - 1) } }\nfn odd(n: Int) -> Bool { if n == 0 { false } else { even(n - 1) } }"), @r"
     (fn fact ((n : Int)) -> Int (block (if : Int (<= : Bool n 1) (block 1) (block (* : Int n (call : Int fact (- : Int n 1)))))))

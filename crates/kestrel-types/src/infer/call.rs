@@ -89,7 +89,7 @@ impl Checker {
         &mut self,
         receiver: &ast::Expr,
         name: &Ident,
-        args: Option<&[ast::Expr]>,
+        args: Option<&[ast::Arg]>,
         span: Span,
         wants_model: bool,
     ) -> R<hir::Expr> {
@@ -117,15 +117,29 @@ impl Checker {
                 }
             }
             if matches!(self.u.resolve(&base.ty), Ty::Error) {
-                return Ok(hir::Expr { kind: hir::ExprKind::Field { base: Box::new(base), enum_id: 0, index: 0, arity: 0 }, ty: Ty::Error, span });
+                return Ok(hir::Expr {
+                    kind: hir::ExprKind::Field {
+                        base: Box::new(base),
+                        enum_id: 0,
+                        index: 0,
+                        arity: 0,
+                    },
+                    ty: Ty::Error,
+                    span,
+                });
             }
         }
         let callee = ast::Expr {
             kind: ExprKind::Var(name.name.clone()),
             span: name.span,
         };
-        let all: Vec<&ast::Expr> = std::iter::once(receiver)
-            .chain(args.unwrap_or_default())
+        let receiver_arg = ast::Arg {
+            name: None,
+            value: receiver.clone(),
+            span: receiver.span,
+        };
+        let all: Vec<ast::Arg> = std::iter::once(receiver_arg)
+            .chain(args.unwrap_or_default().iter().cloned())
             .collect();
         self.call(&callee, &all, span, wants_model)
     }
@@ -135,7 +149,7 @@ impl Checker {
     pub fn call(
         &mut self,
         callee: &ast::Expr,
-        args: &[&ast::Expr],
+        args: &[ast::Arg],
         span: Span,
         wants_model: bool,
     ) -> R<hir::Expr> {
@@ -167,7 +181,12 @@ impl Checker {
             None => self.infer(callee)?,
         };
         let (param_tys, ret) = self.callee_type(&callee_h, args.len())?;
-        let args_h = self.check_args(args, param_tys, span)?;
+        let names = name.and_then(|n| match self.lookup(n) {
+            Some(Res::Global(id)) => Some(self.globals[id as usize].param_names.clone()),
+            _ => None,
+        });
+        let ordered = self.order_args(args, names.as_deref(), span)?;
+        let args_h = self.check_args(&ordered, param_tys, span)?;
         Ok(hir::Expr {
             kind: hir::ExprKind::Call {
                 callee: Box::new(callee_h),
@@ -238,7 +257,7 @@ impl Checker {
     fn model_call(
         &mut self,
         id: hir::GlobalId,
-        args: &[&ast::Expr],
+        args: &[ast::Arg],
         span: Span,
         wants_model: bool,
     ) -> R<hir::Expr> {
@@ -246,7 +265,9 @@ impl Checker {
         let Ty::Fn(params, ret) = self.u.instantiate(&scheme, self.level) else {
             unreachable!("signatures are function types")
         };
-        let args_h = self.check_args(args, Some(params), span)?;
+        let names = self.globals[id as usize].param_names.clone();
+        let ordered = self.order_args(args, Some(&names), span)?;
+        let args_h = self.check_args(&ordered, Some(params), span)?;
         let (mode, ty) = if self.ctx == Ctx::Model && !wants_model {
             (ModelCall::Run, *ret)
         } else {
@@ -261,5 +282,88 @@ impl Checker {
             ty,
             span,
         })
+    }
+
+    fn order_args<'a>(
+        &mut self,
+        args: &'a [ast::Arg],
+        names: Option<&[String]>,
+        span: Span,
+    ) -> R<Vec<&'a ast::Expr>> {
+        if args.iter().all(|a| a.name.is_none()) {
+            return Ok(args.iter().map(|a| &a.value).collect());
+        }
+        let Some(names) = names else {
+            let arg = args.iter().find(|a| a.name.is_some()).unwrap();
+            let name = arg.name.as_ref().unwrap();
+            return Err(self.error(Diagnostic::new(
+                codes::BAD_NAMED_ARGUMENT,
+                format!(
+                    "неверный именованный аргумент `{}`: имя параметра недоступно",
+                    name.name
+                ),
+                name.span,
+            )));
+        };
+        let mut used = vec![false; names.len()];
+        let mut ordered: Vec<Option<&ast::Expr>> = vec![None; names.len()];
+        let mut next_pos = 0;
+        for arg in args {
+            let index = if let Some(name) = &arg.name {
+                let Some(index) = names.iter().position(|n| n == &name.name) else {
+                    return Err(self.error(Diagnostic::new(
+                        codes::BAD_NAMED_ARGUMENT,
+                        format!(
+                            "неверный именованный аргумент `{}`: такого параметра нет",
+                            name.name
+                        ),
+                        name.span,
+                    )));
+                };
+                index
+            } else {
+                while next_pos < used.len() && used[next_pos] {
+                    next_pos += 1;
+                }
+                if next_pos >= names.len() {
+                    return Err(self.error(Diagnostic::new(
+                        codes::ARG_COUNT,
+                        format!(
+                            "неверное число аргументов: ожидалось {}, передано {}",
+                            names.len(),
+                            args.len()
+                        ),
+                        span,
+                    )));
+                }
+                next_pos
+            };
+            if used[index] {
+                let shown = arg
+                    .name
+                    .as_ref()
+                    .map(|n| n.name.as_str())
+                    .unwrap_or("позиционный");
+                return Err(self.error(Diagnostic::new(
+                    codes::BAD_NAMED_ARGUMENT,
+                    format!("неверный именованный аргумент `{shown}`: аргумент указан повторно"),
+                    arg.span,
+                )));
+            }
+            used[index] = true;
+            ordered[index] = Some(&arg.value);
+        }
+        if used.iter().any(|x| !x) {
+            return Err(self.error(Diagnostic::new(
+                codes::ARG_COUNT,
+                format!(
+                    "неверное число аргументов: ожидалось {}, передано {}",
+                    names.len(),
+                    args.len()
+                ),
+                span,
+            )));
+        }
+        Ok(ordered.into_iter().map(Option::unwrap).collect())
     }
 }

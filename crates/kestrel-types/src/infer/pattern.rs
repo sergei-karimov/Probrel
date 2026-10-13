@@ -24,6 +24,15 @@ impl Checker {
                 hir::PatternKind::Lit(l.clone())
             }
             PatternKind::Ctor { name, args } => {
+                if let Some(&en) = self.enum_ids.get(&name.name)
+                    && self.enums[en as usize].record_fields().is_some()
+                {
+                    return Err(self.error(Diagnostic::new(
+                        codes::RECORD_POSITIONAL,
+                        format!("запись `{}` не имеет позиционного конструктора; используйте `{}` {{ ... }}", name.name, name.name),
+                        name.span,
+                    )));
+                }
                 let Some(&(en, tag)) = self.ctors.get(&name.name) else {
                     let mut d = Diagnostic::new(
                         codes::UNKNOWN_NAME,

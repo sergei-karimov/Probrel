@@ -40,6 +40,9 @@ fn record_has_no_positional_constructor() {
     insta::assert_snapshot!(diags("record Company { revenue: Float }\nlet c = Company(1.0)"), @r"
     K0110 запись `Company` не имеет позиционного конструктора; используйте `Company { ... }` @42..49
     ");
+    insta::assert_snapshot!(diags("record Company { revenue: Float }\nlet c = Company { revenue: 1.0 }\nlet x = match c { Company(v) => v }"), @r"
+    K0110 запись `Company` не имеет позиционного конструктора; используйте `Company` { ... } @85..92
+    ");
 }
 
 #[test]
@@ -89,6 +92,16 @@ fn k0201_num_is_not_generalized_through_an_alias() {
 fn k0202_argument_count() {
     insta::assert_snapshot!(diags("let y = max(1, 2, 3)"), @"K0202 неверное число аргументов: ожидалось 2, передано 3 @8..20");
     insta::assert_snapshot!(diags("enum Obs { Call(Int), Quiet }\nlet k = match Quiet { Call(a, b) => a, Quiet => 0 }"), @"K0202 у конструктора `Call` полей: 1, в образце: 2 @52..62");
+}
+
+#[test]
+fn k0206_named_argument_errors() {
+    insta::assert_snapshot!(diags("fn f(company: Int, multiplier: Float) -> Float { multiplier }\nlet x = f(company: 1, company: 2)"), @r"
+    K0206 неверный именованный аргумент `company`: аргумент указан повторно @84..94
+    ");
+    insta::assert_snapshot!(diags("fn f(company: Int) -> Int { company }\nlet x = f(revenue: 1)"), @r"
+    K0206 неверный именованный аргумент `revenue`: такого параметра нет @48..55
+    ");
 }
 
 #[test]

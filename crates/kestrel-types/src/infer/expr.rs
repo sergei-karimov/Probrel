@@ -59,8 +59,7 @@ impl Checker {
                 (hir::ExprKind::Block(h), ty)
             }
             ExprKind::Call { callee, args } => {
-                let args: Vec<&ast::Expr> = args.iter().collect();
-                return self.call(callee, &args, span, false);
+                return self.call(callee, args, span, false);
             }
             ExprKind::Method {
                 receiver,
@@ -117,8 +116,7 @@ impl Checker {
                 });
             }
             ExprKind::Call { callee, args } if self.expects_model(expected) => {
-                let args: Vec<&ast::Expr> = args.iter().collect();
-                let h = self.call(callee, &args, span, true)?;
+                let h = self.call(callee, args, span, true)?;
                 self.unify_at(expected, &h.ty, span, reason)?;
                 return Ok(h);
             }
@@ -400,7 +398,10 @@ impl Checker {
             let Some(index) = field_names.iter().position(|n| n == &field.name.name) else {
                 return Err(self.error(kestrel_syntax::Diagnostic::new(
                     crate::codes::UNKNOWN_FIELD,
-                    format!("неизвестное поле `{}` записи `{}`", field.name.name, name.name),
+                    format!(
+                        "неизвестное поле `{}` записи `{}`",
+                        field.name.name, name.name
+                    ),
                     field.name.span,
                 )));
             };
@@ -422,7 +423,18 @@ impl Checker {
         }
         let args = values.into_iter().map(Option::unwrap).collect::<Vec<_>>();
         let callee_ty = Ty::func(field_types, Ty::Enum(enum_id));
-        let callee = hir::Expr { kind: hir::ExprKind::Ctor(enum_id, 0), ty: callee_ty, span: name.span };
-        Ok(hir::Expr { kind: hir::ExprKind::Call { callee: Box::new(callee), args }, ty: Ty::Enum(enum_id), span })
+        let callee = hir::Expr {
+            kind: hir::ExprKind::Ctor(enum_id, 0),
+            ty: callee_ty,
+            span: name.span,
+        };
+        Ok(hir::Expr {
+            kind: hir::ExprKind::Call {
+                callee: Box::new(callee),
+                args,
+            },
+            ty: Ty::Enum(enum_id),
+            span,
+        })
     }
 }

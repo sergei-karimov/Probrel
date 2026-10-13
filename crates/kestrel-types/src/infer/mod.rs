@@ -49,6 +49,7 @@ pub(crate) struct GlobalSig {
     pub kind: FnKind,
     pub scheme: Scheme,
     pub gen_names: Vec<String>,
+    pub param_names: Vec<String>,
 }
 
 pub(crate) struct Checker {

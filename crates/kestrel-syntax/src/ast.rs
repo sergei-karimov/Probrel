@@ -143,13 +143,13 @@ pub enum ExprKind {
     Block(Block),
     Call {
         callee: Box<Expr>,
-        args: Vec<Expr>,
+        args: Vec<Arg>,
     },
     /// `receiver.name` (`args == None`) or `receiver.name(args)`; UFCS, spec § 4.5.
     Method {
         receiver: Box<Expr>,
         name: Ident,
-        args: Option<Vec<Expr>>,
+        args: Option<Vec<Arg>>,
     },
     Unary {
         op: UnOp,
@@ -174,6 +174,13 @@ pub enum ExprKind {
         scrutinee: Box<Expr>,
         arms: Vec<Arm>,
     },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Arg {
+    pub name: Option<Ident>,
+    pub value: Expr,
+    pub span: Span,
 }
 
 #[derive(Clone, Debug, PartialEq)]
