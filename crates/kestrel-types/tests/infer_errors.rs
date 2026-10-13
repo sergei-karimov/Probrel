@@ -102,6 +102,9 @@ fn k0206_named_argument_errors() {
     insta::assert_snapshot!(diags("fn f(company: Int) -> Int { company }\nlet x = f(revenue: 1)"), @r"
     K0206 неверный именованный аргумент `revenue`: такого параметра нет @48..55
     ");
+    insta::assert_snapshot!(diags("fn f(company: Int, revenue: Int) -> Int { company }\nlet x = f(company: 1)"), @r"
+    K0206 неверный именованный аргумент: не указан параметр `revenue` @60..73
+    ");
 }
 
 #[test]

@@ -354,13 +354,14 @@ impl Checker {
             ordered[index] = Some(&arg.value);
         }
         if used.iter().any(|x| !x) {
+            let missing = names
+                .iter()
+                .enumerate()
+                .find_map(|(i, name)| (!used[i]).then_some(name.as_str()))
+                .unwrap_or("<неизвестен>");
             return Err(self.error(Diagnostic::new(
-                codes::ARG_COUNT,
-                format!(
-                    "неверное число аргументов: ожидалось {}, передано {}",
-                    names.len(),
-                    args.len()
-                ),
+                codes::BAD_NAMED_ARGUMENT,
+                format!("неверный именованный аргумент: не указан параметр `{missing}`"),
                 span,
             )));
         }
