@@ -168,8 +168,11 @@ impl Parser {
                 ExprKind::Var(name)
             }
             TokenKind::UIdent(name) => {
-                self.bump();
-                ExprKind::UName(name)
+                let ident = Ident { name, span: self.bump().span };
+                if self.record_literals && self.at(&TokenKind::LBrace) {
+                    return self.record_literal(ident);
+                }
+                ExprKind::UName(ident.name)
             }
             TokenKind::LParen => return self.paren_or_tuple(),
             TokenKind::LBracket => {
@@ -209,7 +212,10 @@ impl Parser {
                 span: start.to(end),
             });
         }
+        let saved = self.record_literals;
+        self.record_literals = true;
         let first = self.expr()?;
+        self.record_literals = saved;
         if !self.eat(&TokenKind::Comma) {
             self.expect(&TokenKind::RParen, "`,` или `)`")?;
             return Ok(first);
@@ -230,6 +236,38 @@ impl Parser {
         Ok(Expr {
             kind: ExprKind::Tuple(elems),
             span,
+        })
+    }
+
+    fn record_literal(&mut self, name: Ident) -> PResult<Expr> {
+        let start = name.span;
+        self.expect(&TokenKind::LBrace, "`{`")?;
+        self.skip_newlines();
+        let mut fields = Vec::new();
+        let mut base = None;
+        while !self.at(&TokenKind::RBrace) {
+            if self.eat(&TokenKind::DotDot) {
+                base = Some(Box::new(self.expr()?));
+            } else {
+                let field_name = self.ident()?;
+                self.expect(&TokenKind::Colon, "`:` и значение поля")?;
+                let value = self.expr()?;
+                fields.push(RecordExprField {
+                    span: field_name.span.to(value.span),
+                    name: field_name,
+                    value,
+                });
+            }
+            self.skip_newlines();
+            if !self.eat(&TokenKind::Comma) {
+                break;
+            }
+            self.skip_newlines();
+        }
+        let end = self.expect(&TokenKind::RBrace, "`,` или `}`")?;
+        Ok(Expr {
+            kind: ExprKind::RecordLit { name, fields, base },
+            span: start.to(end),
         })
     }
 
@@ -265,7 +303,7 @@ impl Parser {
 
     fn if_expr(&mut self) -> PResult<Expr> {
         let start = self.bump().span; // `if`
-        let cond = self.expr()?;
+        let cond = self.scrutinee(Self::expr)?;
         let then = self.block()?;
         // `}` and `else` may be on different lines (spec § 4.2).
         if self.at(&TokenKind::Newline) && matches!(self.peek_at(1), TokenKind::Else) {
@@ -299,7 +337,7 @@ impl Parser {
 
     fn match_expr(&mut self) -> PResult<Expr> {
         let start = self.bump().span; // `match`
-        let scrutinee = self.expr()?;
+        let scrutinee = self.scrutinee(Self::expr)?;
         self.expect(&TokenKind::LBrace, "`{`")?;
         self.skip_newlines();
         let mut arms = Vec::new();

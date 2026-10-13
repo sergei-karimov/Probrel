@@ -50,6 +50,13 @@ impl Checker {
                 }
                 (hir::ExprKind::List(hs), Ty::list(elem))
             }
+            ExprKind::RecordLit { .. } => {
+                return Err(self.error(kestrel_syntax::Diagnostic::new(
+                    crate::codes::UNKNOWN_NAME,
+                    "записи ещё не проверяются проверкой типов",
+                    span,
+                )));
+            }
             ExprKind::Block(b) => {
                 let h = self.block(b, None)?;
                 let ty = h.tail.as_ref().map_or(Ty::Unit, |t| t.ty.clone());

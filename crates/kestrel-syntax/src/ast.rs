@@ -135,6 +135,11 @@ pub enum ExprKind {
     UName(String),
     Tuple(Vec<Expr>),
     List(Vec<Expr>),
+    RecordLit {
+        name: Ident,
+        fields: Vec<RecordExprField>,
+        base: Option<Box<Expr>>,
+    },
     Block(Block),
     Call {
         callee: Box<Expr>,
@@ -169,6 +174,13 @@ pub enum ExprKind {
         scrutinee: Box<Expr>,
         arms: Vec<Arm>,
     },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct RecordExprField {
+    pub name: Ident,
+    pub value: Expr,
+    pub span: Span,
 }
 
 #[derive(Clone, Debug, PartialEq)]

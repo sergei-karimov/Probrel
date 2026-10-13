@@ -83,6 +83,8 @@ pub enum TokenKind {
     Colon,
     #[token(".")]
     Dot,
+    #[token("..")]
+    DotDot,
     #[token("->")]
     Arrow,
     #[token("=>")]
@@ -203,6 +205,7 @@ impl TokenKind {
             Comma => ",",
             Colon => ":",
             Dot => ".",
+            DotDot => "..",
             Arrow => "->",
             FatArrow => "=>",
             Eq => "=",

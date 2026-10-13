@@ -79,6 +79,25 @@ fn a_bare_lambda_is_not_a_valid_binary_operand() {
 }
 
 #[test]
+fn record_literals_and_updates() {
+    let r = parse("let c = Company { country: \"EE\", revenue: 1.0 }\nlet d = Company { ..c, revenue: 2.0 }");
+    assert!(r.diagnostics.is_empty(), "{:#?}", r.diagnostics);
+    assert_eq!(program_to_sexpr(&r.program), "(let c (record Company (country \"EE\") (revenue 1.0)))\n(let d (record Company (revenue 2.0) (.. c)))");
+}
+
+#[test]
+fn record_literals_are_disabled_in_block_only_scrutinees() {
+    let r = parse("if x == Calm { print(1) }\nmatch x { Calm => 1 }\nfor x in Calm { print(x) }");
+    assert!(r.diagnostics.is_empty(), "{:#?}", r.diagnostics);
+}
+
+#[test]
+fn parenthesized_scrutinee_can_contain_a_record_literal() {
+    let r = parse("if (Company { country: \"EE\" }) == x { print(1) }");
+    assert!(r.diagnostics.is_empty(), "{:#?}", r.diagnostics);
+}
+
+#[test]
 fn match_arms_by_newline_or_comma() {
     insta::assert_snapshot!(ast("match role {\n    Victim => 3.0\n    Perpetrator => 8.0\n}\nmatch o { Call(n) => n, Pair(n, _) => -n, _ => 0 }\nmatch t {\n    (0, true) => \"a\",\n    (-1, b) => \"b\",\n    \"s\" => \"c\",\n}"), @r#"
     (match role (Victim => 3.0) (Perpetrator => 8.0))

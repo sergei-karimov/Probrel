@@ -96,6 +96,7 @@ struct Parser {
     /// Set once K0012 has been reported, so a deep cascade of unwinding
     /// `Err`s never produces more than one diagnostic.
     too_deep_reported: bool,
+    record_literals: bool,
 }
 
 impl Parser {
@@ -106,6 +107,7 @@ impl Parser {
             diags: Vec::new(),
             depth: 0,
             too_deep_reported: false,
+            record_literals: true,
         }
     }
 
@@ -512,7 +514,7 @@ impl Parser {
                 self.bump();
                 let pat = self.pattern()?;
                 self.expect(&TokenKind::In, "`in`")?;
-                let iter = self.expr()?;
+                let iter = self.scrutinee(Self::expr)?;
                 let body = self.block()?;
                 StmtKind::For { pat, iter, body }
             }
@@ -522,5 +524,13 @@ impl Parser {
             kind,
             span: start.to(self.prev_span()),
         })
+    }
+
+    fn scrutinee<T>(&mut self, parse: fn(&mut Self) -> PResult<T>) -> PResult<T> {
+        let saved = self.record_literals;
+        self.record_literals = false;
+        let result = parse(self);
+        self.record_literals = saved;
+        result
     }
 }

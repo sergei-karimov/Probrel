@@ -105,6 +105,14 @@ pub fn expr(e: &Expr) -> String {
         ExprKind::Var(n) | ExprKind::UName(n) => n.clone(),
         ExprKind::Tuple(es) => paren("tuple", &exprs(es)),
         ExprKind::List(es) => paren("list", &exprs(es)),
+        ExprKind::RecordLit { name, fields, base } => {
+            let mut parts = vec![name.name.clone()];
+            parts.extend(fields.iter().map(|f| format!("({} {})", f.name.name, expr(&f.value))));
+            if let Some(base) = base {
+                parts.push(format!("(.. {})", expr(base)));
+            }
+            paren("record", &parts)
+        }
         ExprKind::Block(b) => block(b),
         ExprKind::Call { callee, args } => {
             let parts: Vec<String> = std::iter::once(expr(callee)).chain(exprs(args)).collect();
