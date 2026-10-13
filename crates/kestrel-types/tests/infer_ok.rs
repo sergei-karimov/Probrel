@@ -83,6 +83,23 @@ fn enums_constructors_patterns_match_and_if() {
 }
 
 #[test]
+fn record_literal_is_nominal_and_fields_are_checked() {
+    insta::assert_snapshot!(hir("record Company { country: String, revenue: Float }\nlet c = Company { country: \"EE\", revenue: 1.0 }"), @r#"
+    (enum Company (Company String Float))
+    (let (c : Company) (call : Company Company "EE" 1.0))
+    "#);
+}
+
+#[test]
+fn record_field_access_lowers_as_a_typed_field() {
+    insta::assert_snapshot!(hir("record Company { country: String, revenue: Float }\nlet c = Company { country: \"EE\", revenue: 1.0 }\nlet r = c.revenue"), @r#"
+    (enum Company (Company String Float))
+    (let (c : Company) (call : Company Company "EE" 1.0))
+    (let (r : Float) (field c 1))
+    "#);
+}
+
+#[test]
 fn generalization_leaves_no_unbound_generics() {
     // The third and fourth lines also cover a variable shared by two bound
     // names across statements (`g`'s scheme, then a fresh use of it in

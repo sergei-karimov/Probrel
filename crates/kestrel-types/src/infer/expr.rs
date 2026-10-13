@@ -50,12 +50,8 @@ impl Checker {
                 }
                 (hir::ExprKind::List(hs), Ty::list(elem))
             }
-            ExprKind::RecordLit { .. } => {
-                return Err(self.error(kestrel_syntax::Diagnostic::new(
-                    crate::codes::UNKNOWN_NAME,
-                    "записи ещё не проверяются проверкой типов",
-                    span,
-                )));
+            ExprKind::RecordLit { name, fields, base } => {
+                return self.record_lit(name, fields, base.as_deref(), span);
             }
             ExprKind::Block(b) => {
                 let h = self.block(b, None)?;
@@ -364,5 +360,69 @@ impl Checker {
             gens: &self.gen_scope,
         };
         lower_type(te, &scope).map_err(|d| self.error(d))
+    }
+}
+
+impl Checker {
+    fn record_lit(
+        &mut self,
+        name: &ast::Ident,
+        fields: &[ast::RecordExprField],
+        base: Option<&ast::Expr>,
+        span: kestrel_syntax::Span,
+    ) -> R<hir::Expr> {
+        let Some(&enum_id) = self.enum_ids.get(&name.name) else {
+            return Err(self.error(kestrel_syntax::Diagnostic::new(
+                crate::codes::UNKNOWN_NAME,
+                format!("неизвестная запись `{}`", name.name),
+                name.span,
+            )));
+        };
+        let def = &self.enums[enum_id as usize];
+        let Some(field_names) = def.record_fields() else {
+            return Err(self.error(kestrel_syntax::Diagnostic::new(
+                crate::codes::UNKNOWN_NAME,
+                format!("`{}` не является записью", name.name),
+                name.span,
+            )));
+        };
+        if base.is_some() {
+            return Err(self.error(kestrel_syntax::Diagnostic::new(
+                crate::codes::MISSING_FIELD,
+                "обновление записи будет доступно после добавления доступа к полям",
+                span,
+            )));
+        }
+        let field_names = field_names.to_vec();
+        let field_types = def.variants[0].fields.clone();
+        let mut values: Vec<Option<hir::Expr>> = (0..field_names.len()).map(|_| None).collect();
+        for field in fields {
+            let Some(index) = field_names.iter().position(|n| n == &field.name.name) else {
+                return Err(self.error(kestrel_syntax::Diagnostic::new(
+                    crate::codes::UNKNOWN_FIELD,
+                    format!("неизвестное поле `{}` записи `{}`", field.name.name, name.name),
+                    field.name.span,
+                )));
+            };
+            if values[index].is_some() {
+                return Err(self.error(kestrel_syntax::Diagnostic::new(
+                    crate::codes::DUPLICATE_FIELD,
+                    format!("поле `{}` задано дважды", field.name.name),
+                    field.name.span,
+                )));
+            }
+            values[index] = Some(self.check(&field.value, &field_types[index], &None)?);
+        }
+        if let Some((index, _)) = values.iter().enumerate().find(|(_, v)| v.is_none()) {
+            return Err(self.error(kestrel_syntax::Diagnostic::new(
+                crate::codes::MISSING_FIELD,
+                format!("не заполнено поле `{}`", field_names[index]),
+                span,
+            )));
+        }
+        let args = values.into_iter().map(Option::unwrap).collect::<Vec<_>>();
+        let callee_ty = Ty::func(field_types, Ty::Enum(enum_id));
+        let callee = hir::Expr { kind: hir::ExprKind::Ctor(enum_id, 0), ty: callee_ty, span: name.span };
+        Ok(hir::Expr { kind: hir::ExprKind::Call { callee: Box::new(callee), args }, ty: Ty::Enum(enum_id), span })
     }
 }

@@ -237,6 +237,22 @@ impl<'a> Lowerer<'a> {
         match &e.kind {
             hir::ExprKind::Tuple(items) => CompKind::Tuple(self.refs(items, out)),
             hir::ExprKind::List(items) => CompKind::List(self.refs(items, out)),
+            hir::ExprKind::Field { base, enum_id, index, arity } => {
+                let base_ref = self.ref_of(base, out);
+                let base = self.resolve(base_ref);
+                let pat = Pat::Ctor(
+                    Tag { enum_id: *enum_id, variant: 0 },
+                    (0..*arity).map(|_| Pat::Bind).collect(),
+                );
+                CompKind::Nested(Box::new(Expr::Match(
+                    base,
+                    vec![Arm {
+                        pat,
+                        binds: *arity,
+                        body: Expr::Ret(Atom::Local(*index)),
+                    }],
+                )))
+            }
             hir::ExprKind::Call { callee, args } => self.call(callee, args, out),
             hir::ExprKind::CallModel { model, args, mode } => {
                 let args = self.refs(args, out);
@@ -282,6 +298,7 @@ impl<'a> Lowerer<'a> {
             | hir::ExprKind::Builtin(_) => unreachable!("handled by `trivial`"),
         }
     }
+
 
     fn binary(&mut self, op: BinOp, lhs: &hir::Expr, rhs: &hir::Expr, out: &mut Binds) -> CompKind {
         // `&&` and `||` short-circuit, so the right operand becomes a branch.

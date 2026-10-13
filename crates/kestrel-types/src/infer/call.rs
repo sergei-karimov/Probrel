@@ -82,6 +82,33 @@ impl Checker {
         span: Span,
         wants_model: bool,
     ) -> R<hir::Expr> {
+        if args.is_none() {
+            let base = self.infer(receiver)?;
+            if let Ty::Enum(enum_id) = self.u.resolve(&base.ty) {
+                if let Some(fields) = self.enums[enum_id as usize].record_fields() {
+                    if let Some(index) = fields.iter().position(|f| f == &name.name) {
+                        return Ok(hir::Expr {
+                            ty: self.enums[enum_id as usize].variants[0].fields[index].clone(),
+                            kind: hir::ExprKind::Field {
+                                base: Box::new(base),
+                                enum_id,
+                                index: index as u32,
+                                arity: fields.len() as u32,
+                            },
+                            span,
+                        });
+                    }
+                    return Err(self.error(Diagnostic::new(
+                        codes::UNKNOWN_FIELD,
+                        format!("неизвестное поле `{}` записи", name.name),
+                        name.span,
+                    )));
+                }
+            }
+            if matches!(self.u.resolve(&base.ty), Ty::Error) {
+                return Ok(hir::Expr { kind: hir::ExprKind::Field { base: Box::new(base), enum_id: 0, index: 0, arity: 0 }, ty: Ty::Error, span });
+            }
+        }
         let callee = ast::Expr {
             kind: ExprKind::Var(name.name.clone()),
             span: name.span,

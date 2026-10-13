@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use kestrel_syntax::ast::{self, EnumDecl, FnDecl, FnKind, PatternKind, StmtKind, TopLevel};
+use kestrel_syntax::ast::{self, EnumDecl, FnDecl, FnKind, PatternKind, RecordDecl, StmtKind, TopLevel};
 use kestrel_syntax::{Diagnostic, Span, parse};
 
 use super::{Checker, Ctx, GlobalSig, Reason};
@@ -75,6 +75,15 @@ impl Checker {
             })
             .collect();
         self.collect_enums(&enums, false);
+        let records: Vec<&RecordDecl> = program
+            .items
+            .iter()
+            .filter_map(|i| match i {
+                TopLevel::Record(r) => Some(r),
+                _ => None,
+            })
+            .collect();
+        self.collect_records(&records);
         let mut decls: Vec<(GlobalId, &FnDecl)> = Vec::new();
         for item in &program.items {
             match item {
@@ -165,8 +174,44 @@ impl Checker {
                 self.enums[id as usize].variants.push(VariantDef {
                     name: v.name.name.clone(),
                     fields,
+                    field_names: Vec::new(),
                 });
             }
+        }
+    }
+
+    fn collect_records(&mut self, decls: &[&RecordDecl]) {
+        for r in decls {
+            if BUILTIN_TYPES.contains(&r.name.name.as_str()) || self.enum_ids.contains_key(&r.name.name) {
+                self.duplicate(&r.name.name, r.name.span);
+                continue;
+            }
+            let id = self.enums.len() as EnumId;
+            self.enum_ids.insert(r.name.name.clone(), id);
+            let empty = HashMap::new();
+            let scope = TypeScope { enums: &self.enum_ids, gens: &empty };
+            let mut fields = Vec::new();
+            let mut names = Vec::new();
+            let mut seen = HashSet::new();
+            for f in &r.fields {
+                if !seen.insert(f.name.name.clone()) {
+                    self.diags.push(Diagnostic::new(
+                        codes::DUPLICATE_FIELD,
+                        format!("поле `{}` объявлено дважды", f.name.name),
+                        f.name.span,
+                    ));
+                }
+                names.push(f.name.name.clone());
+                fields.push(lower_type(&f.ty, &scope).unwrap_or_else(|d| {
+                    self.diags.push(d);
+                    Ty::Error
+                }));
+            }
+            self.enums.push(EnumDef {
+                name: r.name.name.clone(),
+                variants: vec![VariantDef { name: r.name.name.clone(), fields, field_names: names }],
+                prelude: false,
+            });
         }
     }
 

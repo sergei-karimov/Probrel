@@ -37,6 +37,17 @@ pub struct EnumDef {
 pub struct VariantDef {
     pub name: String,
     pub fields: Vec<Ty>,
+    pub field_names: Vec<String>,
+}
+
+impl EnumDef {
+    pub fn record_fields(&self) -> Option<&[String]> {
+        if self.variants.len() == 1 && !self.variants[0].field_names.is_empty() {
+            Some(&self.variants[0].field_names)
+        } else {
+            None
+        }
+    }
 }
 
 pub struct GlobalDef {
@@ -78,6 +89,7 @@ pub enum ExprKind {
     Global(GlobalId),
     /// Enum constructor: enum and variant index.
     Ctor(EnumId, u32),
+    Field { base: Box<Expr>, enum_id: EnumId, index: u32, arity: u32 },
     Builtin(BuiltinId),
     Tuple(Vec<Expr>),
     List(Vec<Expr>),

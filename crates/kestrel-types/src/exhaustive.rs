@@ -81,6 +81,7 @@ impl Cx<'_> {
                 self.expr(callee);
                 args.iter().for_each(|x| self.expr(x));
             }
+            ExprKind::Field { base, .. } => self.expr(base),
             ExprKind::Lambda { body, .. } => self.expr(body),
             ExprKind::Unary { expr, .. } => self.expr(expr),
             ExprKind::Binary { lhs, rhs, .. } => {

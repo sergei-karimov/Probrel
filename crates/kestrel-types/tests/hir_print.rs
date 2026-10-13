@@ -50,10 +50,12 @@ fn prints_declarations_statements_and_types() {
                     VariantDef {
                         name: "Victim".into(),
                         fields: vec![],
+                        field_names: vec![],
                     },
                     VariantDef {
                         name: "Call".into(),
                         fields: vec![Ty::Int],
+                        field_names: vec![],
                     },
                 ],
                 prelude: false,

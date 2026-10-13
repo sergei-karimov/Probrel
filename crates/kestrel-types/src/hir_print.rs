@@ -178,6 +178,7 @@ impl<'a> Printer<'a> {
                     .collect();
                 typed(self, "call", parts)
             }
+            ExprKind::Field { base, index, .. } => format!("(field {} {})", self.expr(base), index),
             ExprKind::CallModel { model, args, mode } => {
                 let head = match mode {
                     ModelCall::Run => "run",

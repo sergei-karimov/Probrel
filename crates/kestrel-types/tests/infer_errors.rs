@@ -21,6 +21,21 @@ fn k0102_duplicate_and_reserved_names() {
 }
 
 #[test]
+fn record_field_errors_name_the_field() {
+    insta::assert_snapshot!(diags("record Company { country: String, country: String }\nlet c = Company { country: \"EE\" }"), @r"
+    K0109 поле `country` объявлено дважды @34..41
+    K0108 не заполнено поле `country` @60..85
+    ");
+}
+
+#[test]
+fn unknown_record_field_is_not_a_missing_ufcs_function() {
+    insta::assert_snapshot!(diags("record Company { revenue: Float }\nlet c = Company { revenue: 1.0 }\nlet x = c.revenu"), @r"
+    K0107 неизвестное поле `revenu` записи @77..83
+    ");
+}
+
+#[test]
 fn k0103_unknown_type() {
     insta::assert_snapshot!(diags("fn f(x: Rolee) -> Int { 1 }"), @"K0103 неизвестный тип `Rolee` @8..13");
 }

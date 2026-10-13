@@ -49,6 +49,7 @@ fn expr(u: &Unifier, e: &mut Expr) {
             expr(u, callee);
             args.iter_mut().for_each(|x| expr(u, x));
         }
+        ExprKind::Field { base, .. } => expr(u, base),
         ExprKind::CallModel { args, .. } => args.iter_mut().for_each(|x| expr(u, x)),
         ExprKind::Lambda { body, .. } => expr(u, body),
         ExprKind::Unary { expr: inner, .. } => expr(u, inner),

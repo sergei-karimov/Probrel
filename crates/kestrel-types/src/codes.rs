@@ -16,6 +16,14 @@ kestrel_syntax::codes! {
     TOP_LEVEL_LET_IN_BODY = "K0105";
     /// A name usable only as a call, used as a value.
     NOT_IN_CALL_POSITION = "K0106";
+    /// An unknown field on a record.
+    UNKNOWN_FIELD = "K0107";
+    /// A record literal is missing one or more fields.
+    MISSING_FIELD = "K0108";
+    /// A record field is specified more than once.
+    DUPLICATE_FIELD = "K0109";
+    /// A record has no positional constructor or pattern.
+    RECORD_POSITIONAL = "K0110";
     /// Two types that cannot be made equal.
     TYPE_MISMATCH = "K0201";
     /// A call with the wrong number of arguments.
@@ -26,6 +34,8 @@ kestrel_syntax::codes! {
     INFINITE_TYPE = "K0204";
     /// A numeric operation on a type that is not `Int` or `Float`.
     NOT_NUMERIC = "K0205";
+    /// An unknown or duplicate named argument.
+    BAD_NAMED_ARGUMENT = "K0206";
     /// `sample`, `observe`, `factor` or `condition` outside a `model`.
     EFFECT_OUTSIDE_MODEL = "K0301";
     /// A `match` that does not cover its scrutinee.
