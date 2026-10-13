@@ -14,8 +14,10 @@ fn cyber_loss_components_have_a_total_and_nonnegative_parts() {
         values.iter().all(|x| *x >= 0.0),
         "negative component: {values:?}"
     );
-    assert!((values[4] + values[5] + values[6] - values[11]).abs() < 1e-12);
-    assert!((values[7] + values[8] + values[9] + values[10] - values[11]).abs() < 1e-12);
+    let parts = &values[values.len() - 8..];
+    assert!((parts[0] + parts[1] + parts[2] - parts[7]).abs() < 1e-12);
+    assert!((parts[3] + parts[4] + parts[5] + parts[6] - parts[7]).abs() < 1e-12);
+    assert!(values[5] >= values[4] && values[7] >= values[6] && values[9] >= values[8]);
 }
 
 #[test]

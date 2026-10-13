@@ -8,7 +8,9 @@ rate), then draws C/I/A incident counts from Poisson distributions and sums Gamm
 severities recursively.  `LossParts` shows
 the deterministic expense allocation and checks that the components add to
 `total`.  The Kestrel run prints the frequency, mean, median and 99th percentile
-of the simulated annual total.
+of the simulated annual total, followed by mean and q99 for separate C, I and A
+diagnostic distributions. The total shares one bad-year factor across C/I/A;
+the separate diagnostic queries draw their own factors.
 
 Run it with:
 
