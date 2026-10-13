@@ -1,3 +1,4 @@
+use std::fs;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -40,6 +41,9 @@ enum Command {
     /// Выполнить программу.
     Run {
         file: PathBuf,
+        /// JSON-файл входной компании для Native host-слоя.
+        #[arg(long)]
+        input: Option<PathBuf>,
         /// Предел числа шагов машины на одно выполнение.
         #[arg(long, default_value_t = DEFAULT_FUEL)]
         fuel: u64,
@@ -123,10 +127,11 @@ fn main() -> ExitCode {
         }),
         Command::Run {
             file,
+            input,
             fuel,
             seed,
             max_paths,
-        } => with_source(&file, |name, src| {
+        } => with_native_source(&file, input.as_deref(), |name, src| {
             let (hir, diags) = parse_and_check(src);
             let Some(hir) = hir else {
                 return report(name, src, &diags);
@@ -169,6 +174,87 @@ fn with_source(path: &Path, run: impl FnOnce(&str, &str) -> ExitCode) -> ExitCod
             eprintln!("kestrel: не удалось прочитать {}: {err}", path.display());
             ExitCode::from(EXIT_USAGE)
         }
+    }
+}
+
+fn with_native_source(
+    path: &Path,
+    input: Option<&Path>,
+    run: impl FnOnce(&str, &str) -> ExitCode,
+) -> ExitCode {
+    let src = match fs::read_to_string(path) {
+        Ok(src) => src,
+        Err(err) => {
+            eprintln!("kestrel: не удалось прочитать {}: {err}", path.display());
+            return ExitCode::from(EXIT_USAGE);
+        }
+    };
+    let Some(input) = input else {
+        return run(&path.display().to_string(), &src);
+    };
+    match native_company_source(&src, input) {
+        Ok(src) => run(&path.display().to_string(), &src),
+        Err(message) => {
+            eprintln!("kestrel: Native input: {message}");
+            ExitCode::from(EXIT_USAGE)
+        }
+    }
+}
+
+fn native_company_source(src: &str, input: &Path) -> Result<String, String> {
+    let text = fs::read_to_string(input)
+        .map_err(|e| format!("не удалось прочитать {}: {e}", input.display()))?;
+    let value: serde_json::Value =
+        serde_json::from_str(&text).map_err(|e| format!("некорректный JSON: {e}"))?;
+    let field = |name: &str| {
+        value
+            .get(name)
+            .ok_or_else(|| format!("отсутствует поле `{name}`"))
+    };
+    let country = field("country")?
+        .as_str()
+        .ok_or("поле `country` должно быть строкой")?;
+    let industry = field("industry")?
+        .as_i64()
+        .ok_or("поле `industry` должно быть целым")?;
+    let revenue = field("revenue")?
+        .as_f64()
+        .ok_or("поле `revenue` должно быть числом")?;
+    let employees = field("employees")?
+        .as_i64()
+        .ok_or("поле `employees` должно быть целым")?;
+    let records = field("personal_records")?
+        .as_i64()
+        .ok_or("поле `personal_records` должно быть целым")?;
+    let protection = field("protection_score")?
+        .as_f64()
+        .ok_or("поле `protection_score` должно быть числом")?;
+    let start = src
+        .find("let company = Company {")
+        .ok_or("программа не содержит Native-маркера company")?;
+    let end = src[start..]
+        .find("\n}")
+        .ok_or("повреждён Native-маркер company")?
+        + start
+        + 2;
+    let literal = format!(
+        "let company = Company {{ country: {country:?}, industry: {industry}, revenue: {}, employees: {employees}, personal_records: {records}, protection_score: {} }}",
+        float_literal(revenue),
+        float_literal(protection),
+    );
+    let mut result = String::with_capacity(src.len());
+    result.push_str(&src[..start]);
+    result.push_str(&literal);
+    result.push_str(&src[end..]);
+    Ok(result)
+}
+
+fn float_literal(value: f64) -> String {
+    let text = value.to_string();
+    if text.contains('.') || text.contains('e') || text.contains('E') {
+        text
+    } else {
+        format!("{text}.0")
     }
 }
 

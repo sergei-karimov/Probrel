@@ -94,7 +94,7 @@ fn allocate(total: Float) -> LossParts {
     }
 }
 
-let company = Company {
+let company = Company { // native-input: company
     country: "EE",
     industry: 6201,
     revenue: 25.0,

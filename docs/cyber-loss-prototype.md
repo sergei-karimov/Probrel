@@ -16,8 +16,15 @@ Run it with:
 
 ```text
 cargo run -p kestrel -- run examples/cyber_loss.ksr --seed 7
+cat > /tmp/company.json <<'JSON'
+{"country":"US","industry":9999,"revenue":25.0,"employees":180,"personal_records":12000,"protection_score":0.7}
+JSON
+cargo run -p kestrel -- run examples/cyber_loss.ksr --input /tmp/company.json --seed 7
 python3 scripts/cyber_loss_oracle.py --seed 7
 ```
+
+`--input` is a Native host feature. It replaces the `company` record marked in
+the fixture; Kestrel itself still has no file or JSON operations.
 
 The oracle uses Python's independent random generator, so individual samples do
 not match.  Its mean and quantiles are a distribution-level check.  Coefficients,

@@ -224,7 +224,10 @@ fn every_example_type_checks_cleanly() {
             checked += 1;
         }
     }
-    assert_eq!(checked, 7, "the seven example programs including cyber-loss");
+    assert_eq!(
+        checked, 7,
+        "the seven example programs including cyber-loss"
+    );
 }
 
 #[test]
@@ -242,6 +245,51 @@ fn run_prints_to_stdout_and_exits_zero() {
     );
     assert_eq!(String::from_utf8(out.stdout).unwrap(), "42\n\"готово\"\n");
     assert!(out.stderr.is_empty());
+}
+
+#[test]
+fn run_accepts_native_company_json() {
+    let dir = std::env::temp_dir();
+    let path = dir.join(format!("kestrel-company-{}.json", std::process::id()));
+    let program = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/cyber_loss.ksr");
+    std::fs::write(
+        &path,
+        r#"{"country":"US","industry":9999,"revenue":25.0,"employees":180,"personal_records":12000,"protection_score":0.7}"#,
+    )
+    .unwrap();
+    let out = kestrel(&[
+        "run",
+        program.to_str().unwrap(),
+        "--input",
+        path.to_str().unwrap(),
+        "--seed",
+        "7",
+    ]);
+    let _ = std::fs::remove_file(path);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(!out.stdout.is_empty());
+}
+
+#[test]
+fn run_rejects_native_company_json_with_a_missing_field() {
+    let dir = std::env::temp_dir();
+    let path = dir.join(format!("kestrel-company-bad-{}.json", std::process::id()));
+    let program = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/cyber_loss.ksr");
+    std::fs::write(&path, r#"{"country":"US","industry":9999,"revenue":25.0,"employees":180,"personal_records":12000}"#).unwrap();
+    let out = kestrel(&[
+        "run",
+        program.to_str().unwrap(),
+        "--input",
+        path.to_str().unwrap(),
+    ]);
+    let _ = std::fs::remove_file(path);
+    assert_eq!(out.status.code(), Some(64));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("protection_score"));
 }
 
 #[test]
