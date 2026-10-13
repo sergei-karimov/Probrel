@@ -105,6 +105,9 @@ const GAPS: &[(&str, &str)] = &[(
     "«вероятностная конструкция без драйвера вывода» недостижима из программы: \
      через `kestrel run` драйвер есть всегда, а машина без него запускается только \
      из тестов самой машины — свидетель живёт в `kestrel-machine/tests/errors.rs`",
+), (
+    "K0206",
+    "именованные аргументы ещё не поддерживаются в текущем проходе записей; код зарегистрирован заранее и будет закрыт Task 6",
 )];
 
 fn witnesses() -> Vec<Witness> {
@@ -180,6 +183,26 @@ fn witnesses() -> Vec<Witness> {
             "K0106",
             "model m() -> Int {\n    1\n}\nlet x = m\nprint(1)\n",
             &["модель `m`"],
+        ),
+        w(
+            "K0107",
+            "record Company { revenue: Float }\nlet c = Company { revenue: 1.0 }\nlet x = c.revenu\n",
+            &["`revenu`", "поле"],
+        ),
+        w(
+            "K0108",
+            "record Company { country: String, revenue: Float }\nlet c = Company { country: \"EE\" }\n",
+            &["`revenue`", "поле"],
+        ),
+        w(
+            "K0109",
+            "record Company { country: String, country: String }\nprint(1)\n",
+            &["`country`", "дважды"],
+        ),
+        w(
+            "K0110",
+            "record Company { revenue: Float }\nlet c = Company(1.0)\n",
+            &["`Company`", "позиционного"],
         ),
         w(
             "K0201",
