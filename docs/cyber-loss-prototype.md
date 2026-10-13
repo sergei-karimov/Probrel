@@ -23,6 +23,7 @@ cargo run -p kestrel-cli -- run examples/cyber_loss.ksr --input /tmp/company.jso
 python3 scripts/cyber_loss_oracle.py --seed 7
 cargo build -q -p kestrel-cli
 python3 scripts/cyber_loss_gate.py --binary target/debug/kestrel --input /tmp/company.json --seed 7
+# Без --seed gate проверяет seed 7, 19 и 101.
 ```
 
 `--input` is a Native host feature. It reads a JSON object and replaces the

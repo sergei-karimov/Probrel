@@ -58,34 +58,46 @@ def main() -> int:
     parser.add_argument("--binary", type=Path, required=True, help="built kestrel executable")
     parser.add_argument("--program", type=Path, default=root / "examples/cyber_loss.ksr")
     parser.add_argument("--input", type=Path, default=Path("/tmp/kestrel-company.json"))
-    parser.add_argument("--seed", type=int, default=7)
+    parser.add_argument(
+        "--seed",
+        dest="seeds",
+        type=int,
+        action="append",
+        help="seed to check; repeat the option (default: 7, 19, 101)",
+    )
     parser.add_argument("--mean-tolerance", type=float, default=0.10)
     parser.add_argument("--quantile-tolerance", type=float, default=0.15)
     args = parser.parse_args()
 
-    try:
-        kestrel_mean, kestrel_q50, kestrel_q99 = values_from_kestrel(
-            args.binary, args.program, args.input, args.seed
-        )
-        analytic_mean, oracle_mean, oracle_q50, oracle_q99 = values_from_oracle(
-            root / "scripts/cyber_loss_oracle.py", args.seed
-        )
-    except (OSError, RuntimeError) as error:
-        print(f"gate error: {error}", file=sys.stderr)
-        return 2
-
-    checks = (
-        ("mean vs analytic", kestrel_mean, analytic_mean, args.mean_tolerance),
-        ("mean vs oracle sample", kestrel_mean, oracle_mean, args.mean_tolerance),
-        ("q50", kestrel_q50, oracle_q50, args.quantile_tolerance),
-        ("q99", kestrel_q99, oracle_q99, args.quantile_tolerance),
-    )
+    seeds = args.seeds or [7, 19, 101]
     failed = False
-    for label, actual, expected, tolerance in checks:
-        error = relative_error(actual, expected)
-        print(f"{label}: kestrel={actual:.6f} oracle={expected:.6f} relative_error={error:.3%}")
-        if not math.isfinite(actual) or error > tolerance:
+    for seed in seeds:
+        try:
+            kestrel_mean, kestrel_q50, kestrel_q99 = values_from_kestrel(
+                args.binary, args.program, args.input, seed
+            )
+            analytic_mean, oracle_mean, oracle_q50, oracle_q99 = values_from_oracle(
+                root / "scripts/cyber_loss_oracle.py", seed
+            )
+        except (OSError, RuntimeError) as error:
+            print(f"seed {seed}: gate error: {error}", file=sys.stderr)
             failed = True
+            continue
+
+        checks = (
+            ("mean vs analytic", kestrel_mean, analytic_mean, args.mean_tolerance),
+            ("mean vs oracle sample", kestrel_mean, oracle_mean, args.mean_tolerance),
+            ("q50", kestrel_q50, oracle_q50, args.quantile_tolerance),
+            ("q99", kestrel_q99, oracle_q99, args.quantile_tolerance),
+        )
+        for label, actual, expected, tolerance in checks:
+            error = relative_error(actual, expected)
+            print(
+                f"seed={seed} {label}: kestrel={actual:.6f} "
+                f"oracle={expected:.6f} relative_error={error:.3%}"
+            )
+            if not math.isfinite(actual) or error > tolerance:
+                failed = True
     return 1 if failed else 0
 
 
