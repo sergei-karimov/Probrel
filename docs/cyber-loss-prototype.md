@@ -21,6 +21,8 @@ cat > /tmp/company.json <<'JSON'
 JSON
 cargo run -p kestrel-cli -- run examples/cyber_loss.ksr --input /tmp/company.json --seed 7
 python3 scripts/cyber_loss_oracle.py --seed 7
+cargo build -q -p kestrel-cli
+python3 scripts/cyber_loss_gate.py --binary target/debug/kestrel --input /tmp/company.json --seed 7
 ```
 
 `--input` is a Native host feature. It reads a JSON object and replaces the
@@ -28,7 +30,9 @@ record literal marked with `// native-input: variable` in the source. The
 marker can name any record with primitive `String`, `Int`, `Float`, or `Bool`
 fields; Kestrel itself still has no file or JSON operations.
 
-The oracle uses Python's independent random generator, so individual samples do
-not match.  Its mean and quantiles are a distribution-level check.  Coefficients,
+The gate compares the Kestrel mean and quantiles with the analytic and
+independent Monte Carlo oracle values using fixed relative tolerances. Individual
+samples do not match because the oracle uses Python's independent random
+generator. Coefficients,
 country and industry tables, external files, RabbitMQ, portfolio aggregation and
 real insurance data are deliberately outside this first prototype.
