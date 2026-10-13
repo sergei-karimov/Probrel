@@ -14,6 +14,17 @@ record Coefficients {
     protection: Float
 }
 
+record LossParts {
+    c_loss: Float,
+    i_loss: Float,
+    a_loss: Float,
+    legal: Float,
+    notification: Float,
+    restoration: Float,
+    downtime: Float,
+    total: Float
+}
+
 fn frequency(company: Company, coefficients: Coefficients) -> Float {
     coefficients.intercept + coefficients.revenue * company.revenue + coefficients.records * to_float(company.personal_records) + coefficients.protection * company.protection_score
 }
@@ -37,6 +48,19 @@ model annual_loss(company: Company, coefficients: Coefficients) -> Float {
     severity_sum(c_count, 2.0, 1000.0) + severity_sum(i_count, 2.5, 700.0) + severity_sum(a_count, 1.8, 500.0)
 }
 
+fn allocate(total: Float) -> LossParts {
+    LossParts {
+        c_loss: total * 0.4,
+        i_loss: total * 0.3,
+        a_loss: total * 0.3,
+        legal: total * 0.1,
+        notification: total * 0.1,
+        restoration: total * 0.4,
+        downtime: total * 0.4,
+        total: total
+    }
+}
+
 let company = Company {
     country: "EE",
     industry: 6201,
@@ -57,3 +81,12 @@ let annual = infer(Forward(2000), annual_loss(company: company, coefficients: co
 print(annual.mean)
 print(annual.quantile(0.5))
 print(annual.quantile(0.99))
+let parts = allocate(1000.0)
+print(parts.c_loss)
+print(parts.i_loss)
+print(parts.a_loss)
+print(parts.legal)
+print(parts.notification)
+print(parts.restoration)
+print(parts.downtime)
+print(parts.total)
