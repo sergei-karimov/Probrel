@@ -8,7 +8,7 @@ fn loss(scenario: Scenario) -> Float {
 }
 
 model year_factor() -> Float {
-    let raw = sample(Gamma(4.0, 0.25))
+    let raw = sample(Gamma(4.0, 4.0))
     raw / 1.0
 }
 
