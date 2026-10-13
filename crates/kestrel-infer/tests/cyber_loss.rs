@@ -42,8 +42,9 @@ fn cyber_loss_mean_matches_the_independent_oracle_on_judgement_seeds() {
         .map(|seed| numbers(&out_seeded(src, *seed))[1])
         .collect();
     let mean = means.iter().sum::<f64>() / means.len() as f64;
-    // Oracle: exp(0.79) * (2*1000 + .7*2.5*700 + 1.3*1.8*500).
-    let oracle_mean = 0.79_f64.exp() * (2_000.0 + 1_225.0 + 1_170.0);
+    // Oracle: the same synthetic size adjustment and C/I/A severity means.
+    let size_factor = 1.0 + 25.0 * 0.01 + 180.0 * 0.001;
+    let oracle_mean = 0.79_f64.exp() * size_factor * (2_000.0 + 1_225.0 + 1_170.0);
     assert!(
         (mean - oracle_mean).abs() / oracle_mean < 0.12,
         "means={means:?}, aggregate={mean}, oracle={oracle_mean}"
@@ -59,4 +60,15 @@ fn cyber_loss_frequency_uses_country_and_industry_segments() {
     let values = numbers(&out_seeded(&src, 17));
     let n = values.len();
     assert_ne!(values[n - 2], values[n - 1]);
+}
+
+#[test]
+fn cyber_loss_severity_rate_responds_to_company_size() {
+    let base = include_str!("../../../examples/cyber_loss.ksr");
+    let src = format!(
+        "{base}\nlet large = Company {{ country: \"EE\", industry: 6201, revenue: 250.0, employees: 1800, personal_records: 12000, protection_score: 0.7 }}\nprint(severity_rate(company: company, base_rate: 0.001))\nprint(severity_rate(company: large, base_rate: 0.001))\n"
+    );
+    let values = numbers(&out_seeded(&src, 17));
+    let n = values.len();
+    assert!(values[n - 1] < values[n - 2]);
 }

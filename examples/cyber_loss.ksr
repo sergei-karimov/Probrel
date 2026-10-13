@@ -37,6 +37,10 @@ fn industry_multiplier(industry: Int) -> Float {
     if industry == 6201 { 1.0 } else { 1.1 }
 }
 
+fn severity_rate(company: Company, base_rate: Float) -> Float {
+    base_rate / (1.0 + company.revenue * 0.01 + to_float(company.employees) * 0.001)
+}
+
 model severity_sum(n: Int, shape: Float, scale: Float) -> Float {
     if n == 0 {
         0.0
@@ -53,28 +57,28 @@ model annual_loss(company: Company, coefficients: Coefficients) -> Float {
     let c_count = sample(Poisson(bad_year * c_rate))
     let i_count = sample(Poisson(bad_year * i_rate))
     let a_count = sample(Poisson(bad_year * a_rate))
-    severity_sum(c_count, 2.0, 0.001) + severity_sum(i_count, 2.5, 0.0014285714285714286) + severity_sum(a_count, 1.8, 0.002)
+    severity_sum(c_count, 2.0, severity_rate(company, 0.001)) + severity_sum(i_count, 2.5, severity_rate(company, 0.0014285714285714286)) + severity_sum(a_count, 1.8, severity_rate(company, 0.002))
 }
 
 model annual_c(company: Company, coefficients: Coefficients) -> Float {
     let bad_year = sample(Gamma(4.0, 4.0))
     let rate = exp(frequency(company, coefficients))
     let count = sample(Poisson(bad_year * rate))
-    severity_sum(count, 2.0, 0.001)
+    severity_sum(count, 2.0, severity_rate(company, 0.001))
 }
 
 model annual_i(company: Company, coefficients: Coefficients) -> Float {
     let bad_year = sample(Gamma(4.0, 4.0))
     let rate = exp(frequency(company, coefficients)) * 0.7
     let count = sample(Poisson(bad_year * rate))
-    severity_sum(count, 2.5, 0.0014285714285714286)
+    severity_sum(count, 2.5, severity_rate(company, 0.0014285714285714286))
 }
 
 model annual_a(company: Company, coefficients: Coefficients) -> Float {
     let bad_year = sample(Gamma(4.0, 4.0))
     let rate = exp(frequency(company, coefficients)) * 1.3
     let count = sample(Poisson(bad_year * rate))
-    severity_sum(count, 1.8, 0.002)
+    severity_sum(count, 1.8, severity_rate(company, 0.002))
 }
 
 fn allocate(total: Float) -> LossParts {
