@@ -115,7 +115,7 @@ fn every_example_runs() {
         .filter(|p| p.extension().is_some_and(|e| e == "ksr"))
         .collect();
     examples.sort();
-    assert_eq!(examples.len(), 5, "the showcase has five programs");
+    assert_eq!(examples.len(), 7, "the showcase has seven programs");
     // Every example runs now: the last strategy landed with this plan.
     for path in examples {
         let name = path

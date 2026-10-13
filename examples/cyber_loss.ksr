@@ -1,0 +1,36 @@
+record Company {
+    country: String,
+    industry: Int,
+    revenue: Float,
+    employees: Int,
+    personal_records: Int,
+    protection_score: Float
+}
+
+record Coefficients {
+    intercept: Float,
+    revenue: Float,
+    records: Float,
+    protection: Float
+}
+
+fn frequency(company: Company, coefficients: Coefficients) -> Float {
+    coefficients.intercept + coefficients.revenue * company.revenue + coefficients.records * to_float(company.personal_records) + coefficients.protection * company.protection_score
+}
+
+let company = Company {
+    country: "EE",
+    industry: 6201,
+    revenue: 25.0,
+    employees: 180,
+    personal_records: 12000,
+    protection_score: 0.7
+}
+let coefficients = Coefficients {
+    intercept: 0.2,
+    revenue: 0.03,
+    records: 0.00001,
+    protection: -0.4
+}
+
+print(frequency(company: company, coefficients: coefficients))

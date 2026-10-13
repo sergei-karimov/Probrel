@@ -1,0 +1,13 @@
+record Scenario {
+    incidents: Int,
+    severity: Float
+}
+
+fn loss(scenario: Scenario) -> Float {
+    scenario.severity * to_float(scenario.incidents)
+}
+
+let quiet = Scenario { incidents: 0, severity: 10.0 }
+let noisy = Scenario { incidents: 2, severity: 12.5 }
+print(loss(scenario: quiet))
+print(loss(scenario: noisy))
