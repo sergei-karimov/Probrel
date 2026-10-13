@@ -108,6 +108,15 @@ fn record_field_access_lowers_as_a_typed_field() {
 }
 
 #[test]
+fn record_update_is_typed_and_keeps_the_base_once() {
+    insta::assert_snapshot!(hir("record Company { country: String, revenue: Float }\nlet c = Company { country: \"EE\", revenue: 1.0 }\nlet d = Company { ..c, revenue: 2.0 }"), @r#"
+    (enum Company (Company String Float))
+    (let (c : Company) (call : Company Company "EE" 1.0))
+    (let (d : Company) (update : Company c _ 2.0))
+    "#);
+}
+
+#[test]
 fn generalization_leaves_no_unbound_generics() {
     // The third and fourth lines also cover a variable shared by two bound
     // names across statements (`g`'s scheme, then a fresh use of it in

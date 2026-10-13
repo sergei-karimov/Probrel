@@ -384,15 +384,11 @@ impl Checker {
                 name.span,
             )));
         };
-        if base.is_some() {
-            return Err(self.error(kestrel_syntax::Diagnostic::new(
-                crate::codes::MISSING_FIELD,
-                "обновление записи будет доступно после добавления доступа к полям",
-                span,
-            )));
-        }
         let field_names = field_names.to_vec();
         let field_types = def.variants[0].fields.clone();
+        let base_h = base
+            .map(|b| self.check(b, &Ty::Enum(enum_id), &None))
+            .transpose()?;
         let mut values: Vec<Option<hir::Expr>> = (0..field_names.len()).map(|_| None).collect();
         for field in fields {
             let Some(index) = field_names.iter().position(|n| n == &field.name.name) else {
@@ -414,12 +410,24 @@ impl Checker {
             }
             values[index] = Some(self.check(&field.value, &field_types[index], &None)?);
         }
-        if let Some((index, _)) = values.iter().enumerate().find(|(_, v)| v.is_none()) {
+        if base_h.is_none() && values.iter().any(Option::is_none) {
+            let index = values.iter().position(Option::is_none).unwrap();
             return Err(self.error(kestrel_syntax::Diagnostic::new(
                 crate::codes::MISSING_FIELD,
                 format!("не заполнено поле `{}`", field_names[index]),
                 span,
             )));
+        }
+        if let Some(base) = base_h {
+            return Ok(hir::Expr {
+                kind: hir::ExprKind::RecordUpdate {
+                    base: Box::new(base),
+                    fields: values,
+                    enum_id,
+                },
+                ty: Ty::Enum(enum_id),
+                span,
+            });
         }
         let args = values.into_iter().map(Option::unwrap).collect::<Vec<_>>();
         let callee_ty = Ty::func(field_types, Ty::Enum(enum_id));

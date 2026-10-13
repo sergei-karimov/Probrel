@@ -179,6 +179,14 @@ impl<'a> Printer<'a> {
                 typed(self, "call", parts)
             }
             ExprKind::Field { base, index, .. } => format!("(field {} {})", self.expr(base), index),
+            ExprKind::RecordUpdate { base, fields, .. } => {
+                let parts: Vec<String> = fields
+                    .iter()
+                    .map(|f| f.as_ref().map_or_else(|| "_".into(), |x| self.expr(x)))
+                    .collect();
+                let base = self.expr(base);
+                typed(self, "update", std::iter::once(base).chain(parts).collect())
+            }
             ExprKind::CallModel { model, args, mode } => {
                 let head = match mode {
                     ModelCall::Run => "run",

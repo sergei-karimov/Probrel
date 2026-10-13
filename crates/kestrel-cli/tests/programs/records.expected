@@ -1,2 +1,4 @@
 Company { country: "EE", revenue: 1.0 }
 1.0
+"base"
+Company { country: "EE", revenue: 2.0 }

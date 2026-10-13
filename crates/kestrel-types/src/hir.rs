@@ -89,7 +89,17 @@ pub enum ExprKind {
     Global(GlobalId),
     /// Enum constructor: enum and variant index.
     Ctor(EnumId, u32),
-    Field { base: Box<Expr>, enum_id: EnumId, index: u32, arity: u32 },
+    Field {
+        base: Box<Expr>,
+        enum_id: EnumId,
+        index: u32,
+        arity: u32,
+    },
+    RecordUpdate {
+        base: Box<Expr>,
+        fields: Vec<Option<Expr>>,
+        enum_id: EnumId,
+    },
     Builtin(BuiltinId),
     Tuple(Vec<Expr>),
     List(Vec<Expr>),

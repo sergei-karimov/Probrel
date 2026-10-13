@@ -2,3 +2,6 @@ record Company { country: String, revenue: Float }
 let c = Company { country: "EE", revenue: 1.0 }
 print(c)
 print(c.revenue)
+let d = Company { ..{ print("base")
+    c }, revenue: 2.0 }
+print(d)

@@ -82,6 +82,10 @@ impl Cx<'_> {
                 args.iter().for_each(|x| self.expr(x));
             }
             ExprKind::Field { base, .. } => self.expr(base),
+            ExprKind::RecordUpdate { base, fields, .. } => {
+                self.expr(base);
+                fields.iter().flatten().for_each(|x| self.expr(x));
+            }
             ExprKind::Lambda { body, .. } => self.expr(body),
             ExprKind::Unary { expr, .. } => self.expr(expr),
             ExprKind::Binary { lhs, rhs, .. } => {

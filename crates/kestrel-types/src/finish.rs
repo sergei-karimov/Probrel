@@ -50,6 +50,10 @@ fn expr(u: &Unifier, e: &mut Expr) {
             args.iter_mut().for_each(|x| expr(u, x));
         }
         ExprKind::Field { base, .. } => expr(u, base),
+        ExprKind::RecordUpdate { base, fields, .. } => {
+            expr(u, base);
+            fields.iter_mut().flatten().for_each(|x| expr(u, x));
+        }
         ExprKind::CallModel { args, .. } => args.iter_mut().for_each(|x| expr(u, x)),
         ExprKind::Lambda { body, .. } => expr(u, body),
         ExprKind::Unary { expr: inner, .. } => expr(u, inner),

@@ -238,11 +238,19 @@ impl<'a> Lowerer<'a> {
         match &e.kind {
             hir::ExprKind::Tuple(items) => CompKind::Tuple(self.refs(items, out)),
             hir::ExprKind::List(items) => CompKind::List(self.refs(items, out)),
-            hir::ExprKind::Field { base, enum_id, index, arity } => {
+            hir::ExprKind::Field {
+                base,
+                enum_id,
+                index,
+                arity,
+            } => {
                 let base_ref = self.ref_of(base, out);
                 let base = self.resolve(base_ref);
                 let pat = Pat::Ctor(
-                    Tag { enum_id: *enum_id, variant: 0 },
+                    Tag {
+                        enum_id: *enum_id,
+                        variant: 0,
+                    },
                     (0..*arity).map(|_| Pat::Bind).collect(),
                 );
                 CompKind::Nested(Box::new(Expr::Match(
@@ -253,6 +261,50 @@ impl<'a> Lowerer<'a> {
                         body: Expr::Ret(Atom::Local(*index)),
                     }],
                 )))
+            }
+            hir::ExprKind::RecordUpdate {
+                base,
+                fields,
+                enum_id,
+            } => {
+                let base_ref = self.ref_of(base, out);
+                let base_atom = self.resolve(base_ref);
+                let arity = fields.len() as u32;
+                let mut args = Vec::with_capacity(fields.len());
+                for (index, field) in fields.iter().enumerate() {
+                    let r = if let Some(field) = field {
+                        self.ref_of(field, out)
+                    } else {
+                        let pat = Pat::Ctor(
+                            Tag {
+                                enum_id: *enum_id,
+                                variant: 0,
+                            },
+                            (0..arity).map(|_| Pat::Bind).collect(),
+                        );
+                        let comp = Comp {
+                            kind: CompKind::Nested(Box::new(Expr::Match(
+                                base_atom.clone(),
+                                vec![Arm {
+                                    pat,
+                                    binds: arity,
+                                    body: Expr::Ret(Atom::Local(index as Slot)),
+                                }],
+                            ))),
+                            span: e.span,
+                        };
+                        let name = self.temp();
+                        Ref::Pos(self.bind(name, comp, out, None))
+                    };
+                    args.push(r);
+                }
+                CompKind::CtorApp(
+                    Tag {
+                        enum_id: *enum_id,
+                        variant: 0,
+                    },
+                    args.into_iter().map(|r| self.resolve(r)).collect(),
+                )
             }
             hir::ExprKind::Call { callee, args } => self.call(callee, args, out),
             hir::ExprKind::CallModel { model, args, mode } => {
@@ -299,7 +351,6 @@ impl<'a> Lowerer<'a> {
             | hir::ExprKind::Builtin(_) => unreachable!("handled by `trivial`"),
         }
     }
-
 
     fn binary(&mut self, op: BinOp, lhs: &hir::Expr, rhs: &hir::Expr, out: &mut Binds) -> CompKind {
         // `&&` and `||` short-circuit, so the right operand becomes a branch.
