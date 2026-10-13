@@ -100,15 +100,14 @@ fn w_limits(
 /// says where the code *is* covered, or why it cannot be reached from a program. A
 /// recorded gap has no `contains` for the same reason it has no program: there is no
 /// message to check.
-const GAPS: &[(&str, &str)] = &[(
-    "K0505",
-    "«вероятностная конструкция без драйвера вывода» недостижима из программы: \
+const GAPS: &[(&str, &str)] = &[
+    (
+        "K0505",
+        "«вероятностная конструкция без драйвера вывода» недостижима из программы: \
      через `kestrel run` драйвер есть всегда, а машина без него запускается только \
      из тестов самой машины — свидетель живёт в `kestrel-machine/tests/errors.rs`",
-), (
-    "K0206",
-    "именованные аргументы ещё не поддерживаются в текущем проходе записей; код зарегистрирован заранее и будет закрыт Task 6",
-)];
+    ),
+];
 
 fn witnesses() -> Vec<Witness> {
     let deep = format!("let x = 1{}\n", " + 1".repeat(50_000));
@@ -235,6 +234,11 @@ fn witnesses() -> Vec<Witness> {
             // `mean` needs `Dist<N: Num>`; `Bernoulli` builds a `Dist<Bool>`, and
             // `Bool` is not `Num` — the culprit type follows from that signature.
             &["`Bool`"],
+        ),
+        w(
+            "K0206",
+            "fn f(company: Int) -> Int { company }\nprint(f(revenue: 1))\n",
+            &["`revenue`", "такого параметра"],
         ),
         w("K0301", "print(sample(Bernoulli(0.5)))\n", &["`sample`"]),
         w(
