@@ -4,6 +4,10 @@
 use crate::ast::*;
 
 pub fn program_to_sexpr(program: &Program) -> String {
+    crate::with_big_stack(|| program_to_sexpr_inner(program))
+}
+
+fn program_to_sexpr_inner(program: &Program) -> String {
     program
         .items
         .iter()
