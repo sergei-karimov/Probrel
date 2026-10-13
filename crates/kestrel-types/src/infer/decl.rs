@@ -91,6 +91,7 @@ impl Checker {
                     }
                 }
                 TopLevel::Enum(_) => {}
+                TopLevel::Record(_) => {}
             }
         }
         // Pass B.

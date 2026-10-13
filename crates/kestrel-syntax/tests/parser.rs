@@ -33,6 +33,13 @@ fn enums() {
 }
 
 #[test]
+fn records() {
+    insta::assert_snapshot!(ast("record Company { country: String, revenue: Float }"), @r"
+    (record Company (country String) (revenue Float))
+    ");
+}
+
+#[test]
 fn fn_and_model_declarations() {
     insta::assert_snapshot!(ast("fn id<T>(x: T) -> T { x }\nmodel m(a: Int, f: (Int, Int) -> Bool) -> Dist<(Int, Bool)> {\n    a\n}"), @r"
     (fn id <T> ((x T)) -> T (block x))

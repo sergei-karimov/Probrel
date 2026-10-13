@@ -351,6 +351,7 @@ impl Parser {
     fn top_level(&mut self) -> PResult<TopLevel> {
         match self.peek() {
             TokenKind::Enum => self.enum_decl().map(TopLevel::Enum),
+            TokenKind::Record => self.record_decl().map(TopLevel::Record),
             TokenKind::Fn => self.fn_decl(FnKind::Fn).map(TopLevel::Fn),
             TokenKind::Model => self.fn_decl(FnKind::Model).map(TopLevel::Fn),
             _ => self.stmt().map(TopLevel::Stmt),
@@ -390,6 +391,35 @@ impl Parser {
         Ok(EnumDecl {
             name,
             variants,
+            span: start.to(end),
+        })
+    }
+
+    fn record_decl(&mut self) -> PResult<RecordDecl> {
+        let start = self.bump().span; // `record`
+        let name = self.uident()?;
+        self.expect(&TokenKind::LBrace, "`{`")?;
+        self.skip_newlines();
+        let mut fields = Vec::new();
+        while !self.at(&TokenKind::RBrace) {
+            let field_name = self.ident()?;
+            self.expect(&TokenKind::Colon, "`:` и тип поля")?;
+            let ty = self.type_expr()?;
+            fields.push(RecordField {
+                span: field_name.span.to(ty.span),
+                name: field_name,
+                ty,
+            });
+            self.skip_newlines();
+            if !self.eat(&TokenKind::Comma) {
+                break;
+            }
+            self.skip_newlines();
+        }
+        let end = self.expect(&TokenKind::RBrace, "`,` или `}`")?;
+        Ok(RecordDecl {
+            name,
+            fields,
             span: start.to(end),
         })
     }

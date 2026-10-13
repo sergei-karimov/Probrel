@@ -40,6 +40,8 @@ pub enum TokenKind {
 
     #[token("enum")]
     Enum,
+    #[token("record")]
+    Record,
     #[token("fn")]
     Fn,
     #[token("model")]
@@ -180,6 +182,7 @@ impl TokenKind {
         use TokenKind::*;
         match self {
             Enum => "enum",
+            Record => "record",
             Fn => "fn",
             Model => "model",
             Let => "let",

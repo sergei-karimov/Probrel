@@ -15,9 +15,19 @@ pub fn program_to_sexpr(program: &Program) -> String {
 fn top_level(item: &TopLevel) -> String {
     match item {
         TopLevel::Enum(e) => enum_decl(e),
+        TopLevel::Record(r) => record_decl(r),
         TopLevel::Fn(f) => fn_decl(f),
         TopLevel::Stmt(s) => stmt(s),
     }
+}
+
+fn record_decl(r: &RecordDecl) -> String {
+    let fields = r
+        .fields
+        .iter()
+        .map(|f| format!("({} {})", f.name.name, ty(&f.ty)))
+        .collect::<Vec<_>>();
+    paren("record", &std::iter::once(r.name.name.clone()).chain(fields).collect::<Vec<_>>())
 }
 
 fn enum_decl(e: &EnumDecl) -> String {

@@ -8,6 +8,7 @@ pub struct Program {
 #[derive(Clone, Debug, PartialEq)]
 pub enum TopLevel {
     Enum(EnumDecl),
+    Record(RecordDecl),
     Fn(FnDecl),
     Stmt(Stmt),
 }
@@ -22,6 +23,20 @@ pub struct Ident {
 pub struct EnumDecl {
     pub name: Ident,
     pub variants: Vec<Variant>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct RecordDecl {
+    pub name: Ident,
+    pub fields: Vec<RecordField>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct RecordField {
+    pub name: Ident,
+    pub ty: TypeExpr,
     pub span: Span,
 }
 

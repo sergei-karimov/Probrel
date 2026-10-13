@@ -74,6 +74,15 @@ fn renders_declarations_and_expressions() {
                 ],
                 span: sp(),
             }),
+            TopLevel::Record(RecordDecl {
+                name: ident("Company"),
+                fields: vec![RecordField {
+                    name: ident("revenue"),
+                    ty: named("Float", vec![]),
+                    span: sp(),
+                }],
+                span: sp(),
+            }),
             TopLevel::Fn(FnDecl {
                 kind: FnKind::Fn,
                 name: ident("f"),
@@ -91,6 +100,7 @@ fn renders_declarations_and_expressions() {
     };
     insta::assert_snapshot!(program_to_sexpr(&program), @r"
     (enum Obs (Call Int) (Quiet))
+    (record Company (revenue Float))
     (fn f <T> ((x (List T))) -> Float (block (let y (+ x 1.0)) (get y abs)))
     ");
 }
