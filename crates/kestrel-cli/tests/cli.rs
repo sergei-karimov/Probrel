@@ -224,7 +224,7 @@ fn every_example_type_checks_cleanly() {
             checked += 1;
         }
     }
-    assert_eq!(checked, 5, "the five example programs of spec § 11");
+    assert_eq!(checked, 7, "the seven example programs including cyber-loss");
 }
 
 #[test]
