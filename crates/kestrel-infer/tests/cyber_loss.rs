@@ -49,3 +49,14 @@ fn cyber_loss_mean_matches_the_independent_oracle_on_judgement_seeds() {
         "means={means:?}, aggregate={mean}, oracle={oracle_mean}"
     );
 }
+
+#[test]
+fn cyber_loss_frequency_uses_country_and_industry_segments() {
+    let base = include_str!("../../../examples/cyber_loss.ksr");
+    let src = format!(
+        "{base}\nlet other = Company {{ country: \"US\", industry: 9999, revenue: 25.0, employees: 180, personal_records: 12000, protection_score: 0.7 }}\nprint(frequency(company: company, coefficients: coefficients))\nprint(frequency(company: other, coefficients: coefficients))\n"
+    );
+    let values = numbers(&out_seeded(&src, 17));
+    let n = values.len();
+    assert_ne!(values[n - 2], values[n - 1]);
+}

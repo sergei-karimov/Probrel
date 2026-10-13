@@ -26,7 +26,15 @@ record LossParts {
 }
 
 fn frequency(company: Company, coefficients: Coefficients) -> Float {
-    coefficients.intercept + coefficients.revenue * company.revenue + coefficients.records * to_float(company.personal_records) + coefficients.protection * company.protection_score
+    coefficients.intercept + coefficients.revenue * company.revenue + coefficients.records * to_float(company.personal_records) + coefficients.protection * company.protection_score + log(country_multiplier(company.country)) + log(industry_multiplier(company.industry))
+}
+
+fn country_multiplier(country: String) -> Float {
+    if country == "EE" { 1.0 } else { 1.2 }
+}
+
+fn industry_multiplier(industry: Int) -> Float {
+    if industry == 6201 { 1.0 } else { 1.1 }
 }
 
 model severity_sum(n: Int, shape: Float, scale: Float) -> Float {
