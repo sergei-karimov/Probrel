@@ -32,3 +32,20 @@ fn cyber_loss_queries_are_reproducible_and_ordered() {
         "q99 must be at least q50: {values:?}"
     );
 }
+
+#[test]
+fn cyber_loss_mean_matches_the_independent_oracle_on_judgement_seeds() {
+    let src = include_str!("../../../examples/cyber_loss.ksr");
+    let seeds = [101_u64, 202, 303];
+    let means: Vec<f64> = seeds
+        .iter()
+        .map(|seed| numbers(&out_seeded(src, *seed))[1])
+        .collect();
+    let mean = means.iter().sum::<f64>() / means.len() as f64;
+    // Oracle: exp(0.79) * (2*1000 + .7*2.5*700 + 1.3*1.8*500).
+    let oracle_mean = 0.79_f64.exp() * (2_000.0 + 1_225.0 + 1_170.0);
+    assert!(
+        (mean - oracle_mean).abs() / oracle_mean < 0.12,
+        "means={means:?}, aggregate={mean}, oracle={oracle_mean}"
+    );
+}
