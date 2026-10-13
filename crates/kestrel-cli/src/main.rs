@@ -192,7 +192,7 @@ fn with_native_source(
     let Some(input) = input else {
         return run(&path.display().to_string(), &src);
     };
-    match native_company_source(&src, input) {
+    match native_input_source(&src, input) {
         Ok(src) => run(&path.display().to_string(), &src),
         Err(message) => {
             eprintln!("kestrel: Native input: {message}");
@@ -201,52 +201,113 @@ fn with_native_source(
     }
 }
 
-fn native_company_source(src: &str, input: &Path) -> Result<String, String> {
+fn native_input_source(src: &str, input: &Path) -> Result<String, String> {
     let text = fs::read_to_string(input)
         .map_err(|e| format!("не удалось прочитать {}: {e}", input.display()))?;
     let value: serde_json::Value =
         serde_json::from_str(&text).map_err(|e| format!("некорректный JSON: {e}"))?;
-    let field = |name: &str| {
-        value
+    let marker = src
+        .find("// native-input:")
+        .ok_or("программа не содержит Native-маркера записи")?;
+    let var = src[marker + "// native-input:".len()..]
+        .lines()
+        .next()
+        .unwrap_or("")
+        .trim();
+    if var.is_empty() {
+        return Err("пустое имя Native-маркера".into());
+    }
+    let start = src[..marker]
+        .rfind("let ")
+        .ok_or("Native-маркер должен стоять в let-записи")?;
+    let header_end = src[start..]
+        .find('{')
+        .ok_or("повреждён Native-маркер записи")?
+        + start;
+    let header = &src[start..header_end];
+    let prefix = header
+        .strip_prefix("let ")
+        .ok_or("повреждён Native-заголовок")?;
+    let (name, ty) = prefix
+        .split_once(" = ")
+        .ok_or("ожидалось `let name = Record {`")?;
+    if name.trim() != var {
+        return Err(format!(
+            "маркер `{var}` не совпадает с переменной `{}`",
+            name.trim()
+        ));
+    }
+    let end = src[header_end..]
+        .find('}')
+        .ok_or("повреждён Native-маркер записи")?
+        + header_end
+        + 1;
+    let record_header = format!("record {} {{", ty.trim());
+    let record_start = src
+        .find(&record_header)
+        .ok_or_else(|| format!("не найдено объявление записи `{}`", ty.trim()))?;
+    let record_end = src[record_start..]
+        .find('}')
+        .ok_or("повреждено объявление записи")?
+        + record_start;
+    let body = &src[record_start + record_header.len()..record_end];
+    let fields = body
+        .split(',')
+        .filter_map(|part| part.split_once(':'))
+        .map(|(name, ty)| (name.trim().to_string(), ty.trim().to_string()))
+        .filter(|(name, _)| !name.is_empty())
+        .collect::<Vec<_>>();
+    let object = value
+        .as_object()
+        .ok_or("корень JSON должен быть объектом")?;
+    let mut rendered = Vec::new();
+    for (name, ty) in &fields {
+        let value = object
             .get(name)
-            .ok_or_else(|| format!("отсутствует поле `{name}`"))
-    };
-    let country = field("country")?
-        .as_str()
-        .ok_or("поле `country` должно быть строкой")?;
-    let industry = field("industry")?
-        .as_i64()
-        .ok_or("поле `industry` должно быть целым")?;
-    let revenue = field("revenue")?
-        .as_f64()
-        .ok_or("поле `revenue` должно быть числом")?;
-    let employees = field("employees")?
-        .as_i64()
-        .ok_or("поле `employees` должно быть целым")?;
-    let records = field("personal_records")?
-        .as_i64()
-        .ok_or("поле `personal_records` должно быть целым")?;
-    let protection = field("protection_score")?
-        .as_f64()
-        .ok_or("поле `protection_score` должно быть числом")?;
-    let start = src
-        .find("let company = Company {")
-        .ok_or("программа не содержит Native-маркера company")?;
-    let end = src[start..]
-        .find("\n}")
-        .ok_or("повреждён Native-маркер company")?
-        + start
-        + 2;
+            .ok_or_else(|| format!("отсутствует поле `{name}`"))?;
+        rendered.push(format!("{name}: {}", native_value(value, ty, name)?));
+    }
+    if let Some(extra) = object
+        .keys()
+        .find(|key| !fields.iter().any(|(name, _)| name == *key))
+    {
+        return Err(format!("неизвестное поле `{extra}`"));
+    }
     let literal = format!(
-        "let company = Company {{ country: {country:?}, industry: {industry}, revenue: {}, employees: {employees}, personal_records: {records}, protection_score: {} }}",
-        float_literal(revenue),
-        float_literal(protection),
+        "let {} = {} {{ {} }}",
+        name.trim(),
+        ty.trim(),
+        rendered.join(", ")
     );
     let mut result = String::with_capacity(src.len());
     result.push_str(&src[..start]);
     result.push_str(&literal);
     result.push_str(&src[end..]);
     Ok(result)
+}
+
+fn native_value(value: &serde_json::Value, ty: &str, field: &str) -> Result<String, String> {
+    match ty {
+        "String" => value
+            .as_str()
+            .map(|x| format!("{x:?}"))
+            .ok_or_else(|| format!("поле `{field}` должно быть строкой")),
+        "Int" => value
+            .as_i64()
+            .map(|x| x.to_string())
+            .ok_or_else(|| format!("поле `{field}` должно быть целым")),
+        "Float" => value
+            .as_f64()
+            .map(float_literal)
+            .ok_or_else(|| format!("поле `{field}` должно быть числом")),
+        "Bool" => value
+            .as_bool()
+            .map(|x| x.to_string())
+            .ok_or_else(|| format!("поле `{field}` должно быть логическим")),
+        other => Err(format!(
+            "тип Native-поля `{field}` не поддерживается: `{other}`"
+        )),
+    }
 }
 
 fn float_literal(value: f64) -> String {

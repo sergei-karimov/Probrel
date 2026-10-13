@@ -23,8 +23,10 @@ cargo run -p kestrel -- run examples/cyber_loss.ksr --input /tmp/company.json --
 python3 scripts/cyber_loss_oracle.py --seed 7
 ```
 
-`--input` is a Native host feature. It replaces the `company` record marked in
-the fixture; Kestrel itself still has no file or JSON operations.
+`--input` is a Native host feature. It reads a JSON object and replaces the
+record literal marked with `// native-input: variable` in the source. The
+marker can name any record with primitive `String`, `Int`, `Float`, or `Bool`
+fields; Kestrel itself still has no file or JSON operations.
 
 The oracle uses Python's independent random generator, so individual samples do
 not match.  Its mean and quantiles are a distribution-level check.  Coefficients,

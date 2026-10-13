@@ -293,6 +293,34 @@ fn run_rejects_native_company_json_with_a_missing_field() {
 }
 
 #[test]
+fn run_accepts_native_input_for_an_arbitrary_record_marker() {
+    let dir = std::env::temp_dir();
+    let program = dir.join(format!("kestrel-native-{}.ksr", std::process::id()));
+    let input = dir.join(format!("kestrel-native-{}.json", std::process::id()));
+    std::fs::write(
+        &program,
+        "record Person { name: String, age: Int }\nlet person = Person { // native-input: person\n    name: \"default\",\n    age: 1\n}\nprint(person.name)\nprint(person.age)\n",
+    )
+    .unwrap();
+    std::fs::write(&input, r#"{"name":"Ada","age":37}"#).unwrap();
+    let out = kestrel(&[
+        "run",
+        program.to_str().unwrap(),
+        "--input",
+        input.to_str().unwrap(),
+    ]);
+    let _ = std::fs::remove_file(program);
+    let _ = std::fs::remove_file(input);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "\"Ada\"\n37\n");
+}
+
+#[test]
 fn run_reports_compile_errors_and_exits_one() {
     let path = source_file("run_bad.ksr", "let x: Int = true\n");
     let out = kestrel(&["run", path.to_str().unwrap()]);
