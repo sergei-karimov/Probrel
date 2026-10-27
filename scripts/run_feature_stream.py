@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import pathlib
 import shutil
 import subprocess
@@ -61,6 +62,29 @@ def process_fixture_locally(
         elif result.status == "rejected":
             raise ValueError(f"fixture event rejected: {result.reason}")
     return accepted
+
+
+def verify_result_file(events: list[dict], output: str | pathlib.Path) -> None:
+    expected_ids = []
+    seen_ids = set()
+    for event in events:
+        key = (event["job_id"], event["event_id"])
+        if key not in seen_ids:
+            seen_ids.add(key)
+            expected_ids.append(key)
+    try:
+        records = [
+            json.loads(line)
+            for line in pathlib.Path(output).read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        actual_ids = [(record["job_id"], record["event_id"]) for record in records]
+    except (OSError, json.JSONDecodeError, KeyError, TypeError) as error:
+        raise RuntimeError(f"invalid feature stream result file: {error}") from error
+    if actual_ids != expected_ids:
+        raise RuntimeError(
+            f"incomplete feature stream: expected event IDs {expected_ids}, got {actual_ids}"
+        )
 
 
 def wait_for_rabbitmq(url: str, timeout_seconds: float = 30) -> None:
@@ -168,6 +192,11 @@ def run_rabbitmq_flow(
         stdout, stderr = consumer.communicate(timeout=60)
         if consumer.returncode != 0:
             raise RuntimeError(f"consumer failed: {(stderr or stdout).strip()}")
+        verify_result_file(events, output_path)
+        if pathlib.Path(fixture).resolve() == DEFAULT_FIXTURE.resolve() and pathlib.Path(program).resolve() == DEFAULT_PROGRAM.resolve():
+            expected_output = (ROOT / "tests/feature_stream.expected.jsonl").read_bytes()
+            if output_path.read_bytes() != expected_output:
+                raise RuntimeError("feature stream output differs from tests/feature_stream.expected.jsonl")
     except (OSError, subprocess.SubprocessError) as error:
         consumer.kill()
         stdout, stderr = consumer.communicate()

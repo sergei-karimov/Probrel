@@ -46,7 +46,7 @@ def validate_event(raw: object) -> dict:
             raise ValueError("feature names must be non-empty strings")
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise ValueError(f"feature {name!r} must be a probability number")
-        if not math.isfinite(value) or not 0 <= value <= 1:
+        if (isinstance(value, float) and not math.isfinite(value)) or not 0 <= value <= 1:
             raise ValueError(f"feature {name!r} must be finite and within [0, 1]")
 
     return raw

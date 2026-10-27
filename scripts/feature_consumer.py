@@ -20,8 +20,6 @@ from feature_stream_schema import validate_event
 
 DEFAULT_URL = "amqp://guest:guest@localhost:5672/%2F"
 DEFAULT_QUEUE = "feature-events"
-DEFAULT_EXCHANGE = "feature-stream"
-DEFAULT_ROUTING_KEY = "feature.events"
 ERROR_EXCHANGE = "feature-errors"
 DEAD_LETTER_QUEUE = "feature-events.dead-letter"
 DEAD_LETTER_ROUTING_KEY = "feature.events.dead"
@@ -40,6 +38,7 @@ class AcceptResult:
 class FeatureState:
     last_sequence: dict[tuple[str, str], int] = field(default_factory=dict)
     processed_event_ids: dict[tuple[str, str], set[str]] = field(default_factory=dict)
+    processed_event_ids_by_job: dict[str, set[str]] = field(default_factory=dict)
     last_probability: dict[tuple[str, str], float] = field(default_factory=dict)
 
     def rollback(self, event: dict) -> None:
@@ -49,6 +48,11 @@ class FeatureState:
             processed.discard(event["event_id"])
             if not processed:
                 self.processed_event_ids.pop(key, None)
+        job_events = self.processed_event_ids_by_job.get(event["job_id"])
+        if job_events is not None:
+            job_events.discard(event["event_id"])
+            if not job_events:
+                self.processed_event_ids_by_job.pop(event["job_id"], None)
         previous = event["sequence"] - 1
         if previous:
             self.last_sequence[key] = previous
@@ -68,15 +72,6 @@ def is_retryable(error: BaseException) -> bool:
     return isinstance(error, RetryableProcessingError)
 
 
-def next_retry_count(headers: dict, max_retries: int = MAX_RETRIES) -> int | None:
-    retry_count = headers.get("x-retry-count", 0)
-    if type(retry_count) is not int or retry_count < 0:
-        raise ValueError("x-retry-count must be a non-negative integer")
-    if retry_count >= max_retries:
-        return None
-    return retry_count + 1
-
-
 def accept_event(state: FeatureState, raw: object) -> AcceptResult:
     try:
         event = validate_event(raw)
@@ -84,7 +79,7 @@ def accept_event(state: FeatureState, raw: object) -> AcceptResult:
         return AcceptResult("rejected", reason=str(error))
 
     key = (event["job_id"], event["entity_id"])
-    processed = state.processed_event_ids.get(key, set())
+    processed = state.processed_event_ids_by_job.get(event["job_id"], set())
     if event["event_id"] in processed:
         return AcceptResult("duplicate", event=event)
 
@@ -97,6 +92,7 @@ def accept_event(state: FeatureState, raw: object) -> AcceptResult:
         )
 
     state.processed_event_ids.setdefault(key, set()).add(event["event_id"])
+    state.processed_event_ids_by_job.setdefault(event["job_id"], set()).add(event["event_id"])
     state.last_sequence[key] = event["sequence"]
     return AcceptResult("accepted", event=event)
 
@@ -131,6 +127,7 @@ def load_state(output: str | pathlib.Path) -> FeatureState:
             event_id = record.get("event_id")
             if isinstance(event_id, str) and event_id:
                 state.processed_event_ids.setdefault(key, set()).add(event_id)
+                state.processed_event_ids_by_job.setdefault(key[0], set()).add(event_id)
     return state
 
 
@@ -215,11 +212,41 @@ def process_event(
     return result
 
 
+def process_with_retries(
+    state: FeatureState,
+    raw: object,
+    program: str | pathlib.Path,
+    output: str | pathlib.Path,
+    prior_probability: float = 0.5,
+    runner: Callable[[str | pathlib.Path, dict], float] = invoke_kestrel,
+    max_retries: int = MAX_RETRIES,
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> AcceptResult:
+    if max_retries < 0:
+        raise ValueError("max_retries must be non-negative")
+    for attempt in range(max_retries + 1):
+        try:
+            return process_event(state, raw, program, output, prior_probability, runner)
+        except RetryableProcessingError:
+            if attempt >= max_retries:
+                raise
+            sleep_fn(min(0.25 * (2**attempt), 4.0))
+    raise AssertionError("unreachable retry loop")
+
+
 def write_error(output: str | pathlib.Path, raw: object, reason: str, category: str) -> None:
     record = {"category": category, "reason": reason, "event": raw}
     error_path = pathlib.Path(f"{output}.errors.jsonl")
     with error_path.open("a", encoding="utf-8") as sink:
         sink.write(json.dumps(record, sort_keys=True, separators=(",", ":"), default=str) + "\n")
+
+
+def safe_write_error(output: str | pathlib.Path, raw: object, reason: str, category: str) -> None:
+    try:
+        write_error(output, raw, reason, category)
+    except OSError:
+        # The durable dead-letter queue remains the error sink if local storage is unavailable.
+        pass
 
 
 def route_to_dead_letter(channel, delivery_tag: int, body: bytes, properties, category: str, reason: str) -> None:
@@ -278,51 +305,35 @@ def consume(
             raw = json.loads(body.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError) as error:
             raw_text = body.decode("utf-8", errors="replace")
-            write_error(output, raw_text, str(error), "invalid_json")
+            safe_write_error(output, raw_text, str(error), "invalid_json")
             route_to_dead_letter(ch, method.delivery_tag, body, properties, "invalid_json", str(error))
             return
 
         try:
-            processed = process_event(
+            processed = process_with_retries(
                 state,
                 raw,
                 program,
                 output,
                 runner=lambda path, data: invoke_kestrel(path, data, kestrel_bin, seed),
+                max_retries=max_retries,
             )
             if processed.status == "duplicate":
                 ch.basic_ack(delivery_tag=method.delivery_tag)
             elif processed.status == "rejected":
                 reason = processed.reason or "invalid event"
-                write_error(output, raw, reason, "rejected")
+                safe_write_error(output, raw, reason, "rejected")
                 route_to_dead_letter(ch, method.delivery_tag, body, properties, "rejected", reason)
             else:
                 ch.basic_ack(delivery_tag=method.delivery_tag)
         except PermanentProcessingError as error:
-            write_error(output, raw, str(error), "permanent_processing_error")
+            safe_write_error(output, raw, str(error), "permanent_processing_error")
             route_to_dead_letter(
                 ch, method.delivery_tag, body, properties, "permanent_processing_error", str(error)
             )
         except RetryableProcessingError as error:
-            retry_count = (properties.headers or {}).get("x-retry-count", 0)
-            next_count = next_retry_count(properties.headers or {}, max_retries)
-            if next_count is not None:
-                time.sleep(min(0.25 * (2**retry_count), 4.0))
-                ch.basic_publish(
-                    exchange=DEFAULT_EXCHANGE,
-                    routing_key=DEFAULT_ROUTING_KEY,
-                    body=body,
-                    properties=pika.BasicProperties(
-                        content_type="application/json",
-                        delivery_mode=2,
-                        headers={"x-retry-count": next_count},
-                    ),
-                    mandatory=True,
-                )
-                ch.basic_ack(delivery_tag=method.delivery_tag)
-            else:
-                write_error(output, raw, str(error), "retry_exhausted")
-                route_to_dead_letter(ch, method.delivery_tag, body, properties, "retry_exhausted", str(error))
+            safe_write_error(output, raw, str(error), "retry_exhausted")
+            route_to_dead_letter(ch, method.delivery_tag, body, properties, "retry_exhausted", str(error))
 
     def on_message(ch, method, properties, body):
         nonlocal processed_count

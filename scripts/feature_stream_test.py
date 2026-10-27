@@ -12,11 +12,12 @@ from feature_consumer import (
     is_retryable,
     load_state,
     invoke_kestrel,
-    next_retry_count,
     process_event,
+    process_with_retries,
     route_to_dead_letter,
+    safe_write_error,
 )
-from run_feature_stream import process_fixture_locally
+from run_feature_stream import process_fixture_locally, verify_result_file
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -58,7 +59,7 @@ class FeatureStreamSchemaTest(unittest.TestCase):
             validate_event(raw)
 
     def test_invalid_probability_is_rejected(self):
-        for probability in (-0.01, 1.01, float("nan"), float("inf"), "0.5"):
+        for probability in (-0.01, 1.01, float("nan"), float("inf"), "0.5", 10**400):
             with self.subTest(probability=probability):
                 raw = valid_event()
                 raw["features"]["weapon_probability"] = probability
@@ -110,6 +111,17 @@ class FeatureStreamSchemaTest(unittest.TestCase):
         self.assertEqual(duplicate.status, "duplicate")
         self.assertEqual(state.last_sequence[("job-42", "person-7")], 1)
 
+    def test_event_id_is_unique_across_entities_in_one_job(self):
+        state = FeatureState()
+        first = valid_event()
+        same_job_different_entity = {**first, "entity_id": "person-99"}
+
+        self.assertEqual(accept_event(state, first).status, "accepted")
+        duplicate = accept_event(state, same_job_different_entity)
+
+        self.assertEqual(duplicate.status, "duplicate")
+        self.assertNotIn(("job-42", "person-99"), state.last_sequence)
+
     def test_sequence_gap_is_rejected_without_advancing_state(self):
         state = FeatureState()
         event = valid_event()
@@ -143,6 +155,16 @@ class FeatureStreamSchemaTest(unittest.TestCase):
         self.assertEqual(rejected.status, "rejected")
         self.assertFalse(is_retryable(ValueError(rejected.reason)))
         self.assertTrue(is_retryable(RetryableProcessingError("temporary process failure")))
+
+    def test_unrepresentably_large_integer_is_rejected_without_crashing_consumer(self):
+        event = valid_event()
+        event["features"]["weapon_probability"] = 10**400
+        state = FeatureState()
+
+        result = accept_event(state, event)
+
+        self.assertEqual(result.status, "rejected")
+        self.assertEqual(state.last_sequence, {})
 
     def test_consumer_writes_one_prediction_and_skips_duplicate(self):
         state = FeatureState()
@@ -181,7 +203,7 @@ class FeatureStreamSchemaTest(unittest.TestCase):
                 )
 
         self.assertEqual(state.last_sequence, {})
-        self.assertNotIn(("job-42", "person-7"), state.processed_event_ids)
+        self.assertNotIn("job-42", state.processed_event_ids_by_job)
 
     def test_output_io_failure_is_retryable_and_rolls_back_event(self):
         state = FeatureState()
@@ -211,11 +233,6 @@ class FeatureStreamSchemaTest(unittest.TestCase):
         self.assertEqual(channel.published[0]["body"], b"broken-json")
         self.assertEqual(channel.published[0]["properties"].headers["x-kestrel-category"], "invalid_json")
         self.assertEqual(channel.acked, [17])
-
-    def test_retry_count_is_bounded(self):
-        self.assertEqual(next_retry_count({}, max_retries=2), 1)
-        self.assertEqual(next_retry_count({"x-retry-count": 1}, max_retries=2), 2)
-        self.assertIsNone(next_retry_count({"x-retry-count": 2}, max_retries=2))
 
     def test_kestrel_invocation_passes_native_json_input(self):
         source = """record FeatureInput { score: Float }
@@ -258,6 +275,101 @@ print(input.score)
         self.assertEqual(accepted.status, "accepted")
         self.assertEqual(seen_prior, [0.26])
 
+    def test_result_ledger_restores_job_wide_event_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = pathlib.Path(directory) / "results.jsonl"
+            process_event(FeatureState(), valid_event(), "model.ksr", output, runner=lambda _p, _d: 0.26)
+            restored = load_state(output)
+            duplicate = accept_event(
+                restored,
+                {**valid_event(), "entity_id": "person-99"},
+            )
+
+        self.assertEqual(duplicate.status, "duplicate")
+
+    def test_bounded_synchronous_retries_preserve_sequence_order(self):
+        state = FeatureState()
+        first = valid_event()
+        attempts = []
+        delays = []
+
+        def runner(_program, data):
+            attempts.append(data["sequence"])
+            if len(attempts) == 1:
+                raise RetryableProcessingError("temporary model failure")
+            return 0.26 if data["sequence"] == 1 else 0.4
+
+        with tempfile.TemporaryDirectory() as directory:
+            output = pathlib.Path(directory) / "results.jsonl"
+            accepted_first = process_with_retries(
+                state,
+                first,
+                "model.ksr",
+                output,
+                runner=runner,
+                max_retries=2,
+                sleep_fn=delays.append,
+            )
+            second = {**first, "event_id": "evt-002", "sequence": 2}
+            accepted_second = process_with_retries(
+                state,
+                second,
+                "model.ksr",
+                output,
+                runner=runner,
+                max_retries=2,
+                sleep_fn=delays.append,
+            )
+            records = [json.loads(line) for line in output.read_text().splitlines()]
+
+        self.assertEqual(accepted_first.status, "accepted")
+        self.assertEqual(accepted_second.status, "accepted")
+        self.assertEqual(attempts, [1, 1, 2])
+        self.assertEqual(delays, [0.25])
+        self.assertEqual([record["last_sequence"] for record in records], [1, 2])
+
+    def test_retry_exhaustion_uses_finite_attempt_count(self):
+        state = FeatureState()
+        attempts = []
+
+        def always_fails(_program, _data):
+            attempts.append(True)
+            raise RetryableProcessingError("temporary model failure")
+
+        with tempfile.TemporaryDirectory() as directory:
+            output = pathlib.Path(directory) / "results.jsonl"
+            with self.assertRaises(RetryableProcessingError):
+                process_with_retries(
+                    state,
+                    valid_event(),
+                    "model.ksr",
+                    output,
+                    runner=always_fails,
+                    max_retries=2,
+                    sleep_fn=lambda _delay: None,
+                )
+
+        self.assertEqual(len(attempts), 3)
+        self.assertEqual(state.last_sequence, {})
+
+    def test_unavailable_error_log_does_not_prevent_dead_letter_routing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            missing_output = pathlib.Path(directory) / "missing" / "results.jsonl"
+            safe_write_error(missing_output, valid_event(), "retry exhausted", "retry_exhausted")
+        channel = RecordingChannel()
+
+        route_to_dead_letter(
+            channel,
+            delivery_tag=21,
+            body=b"{}",
+            properties=type("Properties", (), {"headers": {}})(),
+            category="retry_exhausted",
+            reason="retry exhausted",
+        )
+
+        self.assertEqual(channel.published[0]["exchange"], "feature-errors")
+        self.assertEqual(channel.acked, [21])
+
     def test_fixture_model_output_matches_snapshot_and_is_reproducible(self):
         expected = (ROOT / "tests/feature_stream.expected.jsonl").read_bytes()
         with tempfile.TemporaryDirectory() as directory:
@@ -282,6 +394,17 @@ print(input.score)
 
         self.assertEqual(first_bytes, expected)
         self.assertEqual(second_bytes, expected)
+
+    def test_orchestration_verifies_every_unique_fixture_event_completed(self):
+        events = [json.loads(line) for line in (ROOT / "examples/feature_stream.jsonl").read_text().splitlines()]
+        with tempfile.TemporaryDirectory() as directory:
+            good = pathlib.Path(directory) / "good.jsonl"
+            good.write_bytes((ROOT / "tests/feature_stream.expected.jsonl").read_bytes())
+            verify_result_file(events, good)
+            missing = pathlib.Path(directory) / "missing.jsonl"
+            missing.write_bytes(b"{}\n")
+            with self.assertRaises(RuntimeError):
+                verify_result_file(events, missing)
 
 
 class RecordingChannel:
