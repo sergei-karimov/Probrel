@@ -72,7 +72,7 @@ cargo test --release -- --ignored # статистическая валидац�
 
 ```bash
 cargo build
-cargo test                      # 202 теста
+cargo test --workspace
 
 cargo run -p kestrel-cli -- run crates/kestrel-cli/tests/programs/recursion.ksr
 cargo run -p kestrel-cli -- check examples/coin.ksr
@@ -152,8 +152,65 @@ print(infer(MH(20000, 2000), coin(data)).mean)
 последовательных моделей, тоже с `log Z`.
 
 Готовые примеры лежат в [`examples/`](examples): монетка (Beta–Bernoulli),
-скрытая марковская цепь, выбор плана, «жертва или преступник», вложенный вывод.
-Все пять считают.
+скрытая марковская цепь, выбор плана, «жертва или преступник», вложенный вывод,
+cyber-loss и обновление вероятности по потоку признаков. Все Kestrel-примеры
+проверяются и запускаются в workspace-тестах.
+
+## Списки и математические функции
+
+Отдельный тип `Vec` не нужен: язык использует типизированные списки `List<T>`.
+Для них уже есть `append`, `get`, `head`, `tail`, `reverse`, `zip`, `len`,
+`range`, `map`, `filter`, `fold` и `sum`. Операции вроде `append` возвращают
+новый список. Числами можно оперировать с помощью `abs`, `min`, `max`, `floor`,
+`round`, `exp`, `log`, `sqrt` и `pow`.
+
+Полноценные библиотеки `json`, `csv`, `regex` и `os` пока не реализованы.
+JSON сейчас доступен на host-границе через Native input; файловый и системный
+доступ должен оставаться в Runtime-адаптерах, отдельно от Pure Core.
+
+## Host input и feature stream
+
+CLI поддерживает Native JSON input: объект из файла подставляется в запись,
+помеченную комментарием `// native-input: имя_переменной`. Поддерживаются поля
+`String`, `Int`, `Float` и `Bool`; чтение JSON выполняет CLI host-слой, язык и
+Pure Core не получают файловых или сетевых операций.
+
+Feature stream — демонстрационный вертикальный срез для внешних сервисов
+извлечения признаков:
+
+```text
+JSONL fixture → Python publisher → RabbitMQ → Python consumer → Kestrel model → JSONL results
+```
+
+Контракт проверяет версию схемы и вероятности в диапазоне `[0, 1]`. Consumer
+проверяет порядок, дедуплицирует `event_id` в пределах job, выполняет
+ограниченные повторы перед обработкой следующего сообщения и направляет
+постоянные ошибки в dead-letter queue. JSONL-ledger хранит sequence, event ID и
+последнюю вероятность, чтобы восстановить состояние после перезапуска.
+Модель усредняет prior и три входные вероятности; первый prior равен `0.5`,
+последующие берутся из предыдущего результата.
+
+Запуск локального потока:
+
+```bash
+python3 -m pip install -r requirements-feature-stream.txt
+docker compose -f docker-compose.feature-stream.yml up -d --wait
+python3 scripts/run_feature_stream.py --seed 7 --output /tmp/feature-results.jsonl
+```
+
+Команда поднимает локальный RabbitMQ, очищает очередь `feature-events`,
+публикует пять доставок из [`examples/feature_stream.jsonl`](examples/feature_stream.jsonl)
+и проверяет, что в результате ровно четыре уникальных события. Ожидаемый вывод
+находится в [`tests/feature_stream.expected.jsonl`](tests/feature_stream.expected.jsonl).
+Добавь `--offline`, чтобы проверить fixture и модель без Docker и `pika`.
+
+### Онлайн-визуализация
+
+Графический UI ещё не реализован. Направление для будущего Runtime-адаптера —
+отправлять браузеру новые точки графика и после переподключения сначала
+восстанавливать точки после последнего полученного sequence, а затем продолжать
+live-обновление. Модель и Pure Core останутся независимы от браузера и сетевого
+транспорта.
 
 ## Для каких задач
 
