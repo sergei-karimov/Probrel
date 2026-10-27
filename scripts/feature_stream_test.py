@@ -10,11 +10,13 @@ from feature_consumer import (
     RetryableProcessingError,
     accept_event,
     is_retryable,
+    load_state,
     invoke_kestrel,
     next_retry_count,
     process_event,
     route_to_dead_letter,
 )
+from run_feature_stream import process_fixture_locally
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -232,6 +234,54 @@ print(input.score)
             )
 
         self.assertAlmostEqual(probability, 0.73)
+
+    def test_result_ledger_restores_sequence_dedup_and_prior_probability(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = pathlib.Path(directory) / "results.jsonl"
+            first = valid_event()
+            state = FeatureState()
+            process_event(state, first, "model.ksr", output, runner=lambda _p, _d: 0.26)
+
+            restored = load_state(output)
+            duplicate = process_event(restored, first, "model.ksr", output, runner=lambda _p, _d: 0.99)
+            second = {**first, "event_id": "evt-002", "sequence": 2}
+            seen_prior = []
+            accepted = process_event(
+                restored,
+                second,
+                "model.ksr",
+                output,
+                runner=lambda _p, data: seen_prior.append(data["prior_probability"]) or 0.4,
+            )
+
+        self.assertEqual(duplicate.status, "duplicate")
+        self.assertEqual(accepted.status, "accepted")
+        self.assertEqual(seen_prior, [0.26])
+
+    def test_fixture_model_output_matches_snapshot_and_is_reproducible(self):
+        expected = (ROOT / "tests/feature_stream.expected.jsonl").read_bytes()
+        with tempfile.TemporaryDirectory() as directory:
+            first = pathlib.Path(directory) / "first.jsonl"
+            second = pathlib.Path(directory) / "second.jsonl"
+            process_fixture_locally(
+                ROOT / "examples/feature_stream.jsonl",
+                ROOT / "examples/feature_update.ksr",
+                first,
+                kestrel_bin=str(ROOT / "target/debug/kestrel"),
+                seed=7,
+            )
+            first_bytes = first.read_bytes()
+            process_fixture_locally(
+                ROOT / "examples/feature_stream.jsonl",
+                ROOT / "examples/feature_update.ksr",
+                second,
+                kestrel_bin=str(ROOT / "target/debug/kestrel"),
+                seed=7,
+            )
+            second_bytes = second.read_bytes()
+
+        self.assertEqual(first_bytes, expected)
+        self.assertEqual(second_bytes, expected)
 
 
 class RecordingChannel:

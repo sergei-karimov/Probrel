@@ -1,0 +1,217 @@
+#!/usr/bin/env python3
+"""Run the deterministic feature stream demo through RabbitMQ and Kestrel."""
+
+from __future__ import annotations
+
+import argparse
+import pathlib
+import shutil
+import subprocess
+import sys
+import time
+
+from feature_consumer import process_event
+from feature_mock_publisher import load_fixture
+
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+DEFAULT_FIXTURE = ROOT / "examples/feature_stream.jsonl"
+DEFAULT_PROGRAM = ROOT / "examples/feature_update.ksr"
+DEFAULT_OUTPUT = ROOT / "tests/feature_stream.actual.jsonl"
+COMPOSE_FILE = ROOT / "docker-compose.feature-stream.yml"
+
+
+def resolve_kestrel(binary: str | None = None) -> str:
+    if binary:
+        return binary
+    local_binary = ROOT / "target/debug/kestrel"
+    if local_binary.is_file():
+        return str(local_binary)
+    found = shutil.which("kestrel")
+    if found:
+        return found
+    raise RuntimeError("kestrel executable not found; build it with cargo build -p kestrel-cli")
+
+
+def process_fixture_locally(
+    fixture: str | pathlib.Path,
+    program: str | pathlib.Path,
+    output: str | pathlib.Path,
+    kestrel_bin: str = "kestrel",
+    seed: int = 0,
+) -> int:
+    events = load_fixture(fixture)
+    output_path = pathlib.Path(output)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_text("", encoding="utf-8")
+    from feature_consumer import FeatureState, invoke_kestrel
+
+    state = FeatureState()
+    accepted = 0
+    for event in events:
+        result = process_event(
+            state,
+            event,
+            program,
+            output_path,
+            runner=lambda path, data: invoke_kestrel(path, data, kestrel_bin, seed),
+        )
+        if result.status == "accepted":
+            accepted += 1
+        elif result.status == "rejected":
+            raise ValueError(f"fixture event rejected: {result.reason}")
+    return accepted
+
+
+def wait_for_rabbitmq(url: str, timeout_seconds: float = 30) -> None:
+    try:
+        import pika
+    except ImportError as error:
+        raise RuntimeError("feature stream requires pika; install requirements-feature-stream.txt") from error
+
+    deadline = time.monotonic() + timeout_seconds
+    last_error = None
+    while time.monotonic() < deadline:
+        try:
+            connection = pika.BlockingConnection(pika.URLParameters(url))
+            connection.close()
+            return
+        except pika.exceptions.AMQPConnectionError as error:
+            last_error = error
+            time.sleep(0.25)
+    raise RuntimeError(f"RabbitMQ did not become ready: {last_error}")
+
+
+def run_rabbitmq_flow(
+    fixture: str | pathlib.Path = DEFAULT_FIXTURE,
+    program: str | pathlib.Path = DEFAULT_PROGRAM,
+    output: str | pathlib.Path = DEFAULT_OUTPUT,
+    seed: int = 0,
+    url: str = "amqp://guest:guest@localhost:5672/%2F",
+    kestrel_bin: str | None = None,
+) -> pathlib.Path:
+    docker = shutil.which("docker")
+    if docker is None:
+        raise RuntimeError("Docker is required; install Docker Compose and retry")
+    try:
+        subprocess.run(
+            [docker, "compose", "-f", str(COMPOSE_FILE), "up", "-d", "--wait"],
+            check=True,
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            timeout=90,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        detail = getattr(error, "stderr", "") or str(error)
+        raise RuntimeError(f"could not start local RabbitMQ: {detail.strip()}") from error
+
+    wait_for_rabbitmq(url)
+    events = load_fixture(fixture)
+    output_path = pathlib.Path(output).resolve()
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_text("", encoding="utf-8")
+    error_path = pathlib.Path(f"{output_path}.errors.jsonl")
+    error_path.unlink(missing_ok=True)
+
+    try:
+        import pika
+    except ImportError as error:
+        raise RuntimeError("feature stream requires pika; install requirements-feature-stream.txt") from error
+    connection = pika.BlockingConnection(pika.URLParameters(url))
+    channel = connection.channel()
+    channel.queue_declare(queue="feature-events", durable=True)
+    channel.queue_purge(queue="feature-events")
+    connection.close()
+
+    binary = resolve_kestrel(kestrel_bin)
+    consumer = subprocess.Popen(
+        [
+            sys.executable,
+            str(ROOT / "scripts/feature_consumer.py"),
+            "--url",
+            url,
+            "--queue",
+            "feature-events",
+            "--program",
+            str(program),
+            "--output",
+            str(output_path),
+            "--kestrel-bin",
+            binary,
+            "--seed",
+            str(seed),
+            "--stop-after",
+            str(len(events)),
+        ],
+        cwd=ROOT,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "scripts/feature_mock_publisher.py"),
+                "--fixture",
+                str(fixture),
+                "--url",
+                url,
+            ],
+            check=True,
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        stdout, stderr = consumer.communicate(timeout=60)
+        if consumer.returncode != 0:
+            raise RuntimeError(f"consumer failed: {(stderr or stdout).strip()}")
+    except (OSError, subprocess.SubprocessError) as error:
+        consumer.kill()
+        stdout, stderr = consumer.communicate()
+        detail = getattr(error, "stderr", "") or stderr or stdout or str(error)
+        raise RuntimeError(f"feature stream run failed: {detail.strip()}") from error
+    return output_path
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--fixture", type=pathlib.Path, default=DEFAULT_FIXTURE)
+    parser.add_argument("--program", type=pathlib.Path, default=DEFAULT_PROGRAM)
+    parser.add_argument("--output", type=pathlib.Path, default=DEFAULT_OUTPUT)
+    parser.add_argument("--url", default="amqp://guest:guest@localhost:5672/%2F")
+    parser.add_argument("--kestrel-bin")
+    parser.add_argument("--offline", action="store_true", help="run fixture directly without RabbitMQ")
+    args = parser.parse_args(argv)
+    try:
+        if args.offline:
+            count = process_fixture_locally(
+                args.fixture,
+                args.program,
+                args.output,
+                resolve_kestrel(args.kestrel_bin),
+                args.seed,
+            )
+            result = args.output.resolve()
+            print(f"processed {count} unique events; results: {result}")
+        else:
+            result = run_rabbitmq_flow(
+                args.fixture,
+                args.program,
+                args.output,
+                args.seed,
+                args.url,
+                args.kestrel_bin,
+            )
+            print(f"feature stream results: {result}")
+        return 0
+    except (OSError, RuntimeError, ValueError) as error:
+        print(f"feature stream: {error}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

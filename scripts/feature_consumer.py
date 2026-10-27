@@ -40,6 +40,7 @@ class AcceptResult:
 class FeatureState:
     last_sequence: dict[tuple[str, str], int] = field(default_factory=dict)
     processed_event_ids: dict[tuple[str, str], set[str]] = field(default_factory=dict)
+    last_probability: dict[tuple[str, str], float] = field(default_factory=dict)
 
     def rollback(self, event: dict) -> None:
         key = (event["job_id"], event["entity_id"])
@@ -100,6 +101,39 @@ def accept_event(state: FeatureState, raw: object) -> AcceptResult:
     return AcceptResult("accepted", event=event)
 
 
+def load_state(output: str | pathlib.Path) -> FeatureState:
+    state = FeatureState()
+    path = pathlib.Path(output)
+    if not path.exists():
+        return state
+    with path.open(encoding="utf-8") as results:
+        for line_number, line in enumerate(results, start=1):
+            if not line.strip():
+                continue
+            try:
+                record = json.loads(line)
+                key = (record["job_id"], record["entity_id"])
+                sequence = record["last_sequence"]
+                probability = record["probability"]
+            except (json.JSONDecodeError, KeyError, TypeError) as error:
+                raise ValueError(f"invalid result ledger line {line_number}: {error}") from error
+            if type(sequence) is not int or sequence < 1:
+                raise ValueError(f"invalid result sequence on line {line_number}")
+            if isinstance(probability, bool) or not isinstance(probability, (int, float)):
+                raise ValueError(f"invalid result probability on line {line_number}")
+            if not math.isfinite(probability) or not 0 <= probability <= 1:
+                raise ValueError(f"invalid result probability on line {line_number}")
+            expected = state.last_sequence.get(key, 0) + 1
+            if sequence != expected:
+                raise ValueError(f"non-contiguous result sequence on line {line_number}")
+            state.last_sequence[key] = sequence
+            state.last_probability[key] = float(probability)
+            event_id = record.get("event_id")
+            if isinstance(event_id, str) and event_id:
+                state.processed_event_ids.setdefault(key, set()).add(event_id)
+    return state
+
+
 def invoke_kestrel(
     program: str | pathlib.Path,
     input_object: dict,
@@ -149,12 +183,21 @@ def process_event(
         return result
 
     event = result.event
-    model_input = {**event["features"], "prior_probability": prior_probability}
+    key = (event["job_id"], event["entity_id"])
+    model_input = {
+        **event["features"],
+        "prior_probability": state.last_probability.get(key, prior_probability),
+        "job_id": event["job_id"],
+        "entity_id": event["entity_id"],
+        "sequence": event["sequence"],
+        "feature_producer": event["producer"],
+    }
     try:
         probability = runner(program, model_input)
         record = {
             "job_id": event["job_id"],
             "entity_id": event["entity_id"],
+            "event_id": event["event_id"],
             "last_sequence": event["sequence"],
             "probability": probability,
             "model": MODEL_NAME,
@@ -162,6 +205,7 @@ def process_event(
         }
         with pathlib.Path(output).open("a", encoding="utf-8") as sink:
             sink.write(json.dumps(record, sort_keys=True, separators=(",", ":"), allow_nan=False) + "\n")
+        state.last_probability[key] = probability
     except OSError as error:
         state.rollback(event)
         raise RetryableProcessingError(f"could not write prediction output: {error}") from error
@@ -204,6 +248,7 @@ def consume(
     kestrel_bin: str = "kestrel",
     seed: int = 0,
     max_retries: int = MAX_RETRIES,
+    stop_after: int | None = None,
 ) -> None:
     try:
         import pika
@@ -225,9 +270,10 @@ def consume(
         durable=True,
     )
     channel.basic_qos(prefetch_count=1)
-    state = FeatureState()
+    state = load_state(output)
+    processed_count = 0
 
-    def on_message(ch, method, properties, body):
+    def process_message(ch, method, properties, body):
         try:
             raw = json.loads(body.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError) as error:
@@ -278,6 +324,15 @@ def consume(
                 write_error(output, raw, str(error), "retry_exhausted")
                 route_to_dead_letter(ch, method.delivery_tag, body, properties, "retry_exhausted", str(error))
 
+    def on_message(ch, method, properties, body):
+        nonlocal processed_count
+        try:
+            process_message(ch, method, properties, body)
+        finally:
+            processed_count += 1
+            if stop_after is not None and processed_count >= stop_after:
+                ch.stop_consuming()
+
     channel.basic_consume(queue=queue, on_message_callback=on_message, auto_ack=False)
     try:
         channel.start_consuming()
@@ -295,11 +350,23 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--kestrel-bin", default=os.environ.get("KESTREL_BIN", "kestrel"))
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--max-retries", type=int, default=MAX_RETRIES)
+    parser.add_argument("--stop-after", type=int)
     args = parser.parse_args(argv)
     if args.max_retries < 0:
         parser.error("--max-retries must be non-negative")
+    if args.stop_after is not None and args.stop_after < 1:
+        parser.error("--stop-after must be positive")
     try:
-        consume(args.url, args.queue, args.program, args.output, args.kestrel_bin, args.seed, args.max_retries)
+        consume(
+            args.url,
+            args.queue,
+            args.program,
+            args.output,
+            args.kestrel_bin,
+            args.seed,
+            args.max_retries,
+            args.stop_after,
+        )
     except (OSError, RuntimeError) as error:
         print(f"feature consumer: {error}", file=sys.stderr)
         return 1

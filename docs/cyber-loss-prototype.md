@@ -37,3 +37,40 @@ samples do not match because the oracle uses Python's independent random
 generator. Coefficients,
 country and industry tables, external files, RabbitMQ, portfolio aggregation and
 real insurance data are deliberately outside this first prototype.
+
+## Feature stream demo
+
+The separate [`feature_update.ksr`](../examples/feature_update.ksr) example
+accepts three probabilities from a feature producer and updates the event
+probability. Each update is the arithmetic mean of the previous probability and
+the three incoming feature probabilities:
+
+```text
+updated = (prior + weapon + uniform + raised_arm) / 4
+```
+
+The first event uses a prior of `0.5`; later events use the last accepted
+probability for that job and entity. The consumer records its sequence,
+event ID and probability in the JSONL result ledger, so restarting it with the
+same output file restores ordering and duplicate detection.
+
+Run the broker-backed flow locally:
+
+```text
+python3 -m pip install -r requirements-feature-stream.txt
+docker compose -f docker-compose.feature-stream.yml up -d --wait
+python3 scripts/run_feature_stream.py --seed 7 --output /tmp/feature-results.jsonl
+cat /tmp/feature-results.jsonl
+```
+
+The orchestration starts RabbitMQ, publishes
+[`feature_stream.jsonl`](../examples/feature_stream.jsonl), consumes all five
+deliveries and writes one result per unique event. The expected output is
+[`feature_stream.expected.jsonl`](../tests/feature_stream.expected.jsonl).
+For a local model-only run that does not require Docker or `pika`, add
+`--offline`. The RabbitMQ queue is purged at the start of each orchestration
+run to make fixture playback repeatable.
+
+Online chart streaming is a future Runtime adapter: it should replay points
+after the client's last sequence, then continue with live updates. The model
+and Pure Core remain independent of the browser and transport.

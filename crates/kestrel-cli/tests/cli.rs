@@ -225,8 +225,8 @@ fn every_example_type_checks_cleanly() {
         }
     }
     assert_eq!(
-        checked, 7,
-        "the seven example programs including cyber-loss"
+        checked, 8,
+        "the eight example programs including cyber-loss and feature stream"
     );
 }
 

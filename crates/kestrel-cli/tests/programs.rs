@@ -105,7 +105,7 @@ fn every_golden_program_checks_and_lowers() {
     }
 }
 
-/// The showcase in `examples/`: all five run and print an answer.
+/// Every Kestrel example in `examples/` runs and prints an answer.
 #[test]
 fn every_example_runs() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
@@ -115,7 +115,7 @@ fn every_example_runs() {
         .filter(|p| p.extension().is_some_and(|e| e == "ksr"))
         .collect();
     examples.sort();
-    assert_eq!(examples.len(), 7, "the showcase has seven programs");
+    assert_eq!(examples.len(), 8, "all eight Kestrel examples are covered");
     // Every example runs now: the last strategy landed with this plan.
     for path in examples {
         let name = path
