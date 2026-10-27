@@ -3,6 +3,7 @@ import pathlib
 import unittest
 
 from feature_stream_schema import encode_event, validate_event
+from feature_mock_publisher import publish_events
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -62,6 +63,34 @@ class FeatureStreamSchemaTest(unittest.TestCase):
         expected = json.dumps(event, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
         self.assertEqual(encode_event(event), expected)
         self.assertEqual(encode_event(event), encode_event(event))
+
+    def test_publisher_preserves_order_routing_key_and_encoded_body(self):
+        events = [valid_event(), {**valid_event(), "event_id": "evt-002", "sequence": 2}]
+        channel = RecordingChannel()
+
+        publish_events(
+            events,
+            channel,
+            exchange="feature-stream",
+            routing_key="feature.events",
+            properties_factory=lambda: "persistent-json",
+        )
+
+        self.assertEqual(
+            channel.published,
+            [
+                ("feature-stream", "feature.events", encode_event(event), "persistent-json")
+                for event in events
+            ],
+        )
+
+
+class RecordingChannel:
+    def __init__(self):
+        self.published = []
+
+    def basic_publish(self, exchange, routing_key, body, properties):
+        self.published.append((exchange, routing_key, body, properties))
 
 
 if __name__ == "__main__":
