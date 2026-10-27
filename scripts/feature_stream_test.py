@@ -1,9 +1,20 @@
 import json
 import pathlib
+import tempfile
 import unittest
 
 from feature_stream_schema import encode_event, validate_event
 from feature_mock_publisher import publish_events
+from feature_consumer import (
+    FeatureState,
+    RetryableProcessingError,
+    accept_event,
+    is_retryable,
+    invoke_kestrel,
+    next_retry_count,
+    process_event,
+    route_to_dead_letter,
+)
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -77,20 +88,168 @@ class FeatureStreamSchemaTest(unittest.TestCase):
         )
 
         self.assertEqual(
-            channel.published,
+            [
+                (item["exchange"], item["routing_key"], item["body"], item["properties"])
+                for item in channel.published
+            ],
             [
                 ("feature-stream", "feature.events", encode_event(event), "persistent-json")
                 for event in events
             ],
         )
 
+    def test_duplicate_delivery_does_not_advance_state_twice(self):
+        state = FeatureState()
+        event = valid_event()
+        accepted = accept_event(state, event)
+        duplicate = accept_event(state, event)
+
+        self.assertEqual(accepted.status, "accepted")
+        self.assertEqual(duplicate.status, "duplicate")
+        self.assertEqual(state.last_sequence[("job-42", "person-7")], 1)
+
+    def test_sequence_gap_is_rejected_without_advancing_state(self):
+        state = FeatureState()
+        event = valid_event()
+        event["sequence"] = 2
+
+        result = accept_event(state, event)
+
+        self.assertEqual(result.status, "rejected")
+        self.assertIn("sequence", result.reason)
+        self.assertEqual(state.last_sequence, {})
+        self.assertEqual(state.processed_event_ids, {})
+
+    def test_out_of_order_event_is_rejected(self):
+        state = FeatureState()
+        first = valid_event()
+        self.assertEqual(accept_event(state, first).status, "accepted")
+        later = {**first, "event_id": "evt-003", "sequence": 3}
+
+        result = accept_event(state, later)
+
+        self.assertEqual(result.status, "rejected")
+        self.assertEqual(state.last_sequence[("job-42", "person-7")], 1)
+
+    def test_invalid_message_is_permanent_but_processing_failure_is_retryable(self):
+        state = FeatureState()
+        invalid = valid_event()
+        invalid["schema_version"] = 99
+
+        rejected = accept_event(state, invalid)
+
+        self.assertEqual(rejected.status, "rejected")
+        self.assertFalse(is_retryable(ValueError(rejected.reason)))
+        self.assertTrue(is_retryable(RetryableProcessingError("temporary process failure")))
+
+    def test_consumer_writes_one_prediction_and_skips_duplicate(self):
+        state = FeatureState()
+        event = valid_event()
+        calls = []
+        runner = lambda program, data: calls.append((program, data)) or 0.73
+
+        with tempfile.TemporaryDirectory() as directory:
+            output = pathlib.Path(directory) / "results.jsonl"
+            first = process_event(state, event, "model.ksr", output, runner=runner)
+            duplicate = process_event(state, event, "model.ksr", output, runner=runner)
+            records = [json.loads(line) for line in output.read_text().splitlines()]
+
+        self.assertEqual(first.status, "accepted")
+        self.assertEqual(duplicate.status, "duplicate")
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][1]["prior_probability"], 0.5)
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["probability"], 0.73)
+
+    def test_retryable_model_failure_rolls_back_event_reservation(self):
+        state = FeatureState()
+        event = valid_event()
+
+        with tempfile.TemporaryDirectory() as directory:
+            output = pathlib.Path(directory) / "results.jsonl"
+            with self.assertRaises(RetryableProcessingError):
+                process_event(
+                    state,
+                    event,
+                    "model.ksr",
+                    output,
+                    runner=lambda _program, _data: (_ for _ in ()).throw(
+                        RetryableProcessingError("temporary failure")
+                    ),
+                )
+
+        self.assertEqual(state.last_sequence, {})
+        self.assertNotIn(("job-42", "person-7"), state.processed_event_ids)
+
+    def test_output_io_failure_is_retryable_and_rolls_back_event(self):
+        state = FeatureState()
+        event = valid_event()
+
+        with tempfile.TemporaryDirectory() as directory:
+            output = pathlib.Path(directory) / "missing" / "results.jsonl"
+            with self.assertRaises(RetryableProcessingError):
+                process_event(state, event, "model.ksr", output, runner=lambda _p, _d: 0.7)
+
+        self.assertEqual(state.last_sequence, {})
+
+    def test_permanent_failure_is_routed_to_dead_letter_before_ack(self):
+        channel = RecordingChannel()
+
+        route_to_dead_letter(
+            channel,
+            delivery_tag=17,
+            body=b"broken-json",
+            properties=type("Properties", (), {"headers": {"x-retry-count": 1}})(),
+            category="invalid_json",
+            reason="malformed event",
+        )
+
+        self.assertEqual(channel.published[0]["exchange"], "feature-errors")
+        self.assertEqual(channel.published[0]["routing_key"], "feature.events.dead")
+        self.assertEqual(channel.published[0]["body"], b"broken-json")
+        self.assertEqual(channel.published[0]["properties"].headers["x-kestrel-category"], "invalid_json")
+        self.assertEqual(channel.acked, [17])
+
+    def test_retry_count_is_bounded(self):
+        self.assertEqual(next_retry_count({}, max_retries=2), 1)
+        self.assertEqual(next_retry_count({"x-retry-count": 1}, max_retries=2), 2)
+        self.assertIsNone(next_retry_count({"x-retry-count": 2}, max_retries=2))
+
+    def test_kestrel_invocation_passes_native_json_input(self):
+        source = """record FeatureInput { score: Float }
+let input = FeatureInput { // native-input: input
+    score: 0.0
+}
+print(input.score)
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            program = pathlib.Path(directory) / "input.ksr"
+            program.write_text(source)
+            probability = invoke_kestrel(
+                program,
+                {"score": 0.73},
+                kestrel_bin=str(ROOT / "target/debug/kestrel"),
+            )
+
+        self.assertAlmostEqual(probability, 0.73)
+
 
 class RecordingChannel:
     def __init__(self):
         self.published = []
+        self.acked = []
 
-    def basic_publish(self, exchange, routing_key, body, properties):
-        self.published.append((exchange, routing_key, body, properties))
+    def basic_publish(self, exchange=None, routing_key=None, body=None, properties=None, **kwargs):
+        self.published.append({
+            "exchange": exchange,
+            "routing_key": routing_key,
+            "body": body,
+            "properties": properties,
+            **kwargs,
+        })
+
+    def basic_ack(self, delivery_tag):
+        self.acked.append(delivery_tag)
 
 
 if __name__ == "__main__":
