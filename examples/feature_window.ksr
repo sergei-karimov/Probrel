@@ -1,5 +1,6 @@
 // Окно последних событий: храним три последних оценки признака,
-// ищем порог по типу объекта в таблице пар и считаем превышения.
+// берём самое свежее событие и два самых старых, ищем порог по типу
+// объекта в таблице пар и считаем превышения.
 
 record Event {
     entity: String,
@@ -26,6 +27,9 @@ let events = [
 
 let window = fold(events, [], |w, e| push_window(w, e, 3))
 let limit = threshold("person")
+let newest = last(window)
+print(newest.sequence)
+print(map(take(window, 2), |e| e.sequence))
 print(map(window, |e| e.sequence))
 print(count(window, |e| e.score > limit))
 print(all(window, |e| e.score > 0.5))
