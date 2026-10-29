@@ -51,6 +51,7 @@ pub fn lower_type(te: &TypeExpr, scope: &TypeScope) -> Result<Ty, Diagnostic> {
             }
             let wrap: Option<fn(Ty) -> Ty> = match name.name.as_str() {
                 "List" => Some(Ty::list),
+                "Option" => Some(Ty::option),
                 "Dist" => Some(Ty::dist),
                 "Model" => Some(Ty::model),
                 _ => None,

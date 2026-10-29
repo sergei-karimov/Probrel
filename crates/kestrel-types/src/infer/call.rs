@@ -8,7 +8,7 @@ use kestrel_syntax::{Diagnostic, Span};
 use super::{Checker, Ctx, R, Res};
 use crate::codes;
 use crate::hir::{self, ModelCall};
-use crate::prelude::BuiltinKind;
+use crate::prelude::{BuiltinKind, OPTION_ENUM, SOME_TAG};
 use crate::ty::Ty;
 
 impl Checker {
@@ -47,6 +47,15 @@ impl Checker {
                     hir::ExprKind::Global(id),
                     self.u.instantiate(&scheme, self.level),
                 )
+            }
+            Res::Ctor(en, tag) if en == OPTION_ENUM => {
+                let t = self.fresh();
+                let ty = if tag == SOME_TAG {
+                    Ty::func(vec![t.clone()], Ty::option(t))
+                } else {
+                    Ty::option(t)
+                };
+                (hir::ExprKind::Ctor(en, tag), ty)
             }
             Res::Ctor(en, tag) => {
                 let fields = self.enums[en as usize].variants[tag as usize]

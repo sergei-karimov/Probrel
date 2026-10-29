@@ -8,6 +8,7 @@ use super::expr::lit_ty;
 use super::{Checker, R, closest};
 use crate::codes;
 use crate::hir;
+use crate::prelude::{OPTION_ENUM, SOME_TAG};
 use crate::ty::{Scheme, Ty};
 
 impl Checker {
@@ -44,10 +45,16 @@ impl Checker {
                     }
                     return Err(self.error(d));
                 };
-                self.unify_at(expected, &Ty::Enum(en), name.span, &None)?;
-                let fields = self.enums[en as usize].variants[tag as usize]
-                    .fields
-                    .clone();
+                let fields = if en == OPTION_ENUM {
+                    let t = self.fresh();
+                    self.unify_at(expected, &Ty::option(t.clone()), name.span, &None)?;
+                    if tag == SOME_TAG { vec![t] } else { Vec::new() }
+                } else {
+                    self.unify_at(expected, &Ty::Enum(en), name.span, &None)?;
+                    self.enums[en as usize].variants[tag as usize]
+                        .fields
+                        .clone()
+                };
                 if fields.len() != args.len() {
                     let d = Diagnostic::new(
                         codes::ARG_COUNT,

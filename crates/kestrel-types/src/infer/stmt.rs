@@ -160,7 +160,7 @@ fn gens_in(t: &Ty, out: &mut Vec<GenId>) {
     match t {
         Ty::Gen(id) => out.push(*id),
         Ty::Tuple(ts) => ts.iter().for_each(|x| gens_in(x, out)),
-        Ty::List(x) | Ty::Dist(x) | Ty::Model(x) => gens_in(x, out),
+        Ty::List(x) | Ty::Option(x) | Ty::Dist(x) | Ty::Model(x) => gens_in(x, out),
         Ty::Fn(ps, r) => {
             ps.iter().for_each(|x| gens_in(x, out));
             gens_in(r, out);

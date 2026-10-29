@@ -19,9 +19,18 @@ fn ty(src: &str) -> TypeExpr {
 fn the_prelude_enum_source_parses() {
     let r = parse(PRELUDE_SRC);
     assert!(r.diagnostics.is_empty(), "{:#?}", r.diagnostics);
-    let [TopLevel::Enum(strategy)] = r.program.items.as_slice() else {
-        panic!("expected exactly one enum");
+    let [TopLevel::Enum(strategy), TopLevel::Enum(option)] = r.program.items.as_slice() else {
+        panic!("expected exactly two enums: Strategy, Option");
     };
+    assert_eq!(strategy.name.name, "Strategy");
+    assert_eq!(option.name.name, "Option");
+    // `None` first: canonical tables list it before `Some` (stage-1 spec § 3).
+    let option_variants: Vec<&str> = option
+        .variants
+        .iter()
+        .map(|v| v.name.name.as_str())
+        .collect();
+    assert_eq!(option_variants, ["None", "Some"]);
     let variants: Vec<&str> = strategy
         .variants
         .iter()

@@ -24,6 +24,8 @@ pub enum Ty {
     /// Two or more elements.
     Tuple(Vec<Ty>),
     List(Box<Ty>),
+    /// The prelude's `Option<T>` (enum `OPTION_ENUM` at run time).
+    Option(Box<Ty>),
     Dist(Box<Ty>),
     Model(Box<Ty>),
     /// n-ary function, n ≥ 0.
@@ -40,6 +42,10 @@ pub enum Ty {
 impl Ty {
     pub fn list(elem: Ty) -> Ty {
         Ty::List(Box::new(elem))
+    }
+
+    pub fn option(elem: Ty) -> Ty {
+        Ty::Option(Box::new(elem))
     }
 
     pub fn dist(elem: Ty) -> Ty {
@@ -123,6 +129,7 @@ impl<'a> TyPrinter<'a> {
                 out.push(')');
             }
             Ty::List(elem) => self.write_app("List", elem, out),
+            Ty::Option(elem) => self.write_app("Option", elem, out),
             Ty::Dist(elem) => self.write_app("Dist", elem, out),
             Ty::Model(elem) => self.write_app("Model", elem, out),
             Ty::Fn(params, ret) => {

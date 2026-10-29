@@ -58,3 +58,22 @@ fn an_earlier_error_does_not_cascade_into_pattern_checks() {
 fn an_enum_with_a_broken_field_type_does_not_cascade() {
     insta::assert_snapshot!(diags("enum Bad { V(Nope), W }\nlet b = W\nlet n = match b { W => 2 }"), @"K0103 неизвестный тип `Nope` @13..17");
 }
+
+/// `Some(_)` after `Some(None)` and `Some(Some(_))` is unreachable: the payload's
+/// own constructors come from the `Option` parameter, not from the enum table
+/// (stage-1 spec § 3.1).
+#[test]
+fn option_payload_constructors_make_a_later_arm_unreachable() {
+    insta::assert_snapshot!(diags("fn f(o: Option<Option<Int>>) -> Int {\n    match o {\n        Some(None) => 0\n        Some(Some(_)) => 1\n        Some(_) => 2\n        None => 3\n    }\n}"), @"warning K0402 ветка никогда не выполнится: предыдущие ветки покрывают все её значения @111..118");
+}
+
+/// `Some(nope)` reports the unknown name once and no spurious K0401. Like
+/// `List`, `Option` needs no arm in `contains_error`: unifying with an error
+/// type binds nothing, so `Option(Error)` never forms.
+#[test]
+fn an_option_of_an_error_type_does_not_cascade() {
+    insta::assert_snapshot!(diags("let o = Some(nope)\nlet n = match o { Some(x) => 1 }"), @r"
+    K0101 неизвестное имя `nope` @13..17
+      note: возможно, имелось в виду `None`
+    ");
+}

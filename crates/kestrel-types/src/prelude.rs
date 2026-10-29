@@ -10,8 +10,19 @@ use crate::annot::{TypeScope, lower_type};
 use crate::ty::{EnumId, GenId, GenInfo, Scheme};
 
 /// Kestrel source of the prelude enums; checked like user enums.
-pub const PRELUDE_SRC: &str =
-    "enum Strategy { Forward(Int), Enumerate, Importance(Int), MH(Int, Int), SMC(Int) }\n";
+pub const PRELUDE_SRC: &str = "enum Strategy { Forward(Int), Enumerate, Importance(Int), MH(Int, Int), SMC(Int) }\n\
+     enum Option { None, Some(Int) }\n";
+
+/// `Option<T>` is the prelude enum with this id. Its type is `Ty::Option(T)`,
+/// never `Ty::Enum`: the checker gives `Some` its payload type from that
+/// parameter, so the `Int` written in `PRELUDE_SRC` is replaced by
+/// `OPTION_PARAM` and is never used.
+pub const OPTION_ENUM: EnumId = 1;
+pub const NONE_TAG: u32 = 0;
+pub const SOME_TAG: u32 = 1;
+/// The placeholder field type of `Some` in the enum table. Any code that reads
+/// it instead of the `Option` parameter fails loudly: no type unifies with it.
+pub const OPTION_PARAM: GenId = GenId::MAX;
 
 /// Index into the list returned by `builtins`.
 pub type BuiltinId = u32;
