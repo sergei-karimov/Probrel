@@ -80,9 +80,14 @@ fn a_bare_lambda_is_not_a_valid_binary_operand() {
 
 #[test]
 fn record_literals_and_updates() {
-    let r = parse("let c = Company { country: \"EE\", revenue: 1.0 }\nlet d = Company { ..c, revenue: 2.0 }");
+    let r = parse(
+        "let c = Company { country: \"EE\", revenue: 1.0 }\nlet d = Company { ..c, revenue: 2.0 }",
+    );
     assert!(r.diagnostics.is_empty(), "{:#?}", r.diagnostics);
-    assert_eq!(program_to_sexpr(&r.program), "(let c (record Company (country \"EE\") (revenue 1.0)))\n(let d (record Company (revenue 2.0) (.. c)))");
+    assert_eq!(
+        program_to_sexpr(&r.program),
+        "(let c (record Company (country \"EE\") (revenue 1.0)))\n(let d (record Company (revenue 2.0) (.. c)))"
+    );
 }
 
 #[test]
