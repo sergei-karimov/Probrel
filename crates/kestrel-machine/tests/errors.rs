@@ -70,8 +70,7 @@ fn an_error_carries_the_span_of_its_operation() {
 
 #[test]
 fn the_step_limit_is_k0504() {
-    let src =
-        "fn count(n: Int) -> Int { if n == 0 { 0 } else { count(n - 1) } }\nprint(count(1000))\n";
+    let src = "fn countdown(n: Int) -> Int { if n == 0 { 0 } else { countdown(n - 1) } }\nprint(countdown(1000))\n";
     let (_, error) = run_with_fuel(src, 100);
     let error = error.expect("100 steps are not enough");
     assert_eq!(error.code, codes::OUT_OF_FUEL);

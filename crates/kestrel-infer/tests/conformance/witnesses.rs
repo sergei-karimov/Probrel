@@ -279,7 +279,7 @@ fn witnesses() -> Vec<Witness> {
         ),
         w_limits(
             "K0504",
-            "fn count(n: Int) -> Int {\n    if n == 0 {\n        0\n    } else {\n        count(n - 1)\n    }\n}\nprint(count(1000))\n",
+            "fn countdown(n: Int) -> Int {\n    if n == 0 {\n        0\n    } else {\n        countdown(n - 1)\n    }\n}\nprint(countdown(1000))\n",
             Limits {
                 fuel: 100,
                 ..Limits::default()

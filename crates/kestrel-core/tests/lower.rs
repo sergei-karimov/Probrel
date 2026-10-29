@@ -1,6 +1,6 @@
 //! Source → Core snapshots (plan-3 spec § 10, row "перевод").
 
-use kestrel_core::ir::{FILTER, FOLD, MAP, SYNTHETIC_COUNT};
+use kestrel_core::ir::{ALL, ANY, COUNT, FILTER, FIND, FOLD, MAP, SYNTHETIC_COUNT};
 use kestrel_core::{lower, program_to_text};
 
 /// Parses, checks and lowers; panics with the diagnostics if any appear.
@@ -26,10 +26,10 @@ fn core(src: &str) -> String {
 fn own(src: &str) -> String {
     let text = core(src);
     let start = text
-        .find("(fn fold/3")
-        .expect("synthetic fold is printed first");
+        .find("(fn find/2")
+        .expect("synthetic find is printed last of the synthetic functions");
     let rest = &text[start..];
-    let after = rest.find("\n(").expect("something follows fold");
+    let after = rest.find("\n(").expect("something follows find");
     rest[after + 1..].to_string()
 }
 
@@ -253,6 +253,10 @@ fn synthetic_functions_come_first_and_user_globals_follow() {
     assert_eq!(program.globals[MAP as usize].name, "map");
     assert_eq!(program.globals[FILTER as usize].name, "filter");
     assert_eq!(program.globals[FOLD as usize].name, "fold");
+    assert_eq!(program.globals[COUNT as usize].name, "count");
+    assert_eq!(program.globals[ANY as usize].name, "any");
+    assert_eq!(program.globals[ALL as usize].name, "all");
+    assert_eq!(program.globals[FIND as usize].name, "find");
     assert_eq!(program.globals[SYNTHETIC_COUNT as usize].name, "a");
     assert_eq!(program.globals[SYNTHETIC_COUNT as usize + 1].name, "b");
 }
@@ -291,6 +295,47 @@ fn synthetic_functions_are_lowered_core() {
             (let t (prim tail %xs)
               (let next (call %f %acc %h)
                 (tail (call @fold %t %next %f))))))))
+    (fn count/2 (xs p)
+      (let empty (prim is_empty %xs)
+        (if %empty
+          (ret 0)
+          (let h (prim head %xs)
+            (let t (prim tail %xs)
+              (let keep (call %p %h)
+                (let rest (call @count %t %p)
+                  (if %keep
+                    (tail (prim int_add %rest 1))
+                    (ret %rest)))))))))
+    (fn any/2 (xs p)
+      (let empty (prim is_empty %xs)
+        (if %empty
+          (ret false)
+          (let h (prim head %xs)
+            (let keep (call %p %h)
+              (if %keep
+                (ret true)
+                (let t (prim tail %xs)
+                  (tail (call @any %t %p)))))))))
+    (fn all/2 (xs p)
+      (let empty (prim is_empty %xs)
+        (if %empty
+          (ret true)
+          (let h (prim head %xs)
+            (let keep (call %p %h)
+              (if %keep
+                (let t (prim tail %xs)
+                  (tail (call @all %t %p)))
+                (ret false)))))))
+    (fn find/2 (xs p)
+      (let empty (prim is_empty %xs)
+        (if %empty
+          (ret None/0)
+          (let h (prim head %xs)
+            (let keep (call %p %h)
+              (if %keep
+                (tail (ctor Some %h))
+                (let t (prim tail %xs)
+                  (tail (call @find %t %p)))))))))
     "#);
 }
 

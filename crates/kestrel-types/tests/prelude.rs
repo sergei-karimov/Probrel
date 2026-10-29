@@ -47,7 +47,7 @@ fn every_builtin_signature_builds_and_names_are_unique() {
     let all = builtins(&strategy());
     let names: HashSet<&str> = all.iter().map(|b| b.name).collect();
     assert_eq!(names.len(), all.len(), "duplicate builtin name");
-    assert_eq!(all.len(), 62);
+    assert_eq!(all.len(), 66);
 }
 
 #[test]

@@ -233,10 +233,10 @@ fn every_numeric_primitive() {
 #[test]
 fn tail_recursion_runs_in_constant_continuation_memory() {
     let src = concat!(
-        "fn count(n: Int, acc: Int) -> Int {\n",
-        "    if n == 0 { acc } else { count(n - 1, acc + n) }\n",
+        "fn countdown(n: Int, acc: Int) -> Int {\n",
+        "    if n == 0 { acc } else { countdown(n - 1, acc + n) }\n",
         "}\n",
-        "print(count(100000, 0))\n",
+        "print(countdown(100000, 0))\n",
     );
     assert_eq!(out(src), "5000050000\n");
 }
@@ -266,7 +266,7 @@ fn deep_non_tail_recursion_grows_only_the_continuation() {
 #[test]
 fn running_out_of_fuel_returns_a_machine_that_continues() {
     let program = common::compile(
-        "fn count(n: Int) -> Int { if n == 0 { 0 } else { count(n - 1) } }\nprint(count(500))\n",
+        "fn countdown(n: Int) -> Int { if n == 0 { 0 } else { countdown(n - 1) } }\nprint(countdown(500))\n",
     );
     let mut out = Vec::new();
     let mut machine = kestrel_machine::Machine::new(&program);

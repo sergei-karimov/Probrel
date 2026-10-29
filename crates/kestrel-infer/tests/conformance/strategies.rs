@@ -146,7 +146,7 @@ fn program(b: Behaviour) -> Program {
         // turn this row green. (Measured: `count(1000)` needs between 5·10³ and 8·10³
         // steps, which is exactly the kind of margin a cell should not depend on.)
         Behaviour::OutOfFuel => (
-            "fn count(n: Int) -> Int {\n    if n == 0 {\n        0\n    } else {\n        count(n - 1)\n    }\n}\nmodel m() -> Int {\n    count(100000) + sample(UniformInt(1, 2))\n}\n",
+            "fn countdown(n: Int) -> Int {\n    if n == 0 {\n        0\n    } else {\n        countdown(n - 1)\n    }\n}\nmodel m() -> Int {\n    countdown(100000) + sample(UniformInt(1, 2))\n}\n",
             "mean",
         ),
         // Two dice: 36 paths, none of them impossible — the model is `crates/

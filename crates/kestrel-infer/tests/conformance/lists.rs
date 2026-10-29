@@ -261,6 +261,54 @@ const CELLS: &[Cell] = &[
         "lookup([(f, 1)], f)",
         Fails("K0503", "сравнивать"),
     ),
+    // --- count / any / all / find: порядок и остановка ----------------------------
+    c("count", "пустой", "count(empty, |x| x > 0)", Prints("0")),
+    c("count", "часть", "count([1, 2, 3], |x| x > 1)", Prints("2")),
+    c(
+        "count",
+        "все вызовы слева направо",
+        "count([1, 2, 3], loud)",
+        Prints("1\n2\n3\n1"),
+    ),
+    c(
+        "any",
+        "пустой — false",
+        "any(empty, |x| x > 0)",
+        Prints("false"),
+    ),
+    c(
+        "any",
+        "останавливается на первом true",
+        "any([1, 2, 3], loud)",
+        Prints("1\n2\ntrue"),
+    ),
+    c(
+        "any",
+        "ни одного",
+        "any([1, 3], loud)",
+        Prints("1\n3\nfalse"),
+    ),
+    c(
+        "all",
+        "пустой — true",
+        "all(empty, |x| x > 0)",
+        Prints("true"),
+    ),
+    c(
+        "all",
+        "останавливается на первом false",
+        "all([2, 1, 2], loud)",
+        Prints("2\n1\nfalse"),
+    ),
+    c("all", "все", "all([2, 2], loud)", Prints("2\n2\ntrue")),
+    c("find", "пустой", "find(empty, |x| x > 0)", Prints("None")),
+    c(
+        "find",
+        "останавливается на первом",
+        "find([1, 2, 2], loud)",
+        Prints("1\n2\nSome(2)"),
+    ),
+    c("find", "нет", "find([1, 3], loud)", Prints("1\n3\nNone")),
     // --- unwrap_or ------------------------------------------------------------------
     c("unwrap_or", "Some", "unwrap_or(Some(3), 0)", Prints("3")),
     c("unwrap_or", "None", "unwrap_or(none, 0)", Prints("0")),
@@ -466,6 +514,10 @@ fn every_operation_handles_a_hundred_thousand_elements() {
         ("contains(xs, 99999)", "true"),
         ("index_of(xs, 99999)", "Some(99999)"),
         ("lookup(zip(xs, xs), 99999)", "Some(99999)"),
+        ("count(xs, |x| x > 0)", "99999"),
+        ("any(xs, |x| x == 99999)", "true"),
+        ("all(xs, |x| x >= 0)", "true"),
+        ("find(xs, |x| x == 99999)", "Some(99999)"),
     ];
     for (expr, want) in cases {
         let src = format!("let xs = range(0, {n})\nprint({expr})\n");
@@ -521,6 +573,10 @@ fn option_is_a_full_built_in_type() {
         (
             "model pick() -> Option<Int> {\n    if sample(Bernoulli(0.3)) { Some(1) } else { None }\n}\nprint(infer(Enumerate, pick()).table)\n",
             Ok("[(None, 0.7), (Some(1), 0.3)]\n"),
+        ),
+        (
+            "print(xs_count())\nfn xs_count() -> Int { [1, 2].count(|x| x > 1) }\n",
+            Ok("1\n"),
         ),
     ];
     let mut wrong = Vec::new();
