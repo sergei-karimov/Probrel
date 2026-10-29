@@ -1,0 +1,42 @@
+// Списковые операции этапа 1 и Option: значения, порядок вызовов, таблицы.
+let xs = [1, 2, 3, 4]
+print(insert(xs, 0, 9))
+print(insert(xs, 4, 9))
+print(remove(xs, 1))
+print(set(xs, 3, 0))
+print(xs.take(2))
+print(xs.drop(3))
+print(xs.take(10))
+print(xs.drop(10))
+print(last(xs))
+print(contains(xs, 3))
+print(xs.count(|x| x > 1))
+print(any(xs, |x| x > 3))
+print(all(xs, |x| x > 3))
+print(all([], |x| x > 3))
+print(find(xs, |x| x > 2))
+print(find(xs, |x| x > 20))
+print(index_of(xs, 4))
+print(lookup([("a", 1), ("b", 2)], "b"))
+print(unwrap_or(lookup([("a", 1)], "z"), 0))
+print(xs)
+fn describe(o: Option<Int>) -> String {
+    match o {
+        Some(n) => concat("есть ", to_string(n))
+        None => "нет"
+    }
+}
+print(describe(index_of(xs, 2)))
+fn loud(x: Int) -> Bool {
+    print(x)
+    x == 2
+}
+print(any(xs, loud))
+let d = infer(Enumerate, pick())
+model pick() -> Option<Int> {
+    let b = sample(Bernoulli(0.3))
+    if b { Some(1) } else { None }
+}
+print(d)
+print(Categorical([(Some(1), 0.5), (None, 0.5)]).table)
+print(Some(Some((1, true))))

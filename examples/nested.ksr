@@ -16,7 +16,7 @@ model who(calls: Int) -> Role {
 model team(calls_a: Int, calls_b: Int) -> Int {
     let a = sample(infer(Enumerate, who(calls_a)))
     let b = sample(infer(Enumerate, who(calls_b)))
-    len([a, b].filter(|r| r == Victim))
+    [a, b].count(|r| r == Victim)
 }
 
 let victims = infer(Importance(5000), team(4, 9))

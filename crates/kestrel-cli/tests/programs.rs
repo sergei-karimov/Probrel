@@ -115,7 +115,7 @@ fn every_example_runs() {
         .filter(|p| p.extension().is_some_and(|e| e == "ksr"))
         .collect();
     examples.sort();
-    assert_eq!(examples.len(), 8, "all eight Kestrel examples are covered");
+    assert_eq!(examples.len(), 9, "all nine Kestrel examples are covered");
     // Every example runs now: the last strategy landed with this plan.
     for path in examples {
         let name = path

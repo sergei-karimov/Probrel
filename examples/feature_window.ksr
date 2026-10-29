@@ -1,0 +1,36 @@
+// Окно последних событий: храним три последних оценки признака,
+// ищем порог по типу объекта в таблице пар и считаем превышения.
+
+record Event {
+    entity: String,
+    sequence: Int,
+    score: Float
+}
+
+fn push_window(window: List<Event>, event: Event, size: Int) -> List<Event> {
+    let next = append(window, event)
+    drop(next, max(len(next) - size, 0))
+}
+
+fn threshold(kind: String) -> Float {
+    let table = [("person", 0.7), ("vehicle", 0.5)]
+    unwrap_or(lookup(table, kind), 0.9)
+}
+
+let events = [
+    Event { entity: "person", sequence: 1, score: 0.4 },
+    Event { entity: "person", sequence: 2, score: 0.8 },
+    Event { entity: "person", sequence: 3, score: 0.75 },
+    Event { entity: "person", sequence: 4, score: 0.9 }
+]
+
+let window = fold(events, [], |w, e| push_window(w, e, 3))
+let limit = threshold("person")
+print(map(window, |e| e.sequence))
+print(count(window, |e| e.score > limit))
+print(all(window, |e| e.score > 0.5))
+match find(window, |e| e.score > 0.85) {
+    Some(e) => print(e.sequence)
+    None => print("порог не превышен")
+}
+print(threshold("drone"))
