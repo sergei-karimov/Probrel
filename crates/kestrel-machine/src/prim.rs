@@ -5,7 +5,7 @@
 use std::io::Write;
 use std::rc::Rc;
 
-use kestrel_core::ir::{PrimOp, Program};
+use kestrel_core::ir::{OPTION_NONE, OPTION_SOME, PrimOp, Program};
 use kestrel_syntax::Span;
 
 use crate::dist::{BuildError, Builtin, Dist};
@@ -145,6 +145,84 @@ pub fn eval<'p>(
         }
         IsEmpty => bool_(list_of(&args[0]).is_empty()),
         Cons => Ok(Value::List(list_of(&args[1]).push(args[0].clone()))),
+        // Index operations copy the prefix before the index and share the rest.
+        Insert | Remove | Set => {
+            let xs = list_of(&args[0]);
+            let index = int_of(&args[1]);
+            // `insert` may put the element right after the last one.
+            let limit = xs.len() + usize::from(op == Insert);
+            let i = usize::try_from(index)
+                .ok()
+                .filter(|&i| i < limit)
+                .ok_or_else(|| err(&format!("индекс {index} вне границ списка"), codes::LIST))?;
+            let (prefix, rest) = split_at(xs, i);
+            let rest = match op {
+                Insert => rest.push(args[2].clone()),
+                Remove => rest.tail().cloned().unwrap_or_default(),
+                _ => rest
+                    .tail()
+                    .cloned()
+                    .unwrap_or_default()
+                    .push(args[2].clone()),
+            };
+            Ok(Value::List(rebuild(prefix, rest)))
+        }
+        Take | Drop => {
+            let xs = list_of(&args[0]);
+            let n = int_of(&args[1]);
+            let name = if op == Take { "take" } else { "drop" };
+            let n = usize::try_from(n).map_err(|_| {
+                err(
+                    &format!("`{name}`: отрицательное число элементов {n}"),
+                    codes::LIST,
+                )
+            })?;
+            let (prefix, rest) = split_at(xs, n);
+            Ok(Value::List(if op == Take {
+                rebuild(prefix, ValueList::new())
+            } else {
+                rest
+            }))
+        }
+        Last => list_of(&args[0])
+            .iter()
+            .last()
+            .cloned()
+            .ok_or_else(|| err("`last` от пустого списка", codes::LIST)),
+        // Elements are compared one by one, left to right, exactly like a
+        // chain of `==`: K0503 only when an incomparable value is reached.
+        Contains | IndexOf | Lookup => {
+            let not_comparable = || {
+                err(
+                    "значения этого вида нельзя сравнивать",
+                    codes::NOT_COMPARABLE,
+                )
+            };
+            for (i, item) in list_of(&args[0]).iter().enumerate() {
+                let key = match (op, item) {
+                    (Lookup, Value::Tuple(pair)) => &pair[0],
+                    _ => item,
+                };
+                if values_equal(key, &args[1]).ok_or_else(not_comparable)? {
+                    return Ok(match (op, item) {
+                        (Contains, _) => Value::Bool(true),
+                        (Lookup, Value::Tuple(pair)) => some(pair[1].clone()),
+                        _ => some(Value::Int(i as i64)),
+                    });
+                }
+            }
+            Ok(if op == Contains {
+                Value::Bool(false)
+            } else {
+                Value::Ctor(OPTION_NONE, Rc::from([]))
+            })
+        }
+
+        // --- options -------------------------------------------------------
+        UnwrapOr => Ok(match &args[0] {
+            Value::Ctor(tag, payload) if *tag == OPTION_SOME => payload[0].clone(),
+            _ => args[1].clone(),
+        }),
 
         // --- strings and output --------------------------------------------
         Concat => {
@@ -344,6 +422,29 @@ fn int<'p>(n: i64) -> Res<'p> {
 
 fn float<'p>(x: f64) -> Res<'p> {
     Ok(Value::Float(x))
+}
+
+fn some(v: Value<'_>) -> Value<'_> {
+    Value::Ctor(OPTION_SOME, Rc::from([v]))
+}
+
+/// The first `n` elements (fewer if the list is shorter) and the list after them.
+fn split_at<'p>(xs: &ValueList<'p>, n: usize) -> (Vec<Value<'p>>, ValueList<'p>) {
+    let mut prefix = Vec::new();
+    let mut rest = xs;
+    while prefix.len() < n {
+        let (Some(head), Some(tail)) = (rest.head(), rest.tail()) else {
+            break;
+        };
+        prefix.push(head.clone());
+        rest = tail;
+    }
+    (prefix, rest.clone())
+}
+
+/// `prefix` followed by `rest`, sharing `rest`.
+fn rebuild<'p>(prefix: Vec<Value<'p>>, rest: ValueList<'p>) -> ValueList<'p> {
+    prefix.into_iter().rev().fold(rest, |list, v| list.push(v))
 }
 
 fn bool_<'p>(b: bool) -> Res<'p> {
