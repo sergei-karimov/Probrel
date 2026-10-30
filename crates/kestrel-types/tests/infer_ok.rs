@@ -191,3 +191,15 @@ fn deep_programs_check_from_an_ordinary_test_thread() {
     let r = kestrel_types::check(&parsed.program);
     assert!(r.diagnostics.is_empty(), "{:#?}", r.diagnostics);
 }
+
+/// A generalized local keeps the generic parameters found inside a tuple, so
+/// each use instantiates them afresh.
+#[test]
+fn a_tuple_local_stays_polymorphic() {
+    assert_eq!(
+        common::diags(
+            "let p = (|x| x, 0)\nlet a = match p { (f, _) => f(1) }\nlet b = match p { (f, _) => f(true) }"
+        ),
+        ""
+    );
+}

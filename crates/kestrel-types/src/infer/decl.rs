@@ -11,7 +11,7 @@ use super::{Checker, Ctx, GlobalSig, Reason};
 use crate::annot::{TypeScope, lower_type};
 use crate::codes;
 use crate::hir::{self, EnumDef, GlobalId, VariantDef};
-use crate::prelude::{PRELUDE_SRC, builtins};
+use crate::prelude::{OPTION_ENUM, OPTION_PARAM, PRELUDE_SRC, SOME_TAG, builtins};
 use crate::ty::{EnumId, GenId, GenInfo, Scheme, Ty};
 use crate::unify::Unifier;
 
@@ -19,7 +19,8 @@ use crate::unify::Unifier;
 const BUILTIN_TYPES: &[&str] = &["Int", "Float", "Bool", "String", "List", "Dist", "Model"];
 
 impl Checker {
-    /// A checker with the prelude loaded: `Strategy` (enum 0) and built-ins.
+    /// A checker with the prelude loaded: `Strategy` (enum 0), `Option`
+    /// (enum 1) and built-ins.
     pub fn new() -> Checker {
         let mut c = Checker {
             u: Unifier::new(),
@@ -54,6 +55,9 @@ impl Checker {
             .collect();
         c.collect_enums(&enums, true);
         assert!(c.diags.is_empty(), "prelude enums must check");
+        assert_eq!(c.enum_ids.get("Option"), Some(&OPTION_ENUM));
+        c.enums[OPTION_ENUM as usize].variants[SOME_TAG as usize].fields =
+            vec![Ty::Gen(OPTION_PARAM)];
         c.builtins = builtins(&c.enum_ids);
         c.builtin_ids = c
             .builtins

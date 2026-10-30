@@ -225,8 +225,8 @@ fn every_example_type_checks_cleanly() {
         }
     }
     assert_eq!(
-        checked, 8,
-        "the eight example programs including cyber-loss and feature stream"
+        checked, 9,
+        "the nine example programs including cyber-loss, feature stream and feature window"
     );
 }
 
@@ -360,7 +360,7 @@ fn run_warns_and_still_runs() {
 fn run_respects_the_fuel_limit() {
     let path = source_file(
         "run_fuel.ksr",
-        "fn count(n: Int) -> Int { if n == 0 { 0 } else { count(n - 1) } }\nprint(count(10000))\n",
+        "fn countdown(n: Int) -> Int { if n == 0 { 0 } else { countdown(n - 1) } }\nprint(countdown(10000))\n",
     );
     let out = kestrel(&["run", path.to_str().unwrap(), "--fuel", "100"]);
     assert_eq!(out.status.code(), Some(2));

@@ -100,14 +100,12 @@ fn w_limits(
 /// says where the code *is* covered, or why it cannot be reached from a program. A
 /// recorded gap has no `contains` for the same reason it has no program: there is no
 /// message to check.
-const GAPS: &[(&str, &str)] = &[
-    (
-        "K0505",
-        "«вероятностная конструкция без драйвера вывода» недостижима из программы: \
+const GAPS: &[(&str, &str)] = &[(
+    "K0505",
+    "«вероятностная конструкция без драйвера вывода» недостижима из программы: \
      через `kestrel run` драйвер есть всегда, а машина без него запускается только \
      из тестов самой машины — свидетель живёт в `kestrel-machine/tests/errors.rs`",
-    ),
-];
+)];
 
 fn witnesses() -> Vec<Witness> {
     let deep = format!("let x = 1{}\n", " + 1".repeat(50_000));
@@ -281,7 +279,7 @@ fn witnesses() -> Vec<Witness> {
         ),
         w_limits(
             "K0504",
-            "fn count(n: Int) -> Int {\n    if n == 0 {\n        0\n    } else {\n        count(n - 1)\n    }\n}\nprint(count(1000))\n",
+            "fn countdown(n: Int) -> Int {\n    if n == 0 {\n        0\n    } else {\n        countdown(n - 1)\n    }\n}\nprint(countdown(1000))\n",
             Limits {
                 fuel: 100,
                 ..Limits::default()

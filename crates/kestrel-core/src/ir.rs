@@ -141,7 +141,7 @@ pub struct VariantInfo {
 pub struct Program {
     /// Enum and variant names with arities: needed by `match` and by printing values.
     pub enums: Vec<EnumInfo>,
-    /// Synthetic functions first (`MAP`, `FILTER`, `FOLD`), then the program's own.
+    /// Synthetic functions first (`MAP` … `FIND`), then the program's own.
     pub globals: Vec<CoreFn>,
     /// Top-level statements.
     pub main: Expr,
@@ -153,4 +153,19 @@ pub struct Program {
 pub const MAP: GlobalId = 0;
 pub const FILTER: GlobalId = 1;
 pub const FOLD: GlobalId = 2;
-pub const SYNTHETIC_COUNT: GlobalId = 3;
+pub const COUNT: GlobalId = 3;
+pub const ANY: GlobalId = 4;
+pub const ALL: GlobalId = 5;
+pub const FIND: GlobalId = 6;
+pub const SYNTHETIC_COUNT: GlobalId = 7;
+
+/// `None` and `Some` of the prelude's `Option` (stage-1 spec § 3): the
+/// primitives and synthetic functions that return an `Option` build these.
+pub const OPTION_NONE: Tag = Tag {
+    enum_id: kestrel_types::prelude::OPTION_ENUM,
+    variant: kestrel_types::prelude::NONE_TAG,
+};
+pub const OPTION_SOME: Tag = Tag {
+    enum_id: kestrel_types::prelude::OPTION_ENUM,
+    variant: kestrel_types::prelude::SOME_TAG,
+};

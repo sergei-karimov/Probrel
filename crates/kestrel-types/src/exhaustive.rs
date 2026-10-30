@@ -9,6 +9,7 @@ use kestrel_syntax::{Diagnostic, Span};
 
 use crate::codes;
 use crate::hir::*;
+use crate::prelude::{NONE_TAG, OPTION_ENUM, SOME_TAG};
 use crate::ty::{EnumId, Ty};
 
 /// All pattern diagnostics of a program: K0401, K0402 (warning), K0403.
@@ -249,6 +250,10 @@ impl Cx<'_> {
                     .map(|(i, v)| (Ctor::Variant(*e, i as u32), v.fields.clone()))
                     .collect(),
             ),
+            Ty::Option(t) => Some(vec![
+                (Ctor::Variant(OPTION_ENUM, NONE_TAG), vec![]),
+                (Ctor::Variant(OPTION_ENUM, SOME_TAG), vec![(**t).clone()]),
+            ]),
             Ty::Bool => Some(vec![
                 (Ctor::Bool(false), vec![]),
                 (Ctor::Bool(true), vec![]),
@@ -261,6 +266,7 @@ impl Cx<'_> {
 
     fn field_tys(&self, c: &Ctor, ty: &Ty, n: usize) -> Vec<Ty> {
         match (c, ty) {
+            (Ctor::Variant(OPTION_ENUM, SOME_TAG), Ty::Option(t)) => vec![(**t).clone()],
             (Ctor::Variant(e, t), _) => {
                 self.enums[*e as usize].variants[*t as usize].fields.clone()
             }

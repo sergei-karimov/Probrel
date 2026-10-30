@@ -86,6 +86,7 @@ impl Unifier {
             (Ty::Gen(x), Ty::Gen(y)) if x == y => Ok(()),
             (Ty::Enum(x), Ty::Enum(y)) if x == y => Ok(()),
             (Ty::List(x), Ty::List(y))
+            | (Ty::Option(x), Ty::Option(y))
             | (Ty::Dist(x), Ty::Dist(y))
             | (Ty::Model(x), Ty::Model(y)) => self.unify(x, y),
             (Ty::Tuple(xs), Ty::Tuple(ys)) if xs.len() == ys.len() => {
@@ -239,7 +240,7 @@ impl Unifier {
 fn children(t: &Ty) -> Vec<Ty> {
     match t {
         Ty::Tuple(elems) => elems.clone(),
-        Ty::List(e) | Ty::Dist(e) | Ty::Model(e) => vec![(**e).clone()],
+        Ty::List(e) | Ty::Option(e) | Ty::Dist(e) | Ty::Model(e) => vec![(**e).clone()],
         Ty::Fn(params, ret) => params
             .iter()
             .cloned()
@@ -254,6 +255,7 @@ fn map_ty(t: &Ty, f: &mut impl FnMut(&Ty) -> Ty) -> Ty {
     match t {
         Ty::Tuple(elems) => Ty::Tuple(elems.iter().map(&mut *f).collect()),
         Ty::List(e) => Ty::List(Box::new(f(e))),
+        Ty::Option(e) => Ty::Option(Box::new(f(e))),
         Ty::Dist(e) => Ty::Dist(Box::new(f(e))),
         Ty::Model(e) => Ty::Model(Box::new(f(e))),
         Ty::Fn(params, ret) => Ty::Fn(params.iter().map(&mut *f).collect(), Box::new(f(ret))),

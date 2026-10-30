@@ -130,3 +130,12 @@ fn one_error_does_not_cascade() {
       label @33..38: тип первой ветки
     ");
 }
+
+/// The occurs check looks inside tuples: `'a` cannot equal `('a, Int)`.
+#[test]
+fn a_type_cannot_contain_itself_through_a_tuple() {
+    insta::assert_snapshot!(diags("let g = |x| (x, 1) == x"), @r"
+    K0204 бесконечный тип: `('a, Int)` не может совпадать с `'a` @22..23
+      label @12..18: тип левой части
+    ");
+}
