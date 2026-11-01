@@ -289,6 +289,24 @@ const CELLS: &[Cell] = &[
         Fails(UNDEFINED, "`variance`"),
     ),
     c(
+        "mean",
+        "Categorical: inf с нулевым весом не участвует",
+        "Categorical([(inf, 0.0), (1.0, 1.0)]).mean",
+        Prints("1.0"),
+    ),
+    c(
+        "variance",
+        "Categorical: -inf с нулевым весом не участвует",
+        "Categorical([(-inf, 0.0), (1.0, 1.0)]).variance",
+        Prints("0.0"),
+    ),
+    c(
+        "mean",
+        "Categorical: inf с положительным весом решает среднее",
+        "Categorical([(inf, 0.25), (1.0, 0.75)]).mean",
+        Prints("inf"),
+    ),
+    c(
         "quantile",
         "Categorical с inf и -inf — квантиль есть",
         "Categorical([(inf, 0.5), (-inf, 0.5)]).quantile(0.5)",
@@ -472,6 +490,12 @@ const CELLS: &[Cell] = &[
         "clamp",
         "0.0 при lo = -0.0 — сам x",
         "clamp(0.0, -0.0, 1.0)",
+        Prints("0.0"),
+    ),
+    c(
+        "clamp",
+        "0.0 при hi = -0.0 — сам x",
+        "clamp(0.0, -1.0, -0.0)",
         Prints("0.0"),
     ),
     c(
@@ -981,6 +1005,72 @@ fn samplers_summaries_and_inference_tables_have_no_nan() {
         }
         if let Ok(text) = &got {
             assert!(!text.contains("NaN"), "{class}: напечатано {text:?}");
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Моменты результата `infer` (§ 3.1, § 3.2): `K0514` только там, где IEEE дал бы
+/// `NaN`. Бесконечность, которая может выпасть, — это и есть среднее; значение, чей вес
+/// ноль (выборку отвергло наблюдение), в моментах не участвует, как не участвует в
+/// квантиле; переполнение суммы квадратов — `inf`, а не «не определено».
+#[test]
+fn moments_of_inference_results_are_the_ieee_answers() {
+    let two = |a: &str, b: &str| {
+        format!(
+            "model m() -> Float {{\n    if sample(Bernoulli(0.5)) {{ {a} }} else {{ {b} }}\n}}\n"
+        )
+    };
+    let rejected = "model m() -> Float {\n    let x = sample(Bernoulli(0.5))\n    \
+                    observe(Bernoulli(if x { 0.0 } else { 1.0 }), true)\n    \
+                    if x { -inf } else { 1.0 }\n}\n";
+    let cases: Vec<(&str, String, Expect)> = vec![
+        (
+            "mean точного с -inf",
+            two("-inf", "1.0") + "print(infer(Enumerate, m()).mean)\n",
+            Prints("-inf"),
+        ),
+        (
+            "mean точного с inf",
+            two("inf", "1.0") + "print(infer(Enumerate, m()).mean)\n",
+            Prints("inf"),
+        ),
+        (
+            "mean выборочного с inf",
+            two("1.0", "inf") + "print(infer(Importance(20), m()).mean)\n",
+            Prints("inf"),
+        ),
+        (
+            "mean точного с inf и -inf",
+            two("inf", "-inf") + "print(infer(Enumerate, m()).mean)\n",
+            Fails(UNDEFINED, "`mean` от точного распределения"),
+        ),
+        (
+            "variance точного с inf — inf - inf",
+            two("inf", "1.0") + "print(infer(Enumerate, m()).variance)\n",
+            Fails(UNDEFINED, "`variance`"),
+        ),
+        (
+            "mean, когда -inf отвергнут наблюдением",
+            format!("{rejected}print(infer(Importance(20), m()).mean)\n"),
+            Prints("1.0"),
+        ),
+        (
+            "variance, когда -inf отвергнут наблюдением",
+            format!("{rejected}print(infer(Importance(20), m()).variance)\n"),
+            Prints("0.0"),
+        ),
+        (
+            "variance с переполнением квадратов",
+            two("1e200", "-1e200") + "print(infer(Enumerate, m()).variance)\n",
+            Prints("inf"),
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (class, src, expect) in &cases {
+        let got = crate::support::run(src);
+        if let Some(what) = judge(expect, &got) {
+            wrong.push(format!("{class}: {what}"));
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));

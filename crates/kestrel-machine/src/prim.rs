@@ -187,13 +187,10 @@ pub fn eval<'p>(
             if lo > hi {
                 return Err(Undefined(clamp_crossed(x, lo, hi)).at(span));
             }
-            int(if x < lo {
-                lo
-            } else if x > hi {
-                hi
-            } else {
-                x
-            })
+            // An `Int` equal to a bound is that bound, so there is no `-0.0` to keep and
+            // the standard `clamp` is exact; the crossed bounds it would panic on are
+            // refused above.
+            int(x.clamp(lo, hi))
         }
         FloatClamp => {
             let (x, lo, hi) = (float_of(&args[0]), float_of(&args[1]), float_of(&args[2]));
@@ -266,10 +263,10 @@ pub fn eval<'p>(
         // `inf`; a negative argument is outside what it covers.
         Lgamma => {
             let x = float_of(&args[0]);
-            let y = if x == 0.0 {
-                f64::INFINITY
-            } else if x < 0.0 {
+            let y = if x < 0.0 {
                 f64::NAN
+            } else if x == 0.0 {
+                f64::INFINITY
             } else {
                 num::lgamma(x)
             };
@@ -290,9 +287,10 @@ pub fn eval<'p>(
                     codes::ARITHMETIC,
                 )
             })?;
-            // A remainder whose sign differs from the divisor's means `q` was
-            // rounded up towards zero.
-            int(if a % b != 0 && (a < 0) != (b < 0) {
+            // A remainder whose sign is opposite to the divisor's means `q` was
+            // rounded up towards zero. A zero remainder has sign `0`, which is opposite
+            // to neither.
+            int(if (a % b).signum() == -b.signum() {
                 q - 1
             } else {
                 q
@@ -310,11 +308,8 @@ pub fn eval<'p>(
                 ));
             }
             let r = a.wrapping_rem(b);
-            int(if r != 0 && (r < 0) != (b < 0) {
-                r + b
-            } else {
-                r
-            })
+            // As in `div_floor`: a nonzero remainder of the opposite sign moves by `b`.
+            int(if r.signum() == -b.signum() { r + b } else { r })
         }
 
         // --- lists ---------------------------------------------------------

@@ -479,6 +479,8 @@ mod tests {
             assert_eq!(n(x).cmp(&n(x)), Ordering::Equal);
         }
         assert!(n(-0.0) == n(0.0));
+        assert!(n(1.0) != n(2.0));
+        assert!(n(f64::INFINITY) != n(f64::NEG_INFINITY));
         assert_eq!(n(-0.0).cmp(&n(0.0)), Ordering::Equal);
         assert_eq!(n(0.0).partial_cmp(&n(-0.0)), Some(Ordering::Equal));
         assert_eq!(n(1.0).cmp(&n(2.0)), Ordering::Less);
@@ -511,6 +513,25 @@ mod tests {
         assert_eq!(print_value(&canonical(&fl(-0.0)), &p).unwrap(), "0.0");
         assert_eq!(print_value(&canonical(&fl(-2.0)), &p).unwrap(), "-2.0");
         assert_eq!(print_value(&canonical(&fl(0.0)), &p).unwrap(), "0.0");
+        // A constructor keeps its tag and loses the sign of its zero.
+        let tag = Tag {
+            enum_id: 0,
+            variant: 1,
+        };
+        match canonical(&Value::Ctor(tag, Rc::from(vec![fl(-0.0), fl(-1.0)]))) {
+            Value::Ctor(t, xs) => {
+                assert_eq!((t.enum_id, t.variant), (0, 1));
+                let bits: Vec<u64> = xs
+                    .iter()
+                    .map(|x| match x {
+                        Value::Float(x) => x.get().to_bits(),
+                        _ => panic!("floats only"),
+                    })
+                    .collect();
+                assert_eq!(bits, [0.0f64.to_bits(), (-1.0f64).to_bits()]);
+            }
+            _ => panic!("a constructor stays a constructor"),
+        }
     }
 
     /// One value of every `Value` variant — plus a tuple, a constructor and a list

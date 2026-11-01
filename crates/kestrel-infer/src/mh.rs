@@ -181,9 +181,15 @@ impl<'p> Driver<'p, '_, '_> {
         let current_gamma = trace.log_gamma().map_err(|e| e.at(span))?;
         let log_alpha = log_acceptance(proposed_gamma, current_gamma, log_q_rev, log_q_fwd)
             .map_err(|e| e.at(span))?;
-        let accept = log_alpha >= 0.0 || libm::log(unit(rng)) < log_alpha;
-        Ok(accept.then_some((value, proposed)))
+        Ok(accepts(log_alpha, || unit(rng)).then_some((value, proposed)))
     }
+}
+
+/// Metropolis–Hastings acceptance: certain when `log α ≥ 0`, without drawing; otherwise
+/// a uniform is drawn and the proposal accepted when `ln u < log α` — strictly, so `u = α`
+/// rejects, as `u < α` does in the textbook form.
+fn accepts(log_alpha: f64, draw: impl FnOnce() -> f64) -> bool {
+    log_alpha >= 0.0 || libm::log(draw()) < log_alpha
 }
 
 /// The log acceptance ratio `log γ(x') − log γ(x) + log q_rev − log q_fwd`, or K0514
@@ -305,6 +311,17 @@ mod tests {
     fn points(values: Vec<Value<'static>>) -> Vec<(Value<'static>, f64)> {
         let log_w = -(values.len() as f64).ln();
         values.into_iter().map(|v| (v, log_w)).collect()
+    }
+
+    /// Acceptance is certain at `log α ≥ 0` and then draws nothing, so the stream of
+    /// the chain does not move; below, it is `ln u < log α`, strict at the boundary.
+    #[test]
+    fn acceptance_is_strict_and_draws_only_when_uncertain() {
+        assert!(accepts(0.0, || unreachable!("no draw at log α = 0")));
+        assert!(accepts(2.0, || unreachable!("no draw at log α > 0")));
+        assert!(!accepts(libm::log(0.5), || 0.5));
+        assert!(accepts(libm::log(0.5), || 0.25));
+        assert!(!accepts(libm::log(0.5), || 0.75));
     }
 
     /// The acceptance ratio is the arithmetic of § 7.1, and an undefined one is K0514

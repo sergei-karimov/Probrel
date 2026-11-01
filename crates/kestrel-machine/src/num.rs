@@ -223,11 +223,7 @@ pub fn norm_inv(p: f64) -> f64 {
     if p > 0.5 {
         return -norm_inv(1.0 - p);
     }
-    // Initial guess from the tail asymptotic: with the first correction term it
-    // is already accurate to ~1e-3 even at p = 1e-300, where the plain
-    // √(-2 ln p) is off by 0.12.
-    let t = (-2.0 * libm::log(p)).sqrt();
-    let guess = -(t - (libm::log(t) + 0.5 * libm::log(std::f64::consts::TAU)) / t);
+    let guess = tail_guess(p);
     // The bracket goes around the guess rather than around the whole axis. Deep
     // in the tail the density underflows and bisection is the only tool left, and
     // bisecting (-40, 0) from there would throw the guess away — at p = 1e-315
@@ -293,6 +289,16 @@ pub fn norm_inv(p: f64) -> f64 {
         };
     }
     x
+}
+
+/// The initial guess of [`norm_inv`] for `p < ½`, from the tail asymptotic: with the
+/// first correction term it is already accurate to ~1e-3 even at p = 1e-300, where the
+/// plain √(-2 ln p) is off by 0.12. Only the speed of `norm_inv` depends on it — the
+/// bracketed Newton walk reaches the same root from any guess — so its accuracy is
+/// checked on its own.
+fn tail_guess(p: f64) -> f64 {
+    let t = (-2.0 * libm::log(p)).sqrt();
+    -(t - (libm::log(t) + 0.5 * libm::log(std::f64::consts::TAU)) / t)
 }
 
 /// The regularized incomplete beta function `I_x(a, b)` — the CDF of
@@ -645,6 +651,42 @@ mod tests {
         // erfc(20) ≈ 5.4e-176 is representable; erfc(30) ≈ 2.6e-393 is not.
         assert!(erfc(20.0) > 0.0 && erfc(20.0) < 1e-175);
         assert_eq!(erfc(30.0), 0.0);
+    }
+
+    /// `norm_pdf` only steers the Newton steps of `norm_inv`, which reach the same root
+    /// with any slope, so it is checked against its closed form directly.
+    #[test]
+    fn norm_pdf_matches_its_closed_form() {
+        for (x, want) in [
+            (0.0, 0.398_942_280_401_432_7),
+            (1.0, 0.241_970_724_519_143_37),
+            (-2.0, 0.053_990_966_513_188_06),
+        ] {
+            let got = norm_pdf(x);
+            assert!(
+                (got - want).abs() <= 2e-16 * want,
+                "norm_pdf({x}) = {got}, want {want}"
+            );
+        }
+    }
+
+    /// The tail guess of `norm_inv` is as close as its comment says: within 1e-3 of the
+    /// quantile from 1e-100 down, within 1e-2 already at 1e-10. A guess that loses the
+    /// correction term is off by 0.12 or more at every one of these points.
+    #[test]
+    fn the_tail_guess_is_close_to_the_quantile() {
+        for (p, want, tol) in [
+            (1e-10, -6.361_340_902_404_056, 1e-2),
+            (1e-20, -9.262340089798407, 1e-2),
+            (1e-100, -21.273453560965322, 1e-3),
+            (1e-300, -37.0470962993612, 1e-3),
+        ] {
+            let got = tail_guess(p);
+            assert!(
+                (got - want).abs() <= tol,
+                "tail_guess({p}) = {got}, want {want} ± {tol}"
+            );
+        }
     }
 
     #[test]

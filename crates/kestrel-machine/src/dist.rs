@@ -390,10 +390,18 @@ fn below(rng: &mut dyn Rng, n: u64) -> u64 {
     }
 }
 
+/// How many rounds a rejection sampler may reject before the machine gives up on
+/// itself. Every sampler bounded by it accepts with probability above `π/4` per round,
+/// so a thousand rejections in a row has probability below `0.22¹⁰⁰⁰ ≈ 10⁻⁶⁶⁰`: reaching
+/// the bound means the sampler is broken, not unlucky, and it panics instead of
+/// spinning forever.
+const MAX_REJECTIONS: usize = 1000;
+
 /// Standard normal by the polar Box–Muller method: no tables, and only
-/// `next_u64` consumed.
+/// `next_u64` consumed. The point is taken strictly inside the unit circle and away
+/// from its centre, where `ln s / s` has no value.
 fn std_normal(rng: &mut dyn Rng) -> f64 {
-    loop {
+    for _ in 0..MAX_REJECTIONS {
         let u = 2.0 * unit(rng) - 1.0;
         let v = 2.0 * unit(rng) - 1.0;
         let s = u * u + v * v;
@@ -401,7 +409,15 @@ fn std_normal(rng: &mut dyn Rng) -> f64 {
             return u * (-2.0 * libm::log(s) / s).sqrt();
         }
     }
+    unreachable!("the polar method rejected {MAX_REJECTIONS} points in a row")
 }
+/// Whether `count_quantile` answers `q` by the log-space walk: strictly below
+/// `10⁻¹²`, the crossover its comment measures. At `10⁻¹²` itself both walks return the
+/// same `k`, so the boundary is a choice of side, and this is the side chosen.
+fn in_log_space(q: f64) -> bool {
+    q < 1e-12
+}
+
 /// The quantile of a count distribution: the smallest `k` whose cumulative
 /// probability reaches `q`.
 ///
@@ -456,7 +472,7 @@ fn count_quantile(
     };
     // A `q` this small lives where linear sums have no digits left; the log-space
     // walk answers it exactly.
-    if q < 1e-12 {
+    if in_log_space(q) {
         let log_q = libm::log(q);
         let mut log_f = log_pmf(from);
         let mut log_acc = f64::NEG_INFINITY;
@@ -728,12 +744,12 @@ impl Envelope {
     }
 
     fn g(&self, k: i64) -> f64 {
-        if k >= self.left && k <= self.right {
-            self.f_mode
-        } else if k > self.right {
+        if k > self.right {
             self.f_right * libm::pow(self.ratio_right, (k - self.right) as f64)
-        } else {
+        } else if k < self.left {
             self.f_left * libm::pow(self.ratio_left, (self.left - k) as f64)
+        } else {
+            self.f_mode
         }
     }
 
@@ -826,7 +842,7 @@ fn std_gamma(rng: &mut dyn Rng, shape: f64) -> f64 {
     }
     let d = shape - 1.0 / 3.0;
     let c = 1.0 / (9.0 * d).sqrt();
-    loop {
+    for _ in 0..MAX_REJECTIONS {
         let x = std_normal(rng);
         let v = 1.0 + c * x;
         if v <= 0.0 {
@@ -834,10 +850,17 @@ fn std_gamma(rng: &mut dyn Rng, shape: f64) -> f64 {
         }
         let v = v * v * v;
         let u = unit_open(rng);
-        if libm::log(u) < 0.5 * x * x + d - d * v + d * (libm::log(v)) {
+        if marsaglia_tsang_accepts(u, x, d, v) {
             return d * v;
         }
     }
+    unreachable!("Marsaglia–Tsang rejected {MAX_REJECTIONS} candidates in a row")
+}
+
+/// The acceptance test of Marsaglia–Tsang, `ln u < x²/2 + d − d·v + d·ln v`: strict,
+/// as the method states it, so a candidate exactly on the boundary is rejected.
+fn marsaglia_tsang_accepts(u: f64, x: f64, d: f64, v: f64) -> bool {
+    libm::log(u) < 0.5 * x * x + d - d * v + d * (libm::log(v))
 }
 
 // --- built-in operations -------------------------------------------------
@@ -852,13 +875,10 @@ fn numeric(v: &Value<'_>) -> f64 {
     }
 }
 
-/// `log(x)` that stays `-inf` instead of producing `NaN` at zero.
+/// `log(x)` of a probability or a weight: `-inf` at zero, and never `NaN` for a
+/// negative argument, which can only be a rounding residue of `1 - p`.
 fn ln_or_neg_inf(x: f64) -> f64 {
-    if x > 0.0 {
-        libm::log(x)
-    } else {
-        f64::NEG_INFINITY
-    }
+    libm::log(x.max(0.0))
 }
 
 impl<'p> Builtin<'p> {
@@ -1132,7 +1152,13 @@ impl<'p> Builtin<'p> {
     pub fn mean(&self) -> f64 {
         match self {
             Builtin::Bernoulli(p) => *p,
-            Builtin::Categorical(table) => table.iter().map(|(v, w)| numeric(v) * w).sum(),
+            // A row of weight zero cannot occur and takes no part, as in `weighted_mean`:
+            // `inf · 0` would otherwise make the mean undefined.
+            Builtin::Categorical(table) => table
+                .iter()
+                .filter(|(_, w)| *w > 0.0)
+                .map(|(v, w)| numeric(v) * w)
+                .sum(),
             Builtin::UniformInt(lo, hi) => (*lo as f64 + *hi as f64) / 2.0,
             Builtin::Binomial(n, p) => *n as f64 * p,
             Builtin::Poisson(lambda) => *lambda,
@@ -1152,6 +1178,7 @@ impl<'p> Builtin<'p> {
                 let mean = self.mean();
                 table
                     .iter()
+                    .filter(|(_, w)| *w > 0.0)
                     .map(|(v, w)| {
                         let d = numeric(v) - mean;
                         d * d * w
@@ -1714,7 +1741,13 @@ fn compensated_sum(terms: impl Iterator<Item = f64>) -> f64 {
         };
         sum = next;
     }
-    sum + compensation
+    // Once the sum is infinite the compensation is `inf - inf`: the plain sum is then
+    // the IEEE answer — the infinity, or `NaN` when both of them were added.
+    if sum.is_finite() {
+        sum + compensation
+    } else {
+        sum
+    }
 }
 
 /// The total weight, which § 7.2 says is one — and which in floating point is one only
@@ -1774,35 +1807,46 @@ fn normalized(sum: f64, total: f64) -> f64 {
 /// A conditioned-to-a-point posterior is an ordinary inference result, not a corner
 /// case, so getting it exactly right was worth that trade.
 fn weighted_mean(points: &[(Value<'_>, f64)]) -> f64 {
-    let Some((first, _)) = points.first() else {
+    // An infinity that can occur decides the mean alone: that infinity, or no number
+    // when both of them can (`inf - inf`). Shifting by an infinity would turn every
+    // difference into `NaN`, so this is answered before any shifting.
+    let occurs = |x: f64| possible(points).any(|(v, _)| v == x);
+    match (occurs(f64::INFINITY), occurs(f64::NEG_INFINITY)) {
+        (true, true) => return f64::NAN,
+        (true, false) => return f64::INFINITY,
+        (false, true) => return f64::NEG_INFINITY,
+        (false, false) => {}
+    }
+    // The first finite value, whatever its weight: an impossible point adds an exact
+    // zero to the offset, so it is as good a centre as any.
+    let Some(base) = points
+        .iter()
+        .map(|(v, _)| numeric(v))
+        .find(|x| x.is_finite())
+    else {
         return 0.0;
     };
-    let base = numeric(first);
-    if !base.is_finite() {
-        // Shifting by an infinity would turn every difference into `NaN`, and shifting
-        // by a `NaN` already is one; the plain form at least answers the infinity.
-        let sum = compensated_sum(
-            points
-                .iter()
-                .map(|(v, log_w)| numeric(v) * libm::exp(*log_w)),
-        );
-        return normalized(sum, total_weight(points));
-    }
-    let offset = compensated_sum(
-        points
-            .iter()
-            .map(|(v, log_w)| (numeric(v) - base) * libm::exp(*log_w)),
-    );
+    let offset = compensated_sum(possible(points).map(|(x, w)| (x - base) * w));
     base + normalized(offset, total_weight(points))
 }
 
 fn weighted_variance(points: &[(Value<'_>, f64)]) -> f64 {
     let mean = weighted_mean(points);
-    let sum = compensated_sum(points.iter().map(|(v, log_w)| {
-        let d = numeric(v) - mean;
-        d * d * libm::exp(*log_w)
+    let sum = compensated_sum(possible(points).map(|(x, w)| {
+        let d = x - mean;
+        d * d * w
     }));
     normalized(sum, total_weight(points))
+}
+
+/// The points that can occur, as `(value, weight)`. A point of weight zero takes no
+/// part in a moment, as it takes none in a quantile: `inf · 0` would turn a value
+/// that cannot occur — a sample the observations rejected — into `NaN`.
+fn possible<'a>(points: &'a [(Value<'_>, f64)]) -> impl Iterator<Item = (f64, f64)> + 'a {
+    points
+        .iter()
+        .map(|(v, log_w)| (numeric(v), libm::exp(*log_w)))
+        .filter(|(_, w)| *w > 0.0)
 }
 
 /// The generalized inverse CDF over weighted points: the smallest value whose
@@ -3793,5 +3837,149 @@ mod tests {
             assert_eq!(print_value(&table[0].0, &p).unwrap(), "0.0");
             assert_eq!(exact.log_prob(&float(-0.0)).unwrap(), 0.0);
         }
+    }
+
+    /// A generator that replays the uniforms it is given and panics past their end, so
+    /// a sampler under test can neither take more draws than the case allows nor
+    /// reject forever. Each uniform must be a multiple of `2⁻⁵³`, the grid `unit`
+    /// produces, and comes back from `unit` bit for bit.
+    struct Script(std::collections::VecDeque<u64>);
+
+    impl Script {
+        fn of(units: &[f64]) -> Script {
+            Script(
+                units
+                    .iter()
+                    .map(|u| ((u * (1u64 << 53) as f64) as u64) << 11)
+                    .collect(),
+            )
+        }
+    }
+
+    impl rand_core::TryRng for Script {
+        type Error = std::convert::Infallible;
+
+        fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
+            unreachable!("the samplers draw only `next_u64`")
+        }
+
+        fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
+            Ok(self
+                .0
+                .pop_front()
+                .expect("the sampler drew past its script"))
+        }
+
+        fn try_fill_bytes(&mut self, _: &mut [u8]) -> Result<(), Self::Error> {
+            unreachable!("the samplers draw only `next_u64`")
+        }
+    }
+
+    fn as_int(v: &Value<'_>) -> i64 {
+        match v {
+            Value::Int(n) => *n,
+            _ => panic!("an Int was expected"),
+        }
+    }
+
+    /// The polar method takes the point strictly inside the unit circle and away from
+    /// its centre: at `s = 0` and at `s = 1` it draws again, and the answer comes from
+    /// the next pair.
+    #[test]
+    fn the_polar_method_rejects_the_centre_and_the_circle() {
+        let want = 0.5 * (-2.0 * libm::log(0.25) / 0.25).sqrt();
+        // (0.5, 0.5) is the centre, s = 0; (0.0, 0.5) is (-1, 0), s = 1.
+        for first in [[0.5, 0.5], [0.0, 0.5]] {
+            let mut rng = Script::of(&[first[0], first[1], 0.75, 0.5]);
+            assert_eq!(std_normal(&mut rng).to_bits(), want.to_bits(), "{first:?}");
+            assert!(rng.0.is_empty(), "both pairs are drawn");
+        }
+    }
+
+    /// Marsaglia–Tsang accepts strictly below its bound: at `x = 0`, `v = 1` the bound
+    /// is `0 + d − d + 0 = 0`, so `u = 1` (`ln u = 0`) is rejected and `u = ½` is not.
+    #[test]
+    fn marsaglia_tsang_accepts_strictly_below_its_bound() {
+        assert!(!marsaglia_tsang_accepts(1.0, 0.0, 2.0, 1.0));
+        assert!(marsaglia_tsang_accepts(0.5, 0.0, 2.0, 1.0));
+        // `x²/2` raises the bound and `−d·v + d·ln v` lowers it: against ln ½ ≈ −0.69
+        // the bound is ≈ 0.46 at (x, v) = (1, 1.2) and ≈ −1.80 at (0, 3).
+        assert!(marsaglia_tsang_accepts(0.5, 1.0, 2.0, 1.2));
+        assert!(!marsaglia_tsang_accepts(0.5, 0.0, 2.0, 3.0));
+    }
+
+    /// The crossover of `count_quantile` lies strictly below `10⁻¹²`.
+    #[test]
+    fn the_log_space_walk_starts_strictly_below_the_crossover() {
+        assert!(!in_log_space(1e-12));
+        assert!(in_log_space(9.99e-13));
+        assert!(!in_log_space(0.5));
+    }
+
+    /// The envelope is the mode's height on `[left, right]`, edges included, and a
+    /// geometric tail beyond each edge. At the edges themselves the pmf is lower than at
+    /// the mode, so a tail that started one step early would be visible.
+    #[test]
+    fn the_envelope_is_flat_up_to_and_including_its_edges() {
+        let (n, p) = (40i64, 0.75);
+        let d = Builtin::binomial(n, p).unwrap();
+        let pmf = |k: i64| d.log_prob(&int(k)).unwrap().exp();
+        let ratio = move |k: i64| (n - k) as f64 * p / ((k + 1) as f64 * (1.0 - p));
+        let mode = 30;
+        let e = Envelope::new(
+            mode,
+            (n as f64 * p * (1.0 - p)).sqrt(),
+            n as f64,
+            0,
+            Some(n),
+            pmf,
+            ratio,
+        );
+        assert!(pmf(e.left) < pmf(mode) && pmf(e.right) < pmf(mode));
+        assert_eq!(e.g(e.left), pmf(mode));
+        assert_eq!(e.g(mode), pmf(mode));
+        assert_eq!(e.g(e.right), pmf(mode));
+        close(
+            e.g(e.right + 1),
+            pmf(e.right) * ratio(e.right),
+            1e-15,
+            "right tail",
+        );
+        close(
+            e.g(e.left - 1),
+            pmf(e.left) / ratio(e.left - 1),
+            1e-15,
+            "left tail",
+        );
+    }
+
+    /// A categorical draw is `u < acc`: a uniform exactly on the boundary between two
+    /// values belongs to the second.
+    #[test]
+    fn a_uniform_on_a_categorical_boundary_picks_the_next_value() {
+        let d = Builtin::categorical(&[(int(1), 1.0), (int(2), 1.0)]).unwrap();
+        assert_eq!(as_int(&d.sample(&mut Script::of(&[0.5])).unwrap()), 2);
+        assert_eq!(as_int(&d.sample(&mut Script::of(&[0.0])).unwrap()), 1);
+    }
+
+    /// A narrow `Binomial` walks outward from its mode `⌊(n + 1)p⌋`, so the smallest
+    /// uniform lands there: for `Binomial(2, 0.4)` that is `1`, the most probable count
+    /// (`⌊np⌋` would be `0`).
+    #[test]
+    fn a_narrow_binomial_walks_out_from_its_mode() {
+        let d = Builtin::binomial(2, 0.4).unwrap();
+        assert_eq!(as_int(&d.sample(&mut Script::of(&[0.0])).unwrap()), 1);
+    }
+
+    /// A sum that reaches an infinity is that infinity, not the `NaN` of its own
+    /// compensation term, and a sum of both infinities has no value.
+    #[test]
+    fn a_compensated_sum_keeps_the_ieee_infinities() {
+        let sum = |xs: &[f64]| compensated_sum(xs.iter().copied());
+        assert_eq!(sum(&[1.0, f64::INFINITY]), f64::INFINITY);
+        assert_eq!(sum(&[f64::NEG_INFINITY, 1.0]), f64::NEG_INFINITY);
+        assert_eq!(sum(&[f64::MAX, f64::MAX]), f64::INFINITY);
+        assert!(sum(&[f64::INFINITY, f64::NEG_INFINITY]).is_nan());
+        assert_eq!(sum(&[0.1, 0.2, 0.3]), 0.6);
     }
 }
