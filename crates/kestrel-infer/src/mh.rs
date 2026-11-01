@@ -163,10 +163,10 @@ impl<'p> Driver<'p, '_, '_> {
             .filter(|a| **a == site || !proposed.contains(a))
             .cloned()
             .collect();
-        let log_q_fwd = -(trace.len() as f64).ln() + proposed.log_density_at(proposed.fresh());
-        let log_q_rev = -(proposed.len() as f64).ln() + trace.log_density_at(&stale);
+        let log_q_fwd = -libm::log(trace.len() as f64) + proposed.log_density_at(proposed.fresh());
+        let log_q_rev = -libm::log(proposed.len() as f64) + trace.log_density_at(&stale);
         let log_alpha = proposed.log_gamma() - trace.log_gamma() + log_q_rev - log_q_fwd;
-        let accept = log_alpha >= 0.0 || unit(rng).ln() < log_alpha;
+        let accept = log_alpha >= 0.0 || libm::log(unit(rng)) < log_alpha;
         Ok(accept.then_some((value, proposed)))
     }
 }
@@ -253,6 +253,8 @@ fn unit(rng: &mut ChaCha20Rng) -> f64 {
 }
 
 #[cfg(test)]
+// Reference values may use the std `f64` methods (stage 2 spec § 5 binds the code under test).
+#[allow(clippy::disallowed_methods)]
 mod tests {
     use super::*;
     use kestrel_core::ir::Tag;

@@ -53,7 +53,7 @@ impl<'p> Driver<'p, '_, '_> {
             .collect();
         // Normalized log weights: `log(1/n)` to begin with, and normalized again
         // after every step.
-        let start = -(n as f64).ln();
+        let start = -libm::log(n as f64);
         let mut log_w = vec![start; n];
         let mut log_z = 0.0;
         let mut step = 0usize;
@@ -153,7 +153,7 @@ fn resample<'p>(particles: &mut Vec<Particle<'p>>, log_w: &mut [f64], rng: &mut 
         })
         .collect();
     *particles = copies;
-    let equal = -(n as f64).ln();
+    let equal = -libm::log(n as f64);
     for w in log_w.iter_mut() {
         *w = equal;
     }
@@ -182,8 +182,8 @@ fn systematic_indices(log_w: &[f64], u: f64) -> Vec<usize> {
         // exactly zero — which `unit` can return — a strict comparison would leave
         // the walk on a particle that has no weight at all, and copy it. A particle
         // with no weight is precisely what resampling exists to drop.
-        while index + 1 < n && cumulative + log_w[index].exp() * n as f64 - i as f64 <= u {
-            cumulative += log_w[index].exp() * n as f64;
+        while index + 1 < n && cumulative + libm::exp(log_w[index]) * n as f64 - i as f64 <= u {
+            cumulative += libm::exp(log_w[index]) * n as f64;
             index += 1;
         }
         chosen.push(index);
@@ -202,7 +202,7 @@ fn systematic_indices(log_w: &[f64], u: f64) -> Vec<usize> {
 /// statistical consequences. A decision worth making is worth naming.
 fn should_resample(log_w: &[f64], any_running: bool) -> bool {
     let n = log_w.len();
-    let ess = 1.0 / log_w.iter().map(|w| (2.0 * w).exp()).sum::<f64>();
+    let ess = 1.0 / log_w.iter().map(|w| libm::exp(2.0 * w)).sum::<f64>();
     ess < n as f64 / 2.0 && any_running
 }
 
@@ -211,6 +211,8 @@ fn unit(rng: &mut ChaCha20Rng) -> f64 {
 }
 
 #[cfg(test)]
+// Reference values may use the std `f64` methods (stage 2 spec § 5 binds the code under test).
+#[allow(clippy::disallowed_methods)]
 mod tests {
     use super::*;
 

@@ -7,6 +7,8 @@
 pub mod addr;
 pub mod dist;
 pub mod error;
+#[cfg(test)]
+mod libm_corpus;
 mod list;
 mod machine;
 pub mod num;

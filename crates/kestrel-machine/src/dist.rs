@@ -325,9 +325,9 @@ fn no_negative_zero(x: f64) -> f64 {
 fn log_width(a: f64, b: f64) -> f64 {
     let width = b - a;
     if width.is_finite() {
-        width.ln()
+        libm::log(width)
     } else {
-        (0.5 * b - 0.5 * a).ln() + std::f64::consts::LN_2
+        libm::log(0.5 * b - 0.5 * a) + std::f64::consts::LN_2
     }
 }
 
@@ -391,7 +391,7 @@ fn std_normal(rng: &mut dyn Rng) -> f64 {
         let v = 2.0 * unit(rng) - 1.0;
         let s = u * u + v * v;
         if s > 0.0 && s < 1.0 {
-            return u * (-2.0 * s.ln() / s).sqrt();
+            return u * (-2.0 * libm::log(s) / s).sqrt();
         }
     }
 }
@@ -450,7 +450,7 @@ fn count_quantile(
     // A `q` this small lives where linear sums have no digits left; the log-space
     // walk answers it exactly.
     if q < 1e-12 {
-        let log_q = q.ln();
+        let log_q = libm::log(q);
         let mut log_f = log_pmf(from);
         let mut log_acc = f64::NEG_INFINITY;
         let mut k = from;
@@ -463,14 +463,14 @@ fn count_quantile(
             if r <= 0.0 {
                 return k as f64;
             }
-            log_f += r.ln();
+            log_f += libm::log(r);
             k += 1;
         }
     }
     // The walk starts at the mode, never at an edge of the window: forty sigma
     // out the pmf is below `1e-300` and underflows to zero, and a recurrence that
     // starts from zero stays there.
-    let at_mode = log_pmf(mode).exp();
+    let at_mode = libm::exp(log_pmf(mode));
     // Everything strictly below the mode, by walking down: `f(k−1) = f(k)/r(k−1)`.
     let mut below = 0.0;
     let mut f = at_mode;
@@ -630,15 +630,15 @@ impl Envelope {
     ///   carries `u` otherwise, and two multiplications and a division add three
     ///   more, so `|δ_r| ≤ 4u`. The **left** tail uses the reciprocal
     ///   `1/r(left−1)`, one division more: `2u` for `Poisson`, `5u` for `Binomial`.
-    /// - `r^d` through `powi`, which squares repeatedly: at most `2·log₂ d`
-    ///   multiplications, so `(1+u)^{2log₂ d} − 1 ≈ 2u·log₂ d`, on top of the
-    ///   ratio's own error amplified by the exponent, `d·|δ_r| ≤ 4u·d`.
+    /// - `r^d` through `libm::pow` (not `powi`, whose repeated squaring is
+    ///   neither correctly rounded nor the same code on every platform): its error
+    ///   is below one ulp, so at most `2u`, on top of the ratio's own error
+    ///   amplified by the exponent, `d·|δ_r| ≤ 4u·d`.
     /// - one multiplication by `f(edge)` and two in the acceptance test: `3u`.
     ///
-    /// Total `≤ 5u·d + 2u·log₂ d + 3u` in the worst case (the left tail of a
-    /// `Binomial`), and since `4ε·d = 8u·d` and `128ε = 256u ≥ 2u·log₂ d + 3u` for
-    /// every `d` an `f64` can hold, the term `4·ε·(d_max + 32)` covers all of it
-    /// with room. `d` is bounded too, and by the
+    /// Total `≤ 5u·d + 5u` in the worst case (the left tail of a `Binomial`),
+    /// and since `4ε·d = 8u·d` and `128ε = 256u ≥ 5u`, the term
+    /// `4·ε·(d_max + 32)` covers all of it with room. `d` is bounded too, and by the
     /// generator rather than by taste: `unit` returns a multiple of `2⁻⁵³`, so the
     /// smallest positive uniform is `2⁻⁵³` and `j = ⌊ln u / ln r⌋` can never exceed
     /// `ln(2⁻⁵³)/ln r` — 186 steps at λ = 30, 374 281 at λ = 10⁸, about 37 σ at
@@ -697,7 +697,7 @@ impl Envelope {
         let max_steps = |r: f64| {
             const U_MIN: f64 = 1.0 / (1u64 << 53) as f64;
             if r > 0.0 && r < 1.0 {
-                (U_MIN.ln() / r.ln()).ceil()
+                (libm::log(U_MIN) / libm::log(r)).ceil()
             } else {
                 0.0
             }
@@ -715,7 +715,7 @@ impl Envelope {
             mass_flat: (right - left + 1) as f64 * f_mode,
             mass_right: tail(f_right, ratio_right),
             mass_left: tail(f_left, ratio_left),
-            margin: 16.0 * f64::EPSILON * scale * scale.max(2.0).ln()
+            margin: 16.0 * f64::EPSILON * scale * libm::log(scale.max(2.0))
                 + 4.0 * f64::EPSILON * (max_steps(ratio_right).max(max_steps(ratio_left)) + 32.0),
         }
     }
@@ -724,9 +724,9 @@ impl Envelope {
         if k >= self.left && k <= self.right {
             self.f_mode
         } else if k > self.right {
-            self.f_right * self.ratio_right.powi((k - self.right) as i32)
+            self.f_right * libm::pow(self.ratio_right, (k - self.right) as f64)
         } else {
-            self.f_left * self.ratio_left.powi((self.left - k) as i32)
+            self.f_left * libm::pow(self.ratio_left, (self.left - k) as f64)
         }
     }
 
@@ -742,10 +742,10 @@ impl Envelope {
                 self.left + (unit(rng) * width) as i64
             } else if piece < self.mass_flat + self.mass_right {
                 // Geometric with ratio `ratio_right`, starting one past the piece.
-                let j = (unit_open(rng).ln() / self.ratio_right.ln()) as i64;
+                let j = (libm::log(unit_open(rng)) / libm::log(self.ratio_right)) as i64;
                 self.right.saturating_add(1).saturating_add(j)
             } else {
-                let j = (unit_open(rng).ln() / self.ratio_left.ln()) as i64;
+                let j = (libm::log(unit_open(rng)) / libm::log(self.ratio_left)) as i64;
                 self.left.saturating_sub(1).saturating_sub(j)
             };
             if k < self.lo || self.hi.is_some_and(|h| k > h) {
@@ -815,7 +815,7 @@ fn sample_outward(
 fn std_gamma(rng: &mut dyn Rng, shape: f64) -> f64 {
     if shape < 1.0 {
         let g = std_gamma(rng, shape + 1.0);
-        return g * unit_open(rng).powf(1.0 / shape);
+        return g * libm::pow(unit_open(rng), 1.0 / shape);
     }
     let d = shape - 1.0 / 3.0;
     let c = 1.0 / (9.0 * d).sqrt();
@@ -827,7 +827,7 @@ fn std_gamma(rng: &mut dyn Rng, shape: f64) -> f64 {
         }
         let v = v * v * v;
         let u = unit_open(rng);
-        if u.ln() < 0.5 * x * x + d - d * v + d * (v.ln()) {
+        if libm::log(u) < 0.5 * x * x + d - d * v + d * (libm::log(v)) {
             return d * v;
         }
     }
@@ -847,7 +847,11 @@ fn numeric(v: &Value<'_>) -> f64 {
 
 /// `log(x)` that stays `-inf` instead of producing `NaN` at zero.
 fn ln_or_neg_inf(x: f64) -> f64 {
-    if x > 0.0 { x.ln() } else { f64::NEG_INFINITY }
+    if x > 0.0 {
+        libm::log(x)
+    } else {
+        f64::NEG_INFINITY
+    }
 }
 
 impl<'p> Builtin<'p> {
@@ -875,7 +879,7 @@ impl<'p> Builtin<'p> {
                 // The span is computed in i128: `UniformInt(i64::MIN, i64::MAX)`
                 // is a valid distribution whose width overflows i64.
                 Value::Int(k) if k >= lo && k <= hi => {
-                    no_negative_zero(-((int_span(*lo, *hi) as f64).ln()))
+                    no_negative_zero(-(libm::log(int_span(*lo, *hi) as f64)))
                 }
                 _ => f64::NEG_INFINITY,
             },
@@ -898,13 +902,13 @@ impl<'p> Builtin<'p> {
             Builtin::Poisson(lambda) => match v {
                 Value::Int(k) if *k >= 0 => {
                     let k = *k as f64;
-                    k * lambda.ln() - lambda - lgamma(k + 1.0)
+                    k * libm::log(*lambda) - lambda - lgamma(k + 1.0)
                 }
                 _ => f64::NEG_INFINITY,
             },
             Builtin::Normal(mu, sigma) => {
                 let z = (numeric(v) - mu) / sigma;
-                -0.5 * z * z - sigma.ln() - 0.5 * std::f64::consts::TAU.ln()
+                -0.5 * z * z - libm::log(*sigma) - 0.5 * libm::log(std::f64::consts::TAU)
             }
             Builtin::Uniform(a, b) => {
                 let x = numeric(v);
@@ -919,7 +923,9 @@ impl<'p> Builtin<'p> {
                 if x <= 0.0 || x >= 1.0 {
                     return f64::NEG_INFINITY;
                 }
-                (alpha - 1.0) * x.ln() + (beta - 1.0) * (1.0 - x).ln() + lgamma(alpha + beta)
+                (alpha - 1.0) * libm::log(x)
+                    + (beta - 1.0) * libm::log(1.0 - x)
+                    + lgamma(alpha + beta)
                     - lgamma(*alpha)
                     - lgamma(*beta)
             }
@@ -928,14 +934,14 @@ impl<'p> Builtin<'p> {
                 if x <= 0.0 {
                     return f64::NEG_INFINITY;
                 }
-                shape * rate.ln() + (shape - 1.0) * x.ln() - rate * x - lgamma(*shape)
+                shape * libm::log(*rate) + (shape - 1.0) * libm::log(x) - rate * x - lgamma(*shape)
             }
             Builtin::Exponential(rate) => {
                 let x = numeric(v);
                 if x < 0.0 {
                     f64::NEG_INFINITY
                 } else {
-                    rate.ln() - rate * x
+                    libm::log(*rate) - rate * x
                 }
             }
         }
@@ -976,7 +982,7 @@ impl<'p> Builtin<'p> {
             }
             Builtin::Binomial(n, p) => {
                 let mode = (((*n as f64 + 1.0) * p).floor() as i64).clamp(0, *n);
-                let pmf = |k: i64| self.log_prob(&Value::Int(k)).exp();
+                let pmf = |k: i64| libm::exp(self.log_prob(&Value::Int(k)));
                 let mean = *n as f64 * p;
                 if mean.min(*n as f64 - mean) < 10.0 {
                     // A narrow distribution: the walk touches a handful of terms,
@@ -997,7 +1003,7 @@ impl<'p> Builtin<'p> {
             Builtin::Poisson(lambda) => {
                 if *lambda < 30.0 {
                     // Knuth: multiply uniforms until the product drops below e^-λ.
-                    let limit = (-lambda).exp();
+                    let limit = libm::exp(-lambda);
                     let mut product = unit_open(rng);
                     let mut k = 0i64;
                     while product > limit {
@@ -1008,7 +1014,7 @@ impl<'p> Builtin<'p> {
                 } else {
                     // Above 30 the walk from the mode costs O(√λ) pmf evaluations
                     // per draw; the envelope costs about 1.28 attempts at any λ.
-                    let pmf = |k: i64| self.log_prob(&Value::Int(k)).exp();
+                    let pmf = |k: i64| libm::exp(self.log_prob(&Value::Int(k)));
                     let envelope = Envelope::new(
                         lambda.floor() as i64,
                         lambda.sqrt(),
@@ -1032,7 +1038,7 @@ impl<'p> Builtin<'p> {
                 Value::Float(x / (x + y))
             }
             Builtin::Gamma(shape, rate) => Value::Float(std_gamma(rng, *shape) / rate),
-            Builtin::Exponential(rate) => Value::Float(-unit_open(rng).ln() / rate),
+            Builtin::Exponential(rate) => Value::Float(-libm::log(unit_open(rng)) / rate),
         }
     }
 
@@ -1061,7 +1067,7 @@ impl<'p> Builtin<'p> {
                     .collect(),
             ),
             Builtin::UniformInt(lo, hi) => {
-                let log_p = no_negative_zero(-((int_span(*lo, *hi) as f64).ln()));
+                let log_p = no_negative_zero(-(libm::log(int_span(*lo, *hi) as f64)));
                 Some((*lo..=*hi).map(|k| (Value::Int(k), log_p)).collect())
             }
             Builtin::Binomial(n, _) => Some(
@@ -1226,7 +1232,7 @@ impl<'p> Builtin<'p> {
                     // `-ln(1)/rate`, which is negative zero, and a loss printed as
                     // `-0.0` sends its reader looking for a sign error that is not
                     // there. Every other value is unchanged — adding zero is exact.
-                    no_negative_zero(-(1.0 - q).ln() / rate)
+                    no_negative_zero(-libm::log(1.0 - q) / rate)
                 }
             }
             Builtin::Beta(..) | Builtin::Gamma(..) => return None,
@@ -1240,7 +1246,7 @@ fn discrete_quantile(support: &[(Value<'_>, f64)], q: f64) -> f64 {
     let mut acc = 0.0;
     let mut last = None;
     for (v, log_p) in support {
-        let p = log_p.exp();
+        let p = libm::exp(*log_p);
         // A zero-probability entry is not an answer: at q = 0 the quantile is the
         // smallest value that can actually occur.
         if p <= 0.0 {
@@ -1303,7 +1309,7 @@ impl<'p> Dist<'p> {
     /// that are all the same.
     pub fn chain(points: Vec<(Value<'p>, f64)>, ess: f64) -> Result<Self, BuildError> {
         check_weights(&points)?;
-        let total = (points.len() as f64).ln();
+        let total = libm::log(points.len() as f64);
         let points = points
             .into_iter()
             .map(|(v, _)| (v, -total))
@@ -1466,7 +1472,7 @@ impl<'p> Dist<'p> {
                 // it is the familiar `1 / Σw²`; with weights that sum to one only up to
                 // the rounding of `exp(ln w)`, it is the form that still answers `n` for
                 // `n` equal weights.
-                let sum_sq = compensated_sum(points.iter().map(|(_, w)| (2.0 * w).exp()));
+                let sum_sq = compensated_sum(points.iter().map(|(_, w)| libm::exp(2.0 * w)));
                 let total = total_weight(points);
                 Some(normalized(total * total, sum_sq))
             }
@@ -1487,7 +1493,7 @@ impl<'p> Dist<'p> {
         };
         Some(Ok(log_table
             .into_iter()
-            .map(|(v, log_p)| (v, log_p.exp()))
+            .map(|(v, log_p)| (v, libm::exp(log_p)))
             .collect()))
     }
 
@@ -1507,13 +1513,13 @@ impl<'p> Dist<'p> {
             Dist::Exact { table, .. } => Some(
                 table
                     .iter()
-                    .map(|(v, log_p)| (v.clone(), log_p.exp()))
+                    .map(|(v, log_p)| (v.clone(), libm::exp(*log_p)))
                     .collect(),
             ),
             Dist::Empirical { points, .. } => Some(
                 points
                     .iter()
-                    .map(|(v, log_w)| (v.clone(), log_w.exp()))
+                    .map(|(v, log_w)| (v.clone(), libm::exp(*log_w)))
                     .collect(),
             ),
         }
@@ -1575,7 +1581,7 @@ fn pick<'p>(points: &[(Value<'p>, f64)], rng: &mut dyn Rng) -> Value<'p> {
     let mut acc = 0.0;
     let mut last = None;
     for (v, log_w) in points {
-        let w = log_w.exp();
+        let w = libm::exp(*log_w);
         if w <= 0.0 {
             continue;
         }
@@ -1625,7 +1631,7 @@ fn compensated_sum(terms: impl Iterator<Item = f64>) -> f64 {
 /// starting value, vacuously), and there is no code path that reaches it with an
 /// unvalidated weight to say what would happen instead.
 fn total_weight(points: &[(Value<'_>, f64)]) -> f64 {
-    compensated_sum(points.iter().map(|(_, log_w)| log_w.exp()))
+    compensated_sum(points.iter().map(|(_, log_w)| libm::exp(*log_w)))
 }
 
 /// Divides by the total weight when there is one to divide by. A total of zero means
@@ -1672,13 +1678,17 @@ fn weighted_mean(points: &[(Value<'_>, f64)]) -> f64 {
     if !base.is_finite() {
         // Shifting by an infinity would turn every difference into `NaN`, and shifting
         // by a `NaN` already is one; the plain form at least answers the infinity.
-        let sum = compensated_sum(points.iter().map(|(v, log_w)| numeric(v) * log_w.exp()));
+        let sum = compensated_sum(
+            points
+                .iter()
+                .map(|(v, log_w)| numeric(v) * libm::exp(*log_w)),
+        );
         return normalized(sum, total_weight(points));
     }
     let offset = compensated_sum(
         points
             .iter()
-            .map(|(v, log_w)| (numeric(v) - base) * log_w.exp()),
+            .map(|(v, log_w)| (numeric(v) - base) * libm::exp(*log_w)),
     );
     base + normalized(offset, total_weight(points))
 }
@@ -1687,7 +1697,7 @@ fn weighted_variance(points: &[(Value<'_>, f64)]) -> f64 {
     let mean = weighted_mean(points);
     let sum = compensated_sum(points.iter().map(|(v, log_w)| {
         let d = numeric(v) - mean;
-        d * d * log_w.exp()
+        d * d * libm::exp(*log_w)
     }));
     normalized(sum, total_weight(points))
 }
@@ -1697,7 +1707,7 @@ fn weighted_variance(points: &[(Value<'_>, f64)]) -> f64 {
 fn weighted_quantile(points: &[(Value<'_>, f64)], q: f64) -> f64 {
     let mut sorted: Vec<(f64, f64)> = points
         .iter()
-        .map(|(v, log_w)| (numeric(v), log_w.exp()))
+        .map(|(v, log_w)| (numeric(v), libm::exp(*log_w)))
         .collect();
     sorted.sort_by(|(a, _), (b, _)| a.total_cmp(b));
     let mut acc = 0.0;
@@ -1835,7 +1845,7 @@ fn print_summary(d: &Dist<'_>, program: &Program, max_rows: usize) -> String {
             }
             _ => points
                 .iter()
-                .map(|(v, log_w)| (v.clone(), log_w.exp()))
+                .map(|(v, log_w)| (v.clone(), libm::exp(*log_w)))
                 .collect(),
         };
         let shown = table.len().min(max_rows);
@@ -1868,7 +1878,7 @@ fn print_summary(d: &Dist<'_>, program: &Program, max_rows: usize) -> String {
 fn histogram(points: &[(Value<'_>, f64)], bins: usize) -> String {
     let xs: Vec<(f64, f64)> = points
         .iter()
-        .map(|(v, log_w)| (numeric(v), log_w.exp()))
+        .map(|(v, log_w)| (numeric(v), libm::exp(*log_w)))
         .collect();
     let lo = xs.iter().map(|(x, _)| *x).fold(f64::INFINITY, f64::min);
     let hi = xs.iter().map(|(x, _)| *x).fold(f64::NEG_INFINITY, f64::max);
@@ -1914,6 +1924,8 @@ fn histogram(points: &[(Value<'_>, f64)], bins: usize) -> String {
 }
 
 #[cfg(test)]
+// Reference values may use the std `f64` methods (stage 2 spec § 5 binds the code under test).
+#[allow(clippy::disallowed_methods)]
 mod tests {
     use rand_chacha::ChaCha20Rng;
     use rand_core::SeedableRng;

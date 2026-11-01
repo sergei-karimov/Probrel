@@ -90,10 +90,10 @@ pub fn eval<'p>(
         IntMax => int(int_of(&args[0]).max(int_of(&args[1]))),
         FloatMin => float(float_of(&args[0]).min(float_of(&args[1]))),
         FloatMax => float(float_of(&args[0]).max(float_of(&args[1]))),
-        Exp => float(float_of(&args[0]).exp()),
-        Log => float(float_of(&args[0]).ln()),
+        Exp => float(libm::exp(float_of(&args[0]))),
+        Log => float(libm::log(float_of(&args[0]))),
         Sqrt => float(float_of(&args[0]).sqrt()),
-        Pow => float(float_of(&args[0]).powf(float_of(&args[1]))),
+        Pow => float(libm::pow(float_of(&args[0]), float_of(&args[1]))),
 
         // --- lists ---------------------------------------------------------
         Len => int(list_of(&args[0]).len() as i64),
@@ -264,7 +264,7 @@ pub fn eval<'p>(
         Exponential => dist(Builtin::exponential(float_of(&args[0])), span),
 
         // --- queries ---------------------------------------------------------
-        Prob => float(dist_of(&args[0]).log_prob(&args[1]).exp()),
+        Prob => float(libm::exp(dist_of(&args[0]).log_prob(&args[1]))),
         LogProb => float(dist_of(&args[0]).log_prob(&args[1])),
         Mean => float(dist_of(&args[0]).mean()),
         Variance => float(dist_of(&args[0]).variance()),

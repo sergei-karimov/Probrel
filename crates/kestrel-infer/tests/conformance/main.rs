@@ -26,6 +26,10 @@
 //! - `witnesses` — программа-свидетель на каждый код ошибки;
 //! - `codes` — что каждый код объявлен через макрос-регистр.
 
+// Reference values may use the std `f64` methods: the libm rule of stage 2 spec § 5
+// (clippy.toml) binds the code under test, and an independent oracle is a feature.
+#![allow(clippy::disallowed_methods)]
+
 #[macro_use]
 mod support;
 

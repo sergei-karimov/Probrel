@@ -10,6 +10,8 @@ kestrel-machine.workspace = true
 kestrel-syntax.workspace = true
 rand_chacha.workspace = true
 rand_core.workspace = true
+# `exp`, `ln`, `pow` through `libm`, never the platform math library.
+libm.workspace = true
 siphasher.workspace = true
 
 [dev-dependencies]

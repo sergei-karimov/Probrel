@@ -42,7 +42,7 @@ pub fn lgamma(x: f64) -> f64 {
     }
     let t = x + 7.5;
     // log(√(2π)) = 0.9189385332046727
-    0.9189385332046727 + (x + 0.5) * t.ln() - t + series.ln()
+    0.9189385332046727 + (x + 0.5) * libm::log(t) - t + libm::log(series)
 }
 
 /// `log(Γ(x))` for large `x`: Stirling's series, which needs only a handful of
@@ -51,8 +51,8 @@ fn stirling_lgamma(x: f64) -> f64 {
     let inv = 1.0 / x;
     let inv2 = inv * inv;
     // x·ln x − x + ½·ln(2π/x) + 1/(12x) − 1/(360x³) + 1/(1260x⁵)
-    x * x.ln() - x
-        + 0.5 * (std::f64::consts::TAU * inv).ln()
+    x * libm::log(x) - x
+        + 0.5 * libm::log(std::f64::consts::TAU * inv)
         + inv / 12.0 * (1.0 - inv2 / 30.0 + inv2 * inv2 / 105.0)
 }
 
@@ -66,8 +66,8 @@ pub fn logsumexp(xs: &[f64]) -> f64 {
     if max == f64::INFINITY {
         return f64::INFINITY;
     }
-    let sum: f64 = xs.iter().map(|x| (x - max).exp()).sum();
-    max + sum.ln()
+    let sum: f64 = xs.iter().map(|x| libm::exp(x - max)).sum();
+    max + libm::log(sum)
 }
 
 /// `log(mean(exp(xs)))` — the log evidence of importance sampling.
@@ -79,7 +79,7 @@ pub fn logmeanexp(xs: &[f64]) -> f64 {
     if xs.is_empty() {
         return f64::NAN;
     }
-    logsumexp(xs) - (xs.len() as f64).ln()
+    logsumexp(xs) - libm::log(xs.len() as f64)
 }
 
 /// The error function, accurate to a few ulp: Taylor series near zero,
@@ -155,7 +155,7 @@ fn erfc_large(x: f64) -> f64 {
             break;
         }
     }
-    x * (-x2).exp() / std::f64::consts::PI.sqrt() * f
+    x * libm::exp(-x2) / std::f64::consts::PI.sqrt() * f
 }
 
 /// The standard normal cumulative distribution function.
@@ -165,7 +165,7 @@ pub fn norm_cdf(x: f64) -> f64 {
 
 /// The standard normal density.
 pub fn norm_pdf(x: f64) -> f64 {
-    (-0.5 * x * x).exp() / std::f64::consts::TAU.sqrt()
+    libm::exp(-0.5 * x * x) / std::f64::consts::TAU.sqrt()
 }
 
 /// `Φ⁻¹(p)` — the standard normal quantile. A coarse initial guess refined by
@@ -191,8 +191,8 @@ pub fn norm_inv(p: f64) -> f64 {
     // Initial guess from the tail asymptotic: with the first correction term it
     // is already accurate to ~1e-3 even at p = 1e-300, where the plain
     // √(-2 ln p) is off by 0.12.
-    let t = (-2.0 * p.ln()).sqrt();
-    let guess = -(t - (t.ln() + 0.5 * std::f64::consts::TAU.ln()) / t);
+    let t = (-2.0 * libm::log(p)).sqrt();
+    let guess = -(t - (libm::log(t) + 0.5 * libm::log(std::f64::consts::TAU)) / t);
     // The bracket goes around the guess rather than around the whole axis. Deep
     // in the tail the density underflows and bisection is the only tool left, and
     // bisecting (-40, 0) from there would throw the guess away — at p = 1e-315
@@ -278,7 +278,9 @@ pub fn betainc(x: f64, a: f64, b: f64) -> f64 {
     }
     // The continued fraction converges quickly only on one side of the mean, so
     // the other side is reached through `I_x(a,b) = 1 − I_{1−x}(b,a)`.
-    let front = (lgamma(a + b) - lgamma(a) - lgamma(b) + a * x.ln() + b * (1.0 - x).ln()).exp();
+    let front = libm::exp(
+        lgamma(a + b) - lgamma(a) - lgamma(b) + a * libm::log(x) + b * libm::log(1.0 - x),
+    );
     if x < (a + 1.0) / (a + b + 2.0) {
         front * betacf(x, a, b) / a
     } else {
@@ -349,9 +351,9 @@ pub fn kolmogorov_q(lambda: f64) -> f64 {
         let mut sum = 0.0;
         for k in 1..=100u32 {
             let odd = f64::from(2 * k - 1);
-            let term = (-odd * odd * std::f64::consts::PI * std::f64::consts::PI
-                / (8.0 * lambda * lambda))
-                .exp();
+            let term = libm::exp(
+                -odd * odd * std::f64::consts::PI * std::f64::consts::PI / (8.0 * lambda * lambda),
+            );
             sum += term;
             if term < 1e-18 {
                 break;
@@ -362,7 +364,7 @@ pub fn kolmogorov_q(lambda: f64) -> f64 {
     let mut sum = 0.0;
     for j in 1..=200u32 {
         let j = f64::from(j);
-        let term = (-2.0 * j * j * lambda * lambda).exp();
+        let term = libm::exp(-2.0 * j * j * lambda * lambda);
         sum += if j as u32 % 2 == 1 { term } else { -term };
         if term < 1e-18 {
             break;
@@ -456,6 +458,8 @@ pub fn chain_ess(xs: &[f64]) -> f64 {
 }
 
 #[cfg(test)]
+// Reference values may use the std `f64` methods (stage 2 spec § 5 binds the code under test).
+#[allow(clippy::disallowed_methods)]
 mod tests {
     use super::*;
 

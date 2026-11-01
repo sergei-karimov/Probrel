@@ -570,9 +570,11 @@ fn option_is_a_full_built_in_type() {
             "record R { o: Option<Int> }\nprint(R { o: Some(2) }.o)\n",
             Ok("Some(2)\n"),
         ),
+        // The weight is stored as `ln 0.3` and printed as `exp(ln 0.3)`; `libm::exp`
+        // (stage 2 spec § 5) lands one ulp below 0.3 where the platform `exp` hit it.
         (
             "model pick() -> Option<Int> {\n    if sample(Bernoulli(0.3)) { Some(1) } else { None }\n}\nprint(infer(Enumerate, pick()).table)\n",
-            Ok("[(None, 0.7), (Some(1), 0.3)]\n"),
+            Ok("[(None, 0.7), (Some(1), 0.29999999999999993)]\n"),
         ),
         (
             "print(xs_count())\nfn xs_count() -> Int { [1, 2].count(|x| x > 1) }\n",

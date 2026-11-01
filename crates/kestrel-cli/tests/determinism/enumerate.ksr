@@ -1,0 +1,19 @@
+// Корпус детерминизма (этап 2, § 5): Enumerate — log_prob Poisson и Binomial
+// (ln, lgamma), logsumexp при нормировке, печать таблицы.
+enum Role { Victim, Perpetrator }
+model who(calls: List<Int>) -> (Role, Int) {
+    let role = sample(Categorical([(Victim, 0.3), (Perpetrator, 0.7)]))
+    let rate = match role {
+        Victim => 3.0
+        Perpetrator => 8.0
+    }
+    let k = sample(Binomial(6, 0.35))
+    for c in calls {
+        observe(Poisson(rate + to_float(k)), c)
+    }
+    (role, k)
+}
+let d = infer(Enumerate, who([6, 7, 9, 12]))
+print(d.table)
+print(d.log_evidence)
+print(d)

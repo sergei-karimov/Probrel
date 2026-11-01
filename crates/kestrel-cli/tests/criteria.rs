@@ -8,6 +8,10 @@
 //! is checked here is that the example still produces the quantity that test
 //! judges.
 
+// Reference values may use the std `f64` methods: the libm rule of stage 2 spec § 5
+// (clippy.toml) binds the code under test, and an independent oracle is a feature.
+#![allow(clippy::disallowed_methods)]
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 

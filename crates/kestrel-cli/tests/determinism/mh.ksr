@@ -1,0 +1,18 @@
+// Корпус детерминизма (этап 2, § 5): MH — вероятность принятия (ln u < log α),
+// плотности Beta, Bernoulli и Normal, ESS цепочки.
+model coin(flips: List<Bool>, ys: List<Float>) -> Float {
+    let p = sample(Beta(1.0, 1.0))
+    let mu = sample(Normal(0.0, 3.0))
+    for f in flips {
+        observe(Bernoulli(p), f)
+    }
+    for y in ys {
+        observe(Normal(mu, 1.0), y)
+    }
+    p + mu
+}
+let d = infer(MH(3000, 300), coin([true, true, false, true, false, true, true], [0.9, 1.4, 0.2]))
+print(d.mean)
+print(d.variance)
+print(d.quantile(0.5))
+print(d.ess)

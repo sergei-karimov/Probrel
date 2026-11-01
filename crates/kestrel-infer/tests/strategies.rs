@@ -3,6 +3,10 @@
 //! this file, and the shared contracts — limits, error codes, seeds — covering
 //! all five.
 
+// Reference values may use the std `f64` methods: the libm rule of stage 2 spec § 5
+// (clippy.toml) binds the code under test, and an independent oracle is a feature.
+#![allow(clippy::disallowed_methods)]
+
 mod common;
 
 use common::{close, err, numbers, out, run_with};

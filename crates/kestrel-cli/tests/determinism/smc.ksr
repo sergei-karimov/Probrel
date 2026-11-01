@@ -1,0 +1,36 @@
+// Корпус детерминизма (этап 2, § 5): SMC — перевыборка по exp весов, log Z,
+// Poisson с параметром из Gamma.
+enum Threat { Calm, Planning, Imminent }
+fn step(s: Threat) -> List<(Threat, Float)> {
+    match s {
+        Calm => [(Calm, 0.8), (Planning, 0.2)]
+        Planning => [(Calm, 0.1), (Planning, 0.7), (Imminent, 0.2)]
+        Imminent => [(Planning, 0.3), (Imminent, 0.7)]
+    }
+}
+fn rate(s: Threat) -> Float {
+    match s {
+        Calm => 1.0
+        Planning => 4.0
+        Imminent => 9.0
+    }
+}
+model track(state: Threat, days: List<Int>, level: Float) -> Float {
+    observe(Poisson(rate(state) * level), head(days))
+    let rest = tail(days)
+    if is_empty(rest) {
+        level
+    } else {
+        track(sample(Categorical(step(state))), rest, level)
+    }
+}
+model watch(days: List<Int>) -> Float {
+    let level = sample(Gamma(4.0, 0.25))
+    track(sample(Categorical([(Calm, 0.9), (Planning, 0.1)])), days, level)
+}
+let d = infer(SMC(1000), watch([1, 0, 2, 5, 4, 8, 11]))
+print(d.mean)
+print(d.variance)
+print(d.log_evidence)
+print(d.ess)
+print(take(d.samples, 5))
