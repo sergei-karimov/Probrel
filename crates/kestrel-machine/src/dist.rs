@@ -2776,10 +2776,10 @@ mod tests {
                 Some(codes::UNDEFINED),
                 "{name}: NaN weight"
             );
-            let message = nan.map(|f| f.message).unwrap_or_default();
-            assert!(
-                message.contains("у значения 2 вес NaN"),
-                "{name}: message {message:?}"
+            assert_eq!(
+                nan.map(|f| f.message).as_deref(),
+                Some("вес выполнения не определён: у значения 2 вес NaN"),
+                "{name}: message"
             );
             assert_eq!(
                 code(build(vec![(int(1), 0.0), (int(2), f64::INFINITY)])),

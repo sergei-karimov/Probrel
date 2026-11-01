@@ -1142,6 +1142,30 @@ fn internal_numbers_are_undefined_where_they_arise() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    // The complete text of the ESS diagnostic: operation and arguments.
+    for (src, extremes) in [
+        (
+            "model m() -> Float {\n    1.0 / 0.0\n}\nprint(infer(MH(20, 0), m()).ess)\n",
+            ("20", "inf", "inf"),
+        ),
+        (
+            "model m() -> Float {\n    if sample(Bernoulli(0.5)) { 1.0 / 0.0 } else { 1.0 }\n}\n\
+             print(infer(MH(50, 0), m()).ess)\n",
+            ("50", "1.0", "inf"),
+        ),
+    ] {
+        let (n, lo, hi) = extremes;
+        let want = format!(
+            "ESS цепочки `MH` не определено: автокорреляция её значений не вычисляется \
+             (длина цепочки {n}, наименьшее значение {lo}, наибольшее {hi}; среди них \
+             бесконечность или числа на грани переполнения)"
+        );
+        assert_eq!(
+            crate::support::run(src),
+            Err((UNDEFINED, want)),
+            "полное сообщение ESS"
+        );
+    }
 }
 
 /// Числовые функции prelude (§ 4.1, § 4.2). `div_floor`/`mod_floor` здесь явно: в их
