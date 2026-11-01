@@ -399,9 +399,34 @@ mod tests {
     /// gap: a two-valued chain's frequency branch measures the autocorrelation of one
     /// value's indicator, which *is* the chain, and the other's indicator is its
     /// complement with the same autocorrelation. Measured on four block patterns, the
-    /// two branches agree to the last bit. Deleting the `Bool` arm is therefore an
-    /// equivalent mutant, and it is recorded in the mutation baseline with this reason
-    /// instead of being chased with a test that cannot exist.
+    /// two branches agree to the last bit. The `Bool` arm is pinned instead where it
+    /// lives, in `as_number`, by `chain_states_read_as_numbers` below.
+    /// `as_number` reads every numeric state and nothing else. The `Bool` arm cannot be
+    /// seen through `chain_ess_of` (see the test above), and the K0514 message of an
+    /// undefined ESS reads the same helper, so the arms are pinned here directly.
+    #[test]
+    fn chain_states_read_as_numbers() {
+        assert_eq!(as_number(&Value::Int(-3)), Some(-3.0));
+        assert_eq!(
+            as_number(&Value::Float(
+                kestrel_machine::value::NotNan::new(2.5).unwrap()
+            )),
+            Some(2.5)
+        );
+        assert_eq!(as_number(&Value::Bool(true)), Some(1.0));
+        assert_eq!(as_number(&Value::Bool(false)), Some(0.0));
+        assert_eq!(
+            as_number(&Value::Ctor(
+                Tag {
+                    enum_id: 0,
+                    variant: 0
+                },
+                Rc::from(vec![])
+            )),
+            None
+        );
+    }
+
     #[test]
     fn a_chain_of_numbers_goes_through_the_numeric_kernel() {
         let ramp: Vec<i64> = (0..64).collect();

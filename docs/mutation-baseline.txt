@@ -340,7 +340,7 @@ crates/kestrel-machine/src/num.rs:56:57: replace / with * in stirling_lgamma
 crates/kestrel-machine/src/num.rs:56:57: replace / with % in stirling_lgamma
 crates/kestrel-machine/src/num.rs:56:9: replace + with - in stirling_lgamma
 
-# --- mh.rs: девять выживших, разобранных по одному ---
+# --- mh.rs: восемь выживших, разобранных по одному ---
 #
 # `chain_ess_of` (§ 4.4) читает `best`/`count` только когда `frequent` остаётся
 # пустым — ни одна группа не набрала порог в сотую часть цепочки. Строки 220 и 221
@@ -362,15 +362,15 @@ crates/kestrel-machine/src/num.rs:56:9: replace + with - in stirling_lgamma
 # случае мутанты эквивалентны; наблюдаемость требует хотя бы двух групп разного
 # размера, а не просто отсутствия повторов.)
 #
-# Ветка `Value::Bool` и сравнение `==`/`!=` при построении индикатора (191, 239) —
-# другого рода: `chain_ess` инвариантен к аффинному преобразованию `x → 1 − x`,
+# Сравнение `==`/`!=` при построении индикатора (239) — другого рода (ветка
+# `Value::Bool`, раньше стоявшая здесь же, с этапа 2 живёт в `as_number` и поймана
+# прямым тестом `chain_states_read_as_numbers`): `chain_ess` инвариантен к аффинному преобразованию `x → 1 − x`,
 # поэтому индикатор одного значения (сама числовая цепочка) и индикатор другого (её
 # дополнение) дают одну и ту же автокорреляцию бит в бит — это равенство доказано
 # формулой, а не просто не пойман тестом (см. комментарий у теста
 # `a_chain_of_numbers_goes_through_the_numeric_kernel` в этом же файле).
 
 crates/kestrel-infer/src/mh.rs:169:57: replace < with <= in Driver<'p, '_, '_>::propose  # принятие при точном равенстве log u == log alpha: событие нулевой вероятности на непрерывной равномерной
-crates/kestrel-infer/src/mh.rs:191:13: delete match arm Value::Bool(b) in chain_ess_of  # ветка Bool эквивалентна частотной по построению (аффинная инвариантность chain_ess, см. заголовок раздела)
 crates/kestrel-infer/src/mh.rs:220:23: replace - with + in chain_ess_of  # проверено опытом: на цепочке с двумя группами разного числа повторов ниже порога мутант выбирает не ту группу и даёт другой ответ (см. заголовок раздела)
 crates/kestrel-infer/src/mh.rs:221:18: replace > with < in chain_ess_of  # то же самое: проверено опытом, ответ меняется (см. заголовок раздела)
 crates/kestrel-infer/src/mh.rs:221:18: replace > with == in chain_ess_of  # то же самое: проверено опытом, ответ меняется (см. заголовок раздела)
