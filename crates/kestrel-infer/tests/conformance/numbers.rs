@@ -1118,14 +1118,20 @@ fn internal_numbers_are_undefined_where_they_arise() {
             "ESS цепочки MH над константой inf".to_string(),
             "model m() -> Float {\n    1.0 / 0.0\n}\nprint(infer(MH(20, 0), m()).ess)\n"
                 .to_string(),
-            Fails(UNDEFINED, "ESS цепочки `MH` не определено"),
+            Fails(
+                UNDEFINED,
+                "(длина цепочки 20, наименьшее значение inf, наибольшее inf;",
+            ),
         ),
         (
             "ESS цепочки MH, где inf встречается не всегда".to_string(),
             "model m() -> Float {\n    if sample(Bernoulli(0.5)) { 1.0 / 0.0 } else { 1.0 }\n}\n\
              print(infer(MH(50, 0), m()).ess)\n"
                 .to_string(),
-            Fails(UNDEFINED, "ESS цепочки `MH` не определено"),
+            Fails(
+                UNDEFINED,
+                "(длина цепочки 50, наименьшее значение 1.0, наибольшее inf;",
+            ),
         ),
     ]);
     let mut wrong = Vec::new();

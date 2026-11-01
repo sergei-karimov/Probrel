@@ -537,8 +537,18 @@ mod tests {
     /// once `γx` is below half an ulp of it.
     #[test]
     fn lgamma_keeps_tiny_arguments() {
-        for x in [5e-324, f64::MIN_POSITIVE, 1e-300, 1e-20] {
-            assert_eq!(lgamma(x), -x.ln(), "lgamma({x})");
+        // Expected bits are fixed, not computed on the host: `f64::ln` is
+        // platform-dependent. Validated with Python 3 `mpmath` 1.3.0 at 300 bits:
+        // for each x, both `-ln x` and `loggamma(x)` (they differ by less than
+        // half an ulp here) round to the same f64, and these are its bits.
+        let reference: [(f64, u64); 4] = [
+            (5e-324, 0x4087_4385_446d_71c3),            // 744.4400719213812
+            (f64::MIN_POSITIVE, 0x4086_232b_dd7a_bcd2), // 708.3964185322641
+            (1e-300, 0x4085_9634_47f8_7fb5),            // 690.7755278982137
+            (1e-20, 0x4047_069e_2aa2_aa5b),             // 46.051701859880914
+        ];
+        for (x, bits) in reference {
+            assert_eq!(lgamma(x).to_bits(), bits, "lgamma({x})");
         }
         // Python's `math.lgamma` (the C library's): 23.025850929882736, 1.0957979948180754.
         let reference = [

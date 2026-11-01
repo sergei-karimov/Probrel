@@ -1643,7 +1643,10 @@ fn check_weights(points: &[(Value<'_>, f64)]) -> Result<(), Fault> {
     }
     for (v, w) in points {
         if w.is_nan() {
-            return Err(Fault::new(codes::UNDEFINED, "вес выполнения не определён"));
+            return Err(Fault::new(
+                codes::UNDEFINED,
+                format!("вес выполнения не определён: у значения {v:?} вес NaN"),
+            ));
         }
         if *w == f64::INFINITY {
             return Err(Fault::new(
@@ -2767,10 +2770,16 @@ mod tests {
                 Some(codes::BAD_PARAMETER),
                 "{name}: empty"
             );
+            let nan = build(vec![(int(1), 0.0), (int(2), f64::NAN)]).err();
             assert_eq!(
-                code(build(vec![(int(1), 0.0), (int(2), f64::NAN)])),
+                nan.as_ref().map(|f| f.code),
                 Some(codes::UNDEFINED),
                 "{name}: NaN weight"
+            );
+            let message = nan.map(|f| f.message).unwrap_or_default();
+            assert!(
+                message.contains("у значения 2 вес NaN"),
+                "{name}: message {message:?}"
             );
             assert_eq!(
                 code(build(vec![(int(1), 0.0), (int(2), f64::INFINITY)])),

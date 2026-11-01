@@ -58,9 +58,14 @@ impl<'p> Driver<'p, '_, '_> {
         // here, where it arises, rather than a `NaN` kept inside the result (stage 2
         // spec § 3.3).
         let ess = defined(chain_ess_of(&points), || {
-            "ESS цепочки `MH` не определено: автокорреляция её значений не вычисляется \
-             (среди них бесконечность или числа на грани переполнения)"
-                .to_string()
+            format!(
+                "ESS цепочки `MH` не определено: автокорреляция её значений не вычисляется \
+                 (длина цепочки {}, наименьшее значение {}, наибольшее {}; среди них \
+                 бесконечность или числа на грани переполнения)",
+                points.len(),
+                extreme(&points, f64::min),
+                extreme(&points, f64::max),
+            )
         })
         .map_err(|e| e.at(span))?;
         Dist::chain(points, ess)
@@ -217,6 +222,21 @@ fn log_acceptance(
             )
         },
     )
+}
+
+/// The smallest or largest number a chain holds (`pick` is `f64::min` or
+/// `f64::max`), for the K0514 message of an undefined ESS.
+fn extreme(points: &[(Value<'_>, f64)], pick: fn(f64, f64) -> f64) -> String {
+    points
+        .iter()
+        .filter_map(|(v, _)| match v {
+            Value::Int(k) => Some(*k as f64),
+            Value::Float(x) => Some(x.get()),
+            Value::Bool(b) => Some(f64::from(*b)),
+            _ => None,
+        })
+        .reduce(pick)
+        .map_or_else(|| "—".to_string(), |x| format!("{x:?}"))
 }
 
 /// The chain's effective sample size (§ 4.4).
