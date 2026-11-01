@@ -385,24 +385,8 @@ mod tests {
         );
     }
 
-    /// A chain of numbers is summarized by the numeric kernel, whatever kind of number
-    /// it holds — and the chain has to be one where the two branches *disagree*.
-    ///
-    /// The first version of this test used a chain that cycled through eleven values:
-    /// both branches answered 64, so deleting the `Int` arm changed nothing and the
-    /// mutant survived a test written to kill it. A ramp of distinct values separates
-    /// them properly: the numeric kernel sees a slowly drifting series and answers about
-    /// 3.1, while the frequency branch, which can pin nothing when every value occurs
-    /// once, answers 64.
-    ///
-    /// `Bool` has no such chain, and that is a fact about the mathematics rather than a
-    /// gap: a two-valued chain's frequency branch measures the autocorrelation of one
-    /// value's indicator, which *is* the chain, and the other's indicator is its
-    /// complement with the same autocorrelation. Measured on four block patterns, the
-    /// two branches agree to the last bit. The `Bool` arm is pinned instead where it
-    /// lives, in `as_number`, by `chain_states_read_as_numbers` below.
     /// `as_number` reads every numeric state and nothing else. The `Bool` arm cannot be
-    /// seen through `chain_ess_of` (see the test above), and the K0514 message of an
+    /// seen through `chain_ess_of` (see the test below), and the K0514 message of an
     /// undefined ESS reads the same helper, so the arms are pinned here directly.
     #[test]
     fn chain_states_read_as_numbers() {
@@ -427,6 +411,22 @@ mod tests {
         );
     }
 
+    /// A chain of numbers is summarized by the numeric kernel, whatever kind of number
+    /// it holds — and the chain has to be one where the two branches *disagree*.
+    ///
+    /// The first version of this test used a chain that cycled through eleven values:
+    /// both branches answered 64, so deleting the `Int` arm changed nothing and the
+    /// mutant survived a test written to kill it. A ramp of distinct values separates
+    /// them properly: the numeric kernel sees a slowly drifting series and answers about
+    /// 3.1, while the frequency branch, which can pin nothing when every value occurs
+    /// once, answers 64.
+    ///
+    /// `Bool` has no such chain, and that is a fact about the mathematics rather than a
+    /// gap: a two-valued chain's frequency branch measures the autocorrelation of one
+    /// value's indicator, which *is* the chain, and the other's indicator is its
+    /// complement with the same autocorrelation. Measured on four block patterns, the
+    /// two branches agree to the last bit. The `Bool` arm is pinned instead where it
+    /// lives, in `as_number`, by `chain_states_read_as_numbers` above.
     #[test]
     fn a_chain_of_numbers_goes_through_the_numeric_kernel() {
         let ramp: Vec<i64> = (0..64).collect();
