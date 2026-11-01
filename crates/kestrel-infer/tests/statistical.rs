@@ -70,7 +70,7 @@ fn mh_matches_the_beta_posterior_by_kolmogorov_smirnov() {
                 let points = dist.samples().expect("a chain has its points");
                 assert_eq!(points.len(), 1, "one state per chain");
                 match points[0].0 {
-                    Value::Float(x) => x,
+                    Value::Float(x) => x.get(),
                     ref other => panic!("the coin model returns a Float, got {other:?}"),
                 }
             })

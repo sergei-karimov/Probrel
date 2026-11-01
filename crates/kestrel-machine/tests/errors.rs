@@ -120,6 +120,9 @@ fn distributions_are_values_and_the_machine_alone_does_not_infer() {
 /// `observe` and `factor` validate their arguments in the machine, before any
 /// driver sees them (§ 4.9). The model has to be started directly: until the
 /// inference driver exists, `infer` stops the program before its model runs.
+///
+/// A `NaN` observation no longer reaches `observe`: the `0.0 / 0.0` that would make
+/// it stops the model at the division with K0514 (stage 2 spec § 3.6).
 #[test]
 fn observe_and_factor_reject_nan_and_positive_infinity() {
     fn error_inside_model(src: &str) -> kestrel_machine::RuntimeError {
@@ -143,8 +146,12 @@ fn observe_and_factor_reject_nan_and_positive_infinity() {
     let observe = error_inside_model(
         "model m() -> Int {\n    observe(Normal(0.0, 1.0), 0.0 / 0.0)\n    1\n}\nlet d = infer(Enumerate, m())\nprint(1)\n",
     );
-    assert_eq!(observe.code, codes::BAD_PARAMETER);
-    assert!(observe.message.contains("NaN"), "{}", observe.message);
+    assert_eq!(observe.code, codes::UNDEFINED);
+    assert!(
+        observe.message.contains("`0.0 / 0.0`"),
+        "{}",
+        observe.message
+    );
 
     let factor = error_inside_model(
         "model m() -> Int {\n    factor(1.0 / 0.0)\n    1\n}\nlet d = infer(Enumerate, m())\nprint(1)\n",

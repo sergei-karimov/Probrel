@@ -185,10 +185,14 @@ impl<'p> Driver<'p, '_, '_> {
                 Step::OutOfFuel(m) => return Err(out_of_fuel(m.span())),
                 Step::Sample { dist, addr, k } => {
                     let d = dist_of(&dist);
+                    // A sampler at extreme parameters may give no number: K0514 at
+                    // the `sample`, stopping the whole `infer` (stage 2 spec § 3.1 p. 6).
+                    let span = k.span();
+                    let fresh = |rng: &mut ChaCha20Rng| d.sample(rng).map_err(|e| e.at(span));
                     // `drawn` is what tells the proposal density of `MH` apart from
                     // the values it merely carried over.
                     let (value, drawn) = match &run_as.source {
-                        Source::Fresh => (d.sample(ctx.rng), true),
+                        Source::Fresh => (fresh(ctx.rng)?, true),
                         Source::Reuse {
                             trace: old,
                             resample,
@@ -198,7 +202,7 @@ impl<'p> Driver<'p, '_, '_> {
                             // what makes the reverse proposal exactly computable
                             // (§ 7.1, step 5).
                             Some(choice) if &addr != *resample => (choice.value.clone(), false),
-                            _ => (d.sample(ctx.rng), true),
+                            _ => (fresh(ctx.rng)?, true),
                         },
                     };
                     if let Some(t) = trace.as_deref_mut() {

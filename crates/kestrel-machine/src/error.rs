@@ -15,8 +15,9 @@ pub mod codes {
         OUT_OF_FUEL = "K0504";
         /// A probabilistic construct that is still missing.
         PROBABILISTIC = "K0505";
-        /// An invalid parameter of a distribution or of a strategy, `NaN` in an
-        /// observation, `NaN`/`+∞` in a weight, a quantile outside `[0, 1]`.
+        /// An invalid parameter of a distribution or of a strategy, `+∞` in a
+        /// weight, a quantile outside `[0, 1]`. (`NaN` cannot reach these checks from
+        /// a program any more: it is K0514 where it would arise.)
         BAD_PARAMETER = "K0506";
         /// `Enumerate` met a `sample` of a distribution without a finite support.
         NO_SUPPORT = "K0507";
@@ -39,6 +40,10 @@ pub mod codes {
         ZERO_LIKELIHOOD = "K0512";
         /// `observe` against a distribution of samples, at a continuous value.
         OBSERVE_EMPIRICAL_CONTINUOUS = "K0513";
+        /// A computation did not produce an admissible number: the IEEE 754 result
+        /// would be `NaN` — `0.0 / 0.0`, `log(-1.0)`, `inf - inf`, a sampler or a
+        /// statistic at extreme parameters (stage 2 spec § 3.5).
+        UNDEFINED = "K0514";
     }
 }
 
@@ -61,5 +66,18 @@ impl RuntimeError {
     /// Rendered by the CLI the same way a compile error is.
     pub fn diagnostic(&self) -> Diagnostic {
         Diagnostic::new(self.code, self.message.clone(), self.span)
+    }
+}
+
+/// A computation whose result would be `NaN` (K0514), before it has a place in the
+/// program: the machine's numerics do not know spans, so the caller that does adds
+/// one with [`Undefined::at`]. The message names the operation and its arguments
+/// (stage 2 spec § 3.1 p. 2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Undefined(pub String);
+
+impl Undefined {
+    pub fn at(self, span: Span) -> RuntimeError {
+        RuntimeError::new(codes::UNDEFINED, self.0, span)
     }
 }

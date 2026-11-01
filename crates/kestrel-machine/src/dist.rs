@@ -3,8 +3,12 @@
 //!
 //! Two invariants hold for every `Dist` that exists:
 //!
-//! - **parameters are valid** — they are checked once, when the constructor runs,
-//!   so `sample`, `log_prob`, `mean` and `variance` cannot fail;
+//! - **parameters are valid** — they are checked once, when the constructor runs.
+//!   Valid parameters do not make every computation defined, though: at extreme
+//!   ones a sampler or a statistic may have no admissible answer, and then it is
+//!   K0514 rather than a `NaN` (stage 2 spec § 3.3). So `sample` either gives a
+//!   value or [`Undefined`], and a statistic that becomes a program value passes
+//!   through [`Dist::defined`];
 //! - **weights are normalized** — `Exact` holds `log p` summing to one and
 //!   `Empirical` holds `log w` summing to one, with the evidence kept apart in
 //!   `log_z`, so every query reads the same numbers.
@@ -20,8 +24,9 @@ use rand_core::Rng;
 
 use kestrel_core::ir::Program;
 
+use crate::error::Undefined;
 use crate::num::{lgamma, logsumexp, norm_inv};
-use crate::value::{Value, compare_values, print_value};
+use crate::value::{NotNan, Value, canonical, compare_values, print_value};
 
 /// The ten built-in distributions of § 4.9. Parameters are validated by the
 /// constructors below.
@@ -164,7 +169,9 @@ impl<'p> Builtin<'p> {
                 }
             }
             if !merged {
-                aggregated.push((v.clone(), scaled));
+                // `-0.0` and `0.0` merged above, as one value; the row keeps `0.0`
+                // whichever came first (stage 2 spec § 3.4).
+                aggregated.push((canonical(v), scaled));
             }
         }
         sort_table(&mut aggregated)?;
@@ -840,7 +847,7 @@ fn std_gamma(rng: &mut dyn Rng, shape: f64) -> f64 {
 fn numeric(v: &Value<'_>) -> f64 {
     match v {
         Value::Int(n) => *n as f64,
-        Value::Float(x) => *x,
+        Value::Float(x) => x.get(),
         _ => unreachable!("`Num` guarantees a numeric value"),
     }
 }
@@ -859,7 +866,7 @@ impl<'p> Builtin<'p> {
     /// A value outside the support — including `±∞` — gives `-inf` (§ 4.9).
     pub fn log_prob(&self, v: &Value<'p>) -> f64 {
         if let Value::Float(x) = v {
-            if !x.is_finite() {
+            if !x.get().is_finite() {
                 return f64::NEG_INFINITY;
             }
         }
@@ -947,8 +954,12 @@ impl<'p> Builtin<'p> {
         }
     }
 
-    pub fn sample(&self, rng: &mut dyn Rng) -> Value<'p> {
-        match self {
+    /// A draw, or K0514 when the algorithm gives no number at these parameters:
+    /// `Beta(5e-324, 5e-324)` draws two gammas that both underflow to zero, and
+    /// `0 / 0` is not a value (stage 2 spec § 3.3). Only the continuous samplers
+    /// compute a `Float`; the others pick an `Int`, a `Bool` or a table entry.
+    pub fn sample(&self, rng: &mut dyn Rng) -> Result<Value<'p>, Undefined> {
+        Ok(match self {
             Builtin::Bernoulli(p) => Value::Bool(unit(rng) < *p),
             Builtin::Categorical(table) => {
                 let u = unit(rng);
@@ -961,7 +972,7 @@ impl<'p> Builtin<'p> {
                     acc += w;
                     last = Some(v);
                     if u < acc {
-                        return v.clone();
+                        return Ok(v.clone());
                     }
                 }
                 // Rounding can leave `u` just above the last boundary; the answer
@@ -1027,18 +1038,38 @@ impl<'p> Builtin<'p> {
                     Value::Int(envelope.sample(rng, pmf))
                 }
             }
-            Builtin::Normal(mu, sigma) => Value::Float(mu + sigma * std_normal(rng)),
+            Builtin::Normal(mu, sigma) => self.drawn(mu + sigma * std_normal(rng))?,
             // Interpolated rather than `a + (b - a) * u`: the width of a valid
             // range such as (-1.7e308, 1.7e308) overflows, while this form does
             // not.
-            Builtin::Uniform(a, b) => Value::Float(lerp(*a, *b, unit(rng))),
+            Builtin::Uniform(a, b) => self.drawn(lerp(*a, *b, unit(rng)))?,
             Builtin::Beta(alpha, beta) => {
                 let x = std_gamma(rng, *alpha);
                 let y = std_gamma(rng, *beta);
-                Value::Float(x / (x + y))
+                self.drawn(x / (x + y))?
             }
-            Builtin::Gamma(shape, rate) => Value::Float(std_gamma(rng, *shape) / rate),
-            Builtin::Exponential(rate) => Value::Float(-libm::log(unit_open(rng)) / rate),
+            Builtin::Gamma(shape, rate) => self.drawn(std_gamma(rng, *shape) / rate)?,
+            Builtin::Exponential(rate) => self.drawn(-libm::log(unit_open(rng)) / rate)?,
+        })
+    }
+
+    /// A drawn number as a value, or K0514 naming the distribution and its parameters.
+    fn drawn(&self, x: f64) -> Result<Value<'p>, Undefined> {
+        Value::float(x, || {
+            format!(
+                "`{}`: сэмплирование дало неопределённое значение",
+                self.signature()
+            )
+        })
+    }
+
+    /// The distribution as a program writes it, for a message. A `Categorical` needs
+    /// the program to print its values, so it is named without them; no message that
+    /// uses this one is about a `Categorical`.
+    fn signature(&self) -> String {
+        match numeric_args(self) {
+            Some(args) => format!("{}({args})", self.name()),
+            None => format!("{}(…)", self.name()),
         }
     }
 
@@ -1363,12 +1394,32 @@ impl<'p> Dist<'p> {
         }
     }
 
-    pub fn sample(&self, rng: &mut dyn Rng) -> Value<'p> {
+    /// A draw; only a built-in sampler computes a number, so only it can fail.
+    pub fn sample(&self, rng: &mut dyn Rng) -> Result<Value<'p>, Undefined> {
         match self {
             Dist::Builtin(b) => b.sample(rng),
-            Dist::Exact { table, .. } => pick(table, rng),
-            Dist::Empirical { points, .. } => pick(points, rng),
+            Dist::Exact { table, .. } => Ok(pick(table, rng)),
+            Dist::Empirical { points, .. } => Ok(pick(points, rng)),
         }
+    }
+
+    /// `x`, the answer of the query `query` about this distribution, as a program
+    /// value — or K0514 naming the query and the distribution (stage 2 spec § 3.2).
+    /// `Categorical([(inf, 0.5), (-inf, 0.5)]).mean` is `inf - inf`, and it is here,
+    /// not in each statistic, that such an answer is refused: everything that hands a
+    /// statistic to the program — the query itself and the printing of a
+    /// distribution — passes through this one door.
+    pub fn defined(&self, query: &str, x: f64, program: &Program) -> Result<NotNan, Undefined> {
+        NotNan::or_undefined(x, || {
+            let of = match self {
+                Dist::Builtin(b) => match print_builtin(b, program) {
+                    Ok(text) => format!("`{text}`"),
+                    Err(_) => format!("`{}`", b.name()),
+                },
+                _ => format!("{} распределения", self.kind()),
+            };
+            format!("`{query}` от {of} не определено")
+        })
     }
 
     pub fn support_len(&self) -> Option<u128> {
@@ -1569,7 +1620,8 @@ fn aggregate<'p>(points: Vec<(Value<'p>, f64)>) -> Result<Vec<(Value<'p>, f64)>,
             Some((u, acc)) if compare_values(u, &v) == Some(Ordering::Equal) => {
                 *acc = logsumexp(&[*acc, w]);
             }
-            _ => merged.push((v, w)),
+            // The representative of the zeros is `0.0` (stage 2 spec § 3.4).
+            _ => merged.push((canonical(&v), w)),
         }
     }
     Ok(merged)
@@ -1734,10 +1786,13 @@ fn weighted_quantile(points: &[(Value<'_>, f64)], q: f64) -> f64 {
 /// the most probable values otherwise.
 ///
 /// Every branch is deterministic, so golden tests are stable.
-pub fn print_dist(d: &Dist<'_>, program: &Program) -> String {
+///
+/// A summary computes statistics, and printing one with no answer is K0514, as asking
+/// for it would be (stage 2 spec § 3.2) — never a `NaN` on the screen.
+pub fn print_dist(d: &Dist<'_>, program: &Program) -> Result<String, Undefined> {
     const MAX_ROWS: usize = 20;
-    match d {
-        Dist::Builtin(b) => print_builtin(b, program),
+    Ok(match d {
+        Dist::Builtin(b) => print_builtin(b, program)?,
         _ => {
             let table = match d.table() {
                 Some(Ok(table)) => Some(table),
@@ -1745,33 +1800,31 @@ pub fn print_dist(d: &Dist<'_>, program: &Program) -> String {
                 // summary, which does not aggregate.
                 _ => None,
             };
-            let header = header_line(d);
+            let header = header_line(d, program)?;
             match table {
                 Some(table) if table.len() <= MAX_ROWS => {
                     let mut out = header;
                     out.push('\n');
-                    out.push_str(&print_table(&table, program));
+                    out.push_str(&print_table(&table, program)?);
                     out
                 }
                 _ => {
                     let mut out = header;
                     out.push('\n');
-                    out.push_str(&print_summary(d, program, MAX_ROWS));
+                    out.push_str(&print_summary(d, program, MAX_ROWS)?);
                     out
                 }
             }
         }
-    }
+    })
 }
 
-fn print_builtin(b: &Builtin<'_>, program: &Program) -> String {
-    let args = match b {
+/// The parameters of a built-in as a program writes them; `None` for `Categorical`,
+/// whose values need the program to be printed.
+fn numeric_args(b: &Builtin<'_>) -> Option<String> {
+    Some(match b {
         Builtin::Bernoulli(p) => format!("{p:?}"),
-        Builtin::Categorical(table) => table
-            .iter()
-            .map(|(v, w)| format!("({}, {w:?})", print_value(v, program)))
-            .collect::<Vec<_>>()
-            .join(", "),
+        Builtin::Categorical(_) => return None,
         Builtin::UniformInt(lo, hi) => format!("{lo}, {hi}"),
         Builtin::Binomial(n, p) => format!("{n}, {p:?}"),
         Builtin::Poisson(lambda) => format!("{lambda:?}"),
@@ -1780,20 +1833,34 @@ fn print_builtin(b: &Builtin<'_>, program: &Program) -> String {
         Builtin::Beta(alpha, beta) => format!("{alpha:?}, {beta:?}"),
         Builtin::Gamma(shape, rate) => format!("{shape:?}, {rate:?}"),
         Builtin::Exponential(rate) => format!("{rate:?}"),
-    };
-    match b {
-        // A categorical prints as the list it was built from.
-        Builtin::Categorical(_) => format!("Categorical([{args}])"),
-        _ => format!("{}({args})", b.name()),
-    }
+    })
 }
 
-fn header_line(d: &Dist<'_>) -> String {
+/// A built-in prints as its constructor call. The values of a `Categorical` are
+/// comparable, so no distribution hides among them and this never fails in
+/// practice; the `Result` is what `print_value` returns.
+fn print_builtin(b: &Builtin<'_>, program: &Program) -> Result<String, Undefined> {
+    Ok(match (b, numeric_args(b)) {
+        (_, Some(args)) => format!("{}({args})", b.name()),
+        // A categorical prints as the list it was built from.
+        (Builtin::Categorical(table), None) => {
+            let rows = table
+                .iter()
+                .map(|(v, w)| Ok(format!("({}, {w:?})", print_value(v, program)?)))
+                .collect::<Result<Vec<_>, Undefined>>()?;
+            format!("Categorical([{}])", rows.join(", "))
+        }
+        (_, None) => unreachable!("only `Categorical` has no numeric arguments"),
+    })
+}
+
+fn header_line(d: &Dist<'_>, program: &Program) -> Result<String, Undefined> {
     let mut header = match d {
         Dist::Exact { table, .. } => format!("точное распределение: {} значений", table.len()),
         Dist::Empirical { points, .. } => {
             let mut text = format!("выборочное распределение: n = {}", points.len());
             if let Some(ess) = d.ess() {
+                let ess = d.defined("ess", ess, program)?.get();
                 text.push_str(&format!(", ESS = {:.1}", ess));
             }
             text
@@ -1801,14 +1868,18 @@ fn header_line(d: &Dist<'_>) -> String {
         Dist::Builtin(_) => unreachable!("handled by `print_dist`"),
     };
     if let Some(log_z) = d.log_evidence() {
+        let log_z = d.defined("log_evidence", log_z, program)?.get();
         header.push_str(&format!(", log Z = {log_z:.4}"));
     }
-    header
+    Ok(header)
 }
 
 /// `значение | вероятность | полоса`, twenty blocks wide at probability one.
-fn print_table(table: &[(Value<'_>, f64)], program: &Program) -> String {
-    let labels: Vec<String> = table.iter().map(|(v, _)| print_value(v, program)).collect();
+fn print_table(table: &[(Value<'_>, f64)], program: &Program) -> Result<String, Undefined> {
+    let labels = table
+        .iter()
+        .map(|(v, _)| print_value(v, program))
+        .collect::<Result<Vec<String>, Undefined>>()?;
     let width = labels.iter().map(|l| l.chars().count()).max().unwrap_or(0);
     let mut out = String::new();
     for (label, (_, p)) in labels.iter().zip(table) {
@@ -1820,10 +1891,10 @@ fn print_table(table: &[(Value<'_>, f64)], program: &Program) -> String {
         out.push_str(row.trim_end());
         out.push('\n');
     }
-    out
+    Ok(out)
 }
 
-fn print_summary(d: &Dist<'_>, program: &Program, max_rows: usize) -> String {
+fn print_summary(d: &Dist<'_>, program: &Program, max_rows: usize) -> Result<String, Undefined> {
     let points = match d {
         Dist::Exact { table, .. } => table.clone(),
         Dist::Empirical { points, .. } => points.clone(),
@@ -1849,28 +1920,29 @@ fn print_summary(d: &Dist<'_>, program: &Program, max_rows: usize) -> String {
                 .collect(),
         };
         let shown = table.len().min(max_rows);
-        out.push_str(&print_table(&table[..shown], program));
+        out.push_str(&print_table(&table[..shown], program)?);
         if table.len() > shown {
             out.push_str(&format!("  … и ещё {} значений\n", table.len() - shown));
         }
-        return out;
+        return Ok(out);
     }
-    let sd = d.variance().max(0.0).sqrt();
-    out.push_str(&format!(
-        "  среднее {:.4}, ст. отклонение {sd:.4}\n",
-        d.mean()
-    ));
+    let mean = d.defined("mean", d.mean(), program)?.get();
+    // Checked before `max`: `f64::max` would quietly turn a `NaN` variance into 0.
+    let variance = d.defined("variance", d.variance(), program)?.get();
+    let sd = variance.max(0.0).sqrt();
+    out.push_str(&format!("  среднее {mean:.4}, ст. отклонение {sd:.4}\n"));
     let quantiles = [0.05, 0.25, 0.5, 0.75, 0.95];
-    let text: Vec<String> = quantiles
+    let text = quantiles
         .iter()
         .map(|q| {
             let value = d.quantile(*q).expect("a numeric table has quantiles");
-            format!("{:.0}% {value:.4}", q * 100.0)
+            let value = d.defined("quantile", value, program)?.get();
+            Ok(format!("{:.0}% {value:.4}", q * 100.0))
         })
-        .collect();
+        .collect::<Result<Vec<String>, Undefined>>()?;
     out.push_str(&format!("  квантили {}\n", text.join(", ")));
     out.push_str(&histogram(&points, 20));
-    out
+    Ok(out)
 }
 
 /// Twenty equal bins between the smallest and the largest value, with the
@@ -1941,7 +2013,7 @@ mod tests {
     }
 
     fn float(x: f64) -> Value<'static> {
-        Value::Float(x)
+        Value::Float(NotNan::new(x).expect("not NaN"))
     }
 
     fn close(got: f64, want: f64, tol: f64, what: &str) {
@@ -2222,7 +2294,7 @@ mod tests {
             let mut rng = rng();
             let mut sum = 0.0;
             for _ in 0..n {
-                let v = d.sample(&mut rng);
+                let v = d.sample(&mut rng).expect("drawn");
                 assert!(
                     d.log_prob(&v) > f64::NEG_INFINITY,
                     "{} produced {v:?} outside its own support",
@@ -2231,7 +2303,7 @@ mod tests {
                 sum += match v {
                     Value::Bool(b) => b as i64 as f64,
                     Value::Int(k) => k as f64,
-                    Value::Float(x) => x,
+                    Value::Float(x) => x.get(),
                     other => panic!("unexpected {other:?}"),
                 };
             }
@@ -2385,7 +2457,7 @@ mod tests {
             let mut rng = rng();
             let mut ones = 0;
             for _ in 0..n {
-                if matches!(d.sample(&mut rng), Value::Int(1)) {
+                if matches!(d.sample(&mut rng).expect("drawn"), Value::Int(1)) {
                     ones += 1;
                 }
             }
@@ -2462,7 +2534,7 @@ mod tests {
         let mut rng = rng();
         let (mut negative, mut positive) = (0, 0);
         for _ in 0..1000 {
-            match d.sample(&mut rng) {
+            match d.sample(&mut rng).expect("drawn") {
                 Value::Int(k) if k < 0 => negative += 1,
                 Value::Int(_) => positive += 1,
                 other => panic!("expected an Int, got {other:?}"),
@@ -2476,7 +2548,7 @@ mod tests {
         let almost = Builtin::uniform_int(i64::MIN + 1, i64::MAX).unwrap();
         assert_eq!(almost.support_len(), Some((1u128 << 64) - 1));
         for _ in 0..1000 {
-            match almost.sample(&mut rng) {
+            match almost.sample(&mut rng).expect("drawn") {
                 Value::Int(k) => assert!(k > i64::MIN),
                 other => panic!("expected an Int, got {other:?}"),
             }
@@ -2495,7 +2567,7 @@ mod tests {
             let mut rng = rng();
             let mut counts = std::collections::BTreeMap::new();
             for _ in 0..n {
-                match d.sample(&mut rng) {
+                match d.sample(&mut rng).expect("drawn") {
                     Value::Int(k) => *counts.entry(k).or_insert(0u32) += 1,
                     other => panic!("expected an Int, got {other:?}"),
                 }
@@ -2649,8 +2721,9 @@ mod tests {
         );
         let mut rng = rng();
         for _ in 0..1000 {
-            match wide.sample(&mut rng) {
+            match wide.sample(&mut rng).expect("drawn") {
                 Value::Float(x) => {
+                    let x = x.get();
                     assert!(x.is_finite(), "sampled {x}");
                     assert!((-1.7e308..=1.7e308).contains(&x), "sampled {x}");
                 }
@@ -2662,8 +2735,9 @@ mod tests {
         // which is what a finite log density says.
         let same_sign = Builtin::uniform(1.0e307, 1.7e308).unwrap();
         for _ in 0..1000 {
-            match same_sign.sample(&mut rng) {
+            match same_sign.sample(&mut rng).expect("drawn") {
                 Value::Float(x) => {
+                    let x = x.get();
                     assert!((1.0e307..=1.7e308).contains(&x), "sampled {x}");
                     assert!(
                         same_sign.log_prob(&float(x)).is_finite(),
@@ -2691,7 +2765,7 @@ mod tests {
         let d = Builtin::categorical(&[(int(1), 0.0), (int(2), 1.0), (int(3), 0.0)]).unwrap();
         let mut rng = rng();
         for _ in 0..2000 {
-            match d.sample(&mut rng) {
+            match d.sample(&mut rng).expect("drawn") {
                 Value::Int(2) => {}
                 other => panic!("drew {other:?}, which has no mass"),
             }
@@ -2700,7 +2774,7 @@ mod tests {
         let table =
             Dist::empirical(vec![(int(7), 0.0), (int(9), f64::NEG_INFINITY)], None).unwrap();
         for _ in 0..500 {
-            match table.sample(&mut rng) {
+            match table.sample(&mut rng).expect("drawn") {
                 Value::Int(7) => {}
                 other => panic!("drew {other:?}, which has no mass"),
             }
@@ -3415,6 +3489,163 @@ mod tests {
                      tolerance {tolerance}"
                 );
             }
+        }
+    }
+
+    /// Every constructor refuses a `NaN` parameter itself and names it (K0506 at the
+    /// call). No program can reach this any more — `0.0 / 0.0` stops at the division
+    /// (stage 2 spec § 3.6) — so the guard is held here, where `NaN` can be passed in.
+    #[test]
+    fn every_constructor_refuses_a_nan_parameter_by_name() {
+        let nan = f64::NAN;
+        let cases: Vec<(&str, Result<Builtin<'static>, BuildError>, &[&str])> = vec![
+            (
+                "Bernoulli",
+                Builtin::bernoulli(nan),
+                &["`Bernoulli`", "`p`"],
+            ),
+            (
+                "Categorical",
+                Builtin::categorical(&[(int(1), nan)]),
+                &["`Categorical`", "вес"],
+            ),
+            (
+                "Binomial",
+                Builtin::binomial(10, nan),
+                &["`Binomial`", "`p`"],
+            ),
+            ("Poisson", Builtin::poisson(nan), &["`Poisson`", "`λ`"]),
+            ("Normal μ", Builtin::normal(nan, 1.0), &["`Normal`", "`μ`"]),
+            ("Normal σ", Builtin::normal(0.0, nan), &["`Normal`", "`σ`"]),
+            (
+                "Uniform a",
+                Builtin::uniform(nan, 1.0),
+                &["`Uniform`", "`a`"],
+            ),
+            (
+                "Uniform b",
+                Builtin::uniform(0.0, nan),
+                &["`Uniform`", "`b`"],
+            ),
+            ("Beta α", Builtin::beta(nan, 1.0), &["`Beta`", "`α`"]),
+            ("Beta β", Builtin::beta(1.0, nan), &["`Beta`", "`β`"]),
+            ("Gamma k", Builtin::gamma(nan, 1.0), &["`Gamma`", "`k`"]),
+            (
+                "Gamma rate",
+                Builtin::gamma(1.0, nan),
+                &["`Gamma`", "`rate`"],
+            ),
+            (
+                "Exponential",
+                Builtin::exponential(nan),
+                &["`Exponential`", "`rate`"],
+            ),
+        ];
+        for (what, built, names) in cases {
+            let message = built.expect_err(what);
+            for name in names {
+                assert!(message.contains(name), "{what}: {message}");
+            }
+        }
+        // The tabular results refuse a `NaN` weight the same way.
+        assert!(Dist::exact(vec![(int(1), nan)]).is_err());
+        assert!(Dist::empirical(vec![(int(1), nan)], None).is_err());
+        assert!(Dist::chain(vec![(int(1), nan)], 1.0).is_err());
+    }
+
+    /// `Beta(5e-324, 5e-324)` draws two gammas that underflow to zero, and `0 / 0` is
+    /// not a value: the sampler answers K0514 naming the distribution, where it used
+    /// to hand the program a `NaN` (stage 2 spec § 3.2).
+    #[test]
+    fn a_sampler_with_no_number_refuses_by_name() {
+        let d = Builtin::beta(5e-324, 5e-324).unwrap();
+        let mut rng = rng();
+        let refused = d.sample(&mut rng).expect_err("0 / 0");
+        assert_eq!(
+            refused.0,
+            "`Beta(5e-324, 5e-324)`: сэмплирование дало неопределённое значение"
+        );
+        // Every draw of an ordinary distribution is still a value.
+        let ordinary = Builtin::beta(2.0, 3.0).unwrap();
+        for _ in 0..100 {
+            assert!(ordinary.sample(&mut rng).is_ok());
+        }
+    }
+
+    fn program() -> Program {
+        Program {
+            enums: vec![],
+            globals: vec![],
+            main: kestrel_core::ir::Expr::Ret(kestrel_core::ir::Atom::Lit(
+                kestrel_syntax::ast::Lit::Unit,
+            )),
+        }
+    }
+
+    /// A statistic with no answer is refused at the one door it passes to become a
+    /// value, and the message names the query and the distribution.
+    #[test]
+    fn a_statistic_with_no_answer_is_refused_by_name() {
+        let p = program();
+        let d = Dist::Builtin(
+            Builtin::categorical(&[(float(f64::INFINITY), 0.5), (float(f64::NEG_INFINITY), 0.5)])
+                .unwrap(),
+        );
+        assert!(d.mean().is_nan(), "the statistic itself stays a plain f64");
+        let refused = d.defined("mean", d.mean(), &p).expect_err("inf - inf");
+        assert_eq!(
+            refused.0,
+            "`mean` от `Categorical([(-inf, 0.5), (inf, 0.5)])` не определено"
+        );
+        let sampled = Dist::empirical(vec![(int(1), 0.0)], None).unwrap();
+        let refused = sampled.defined("ess", f64::NAN, &p).expect_err("NaN");
+        assert_eq!(
+            refused.0,
+            "`ess` от выборочного распределения не определено"
+        );
+        assert_eq!(sampled.defined("ess", 1.0, &p).map(NotNan::get), Ok(1.0));
+    }
+
+    /// Printing a summary computes the mean, and a mean of `inf` and `-inf` stops the
+    /// printing with K0514 instead of showing `NaN` (stage 2 spec § 3.2). The same
+    /// values in a small table print, because a table computes no statistic.
+    #[test]
+    fn printing_a_summary_with_no_mean_is_refused() {
+        let p = program();
+        let mut points: Vec<(Value<'static>, f64)> =
+            (0..30).map(|i| (float(f64::from(i)), 0.0)).collect();
+        points.push((float(f64::INFINITY), 0.0));
+        points.push((float(f64::NEG_INFINITY), 0.0));
+        let wide = Dist::empirical(points, None).unwrap();
+        let refused = print_dist(&wide, &p).expect_err("no mean");
+        assert!(refused.0.contains("`mean`"), "{}", refused.0);
+        let small = Dist::empirical(
+            vec![(float(f64::INFINITY), 0.0), (float(f64::NEG_INFINITY), 0.0)],
+            None,
+        )
+        .unwrap();
+        let text = print_dist(&small, &p).expect("a table needs no statistic");
+        assert!(text.contains("-inf") && !text.contains("NaN"), "{text}");
+    }
+
+    /// The zeros are one value in every canonical table, kept as `0.0` whichever came
+    /// first (stage 2 spec § 3.4), and `log_prob` finds that row from either zero.
+    #[test]
+    fn the_zeros_merge_into_one_row_of_zero() {
+        let p = program();
+        for items in [
+            vec![(float(-0.0), 0.5), (float(0.0), 0.5)],
+            vec![(float(0.0), 0.5), (float(-0.0), 0.5)],
+            vec![(float(-0.0), 1.0)],
+        ] {
+            let d = Dist::Builtin(Builtin::categorical(&items).unwrap());
+            assert_eq!(print_dist(&d, &p).unwrap(), "Categorical([(0.0, 1.0)])");
+            assert_eq!(d.log_prob(&float(-0.0)), 0.0);
+            let exact = Dist::exact(items.iter().map(|(v, _)| (v.clone(), 0.0)).collect()).unwrap();
+            let table = exact.table().unwrap().unwrap();
+            assert_eq!(table.len(), 1);
+            assert_eq!(print_value(&table[0].0, &p).unwrap(), "0.0");
+            assert_eq!(exact.log_prob(&float(-0.0)), 0.0);
         }
     }
 }

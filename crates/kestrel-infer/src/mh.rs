@@ -187,7 +187,7 @@ fn chain_ess_of(points: &[(Value<'_>, f64)]) -> f64 {
         .iter()
         .map(|(v, _)| match v {
             Value::Int(k) => Some(*k as f64),
-            Value::Float(x) => Some(*x),
+            Value::Float(x) => Some(x.get()),
             Value::Bool(b) => Some(f64::from(*b)),
             _ => None,
         })
@@ -291,7 +291,12 @@ mod tests {
         assert_eq!(chain_ess_of(&as_values), numeric, "цепочка `Int`");
 
         let floats: Vec<f64> = (0..64).map(|i| i as f64 * 0.25).collect();
-        let as_values = points(floats.iter().map(|x| Value::Float(*x)).collect());
+        let as_values = points(
+            floats
+                .iter()
+                .map(|x| Value::Float(kestrel_machine::value::NotNan::new(*x).unwrap()))
+                .collect(),
+        );
         assert_eq!(
             chain_ess_of(&as_values),
             chain_ess(&floats),

@@ -5,6 +5,13 @@
 //! is not a plan. What is enumerable is the set of classes the parameter's domain cuts
 //! the numbers into: inside, exactly on the edge, just past the edge, the degenerate
 //! value, and the three that are not numbers in the usual sense — `NaN`, `+∞`, `−∞`.
+//!
+//! **`NaN` never reaches a constructor.** Since stage 2 a program cannot hold `NaN`
+//! (stage 2 spec § 3, § 3.6): the `0.0 / 0.0` a row writes stops the program at the
+//! division with K0514, before the distribution sees it. The row stays — it is the
+//! class a model meets by accident — and expects that. The constructors still refuse
+//! `NaN` themselves (K0506), and that guard is held by Rust tests in
+//! `kestrel-machine/src/dist.rs`, which can pass `NaN` directly.
 //! § 3.2 says so out loud, because calling this an exhaustive enumeration would be a
 //! lie, and a table of classes with a named class per row is worth more than a claim.
 //!
@@ -49,6 +56,9 @@ struct Boundary {
 /// K0506: the constructor refused its parameters at run time.
 const REFUSED: &str = "K0506";
 
+/// K0514: the argument has no value — `0.0 / 0.0` fails where it is computed.
+const UNDEFINED: &str = "K0514";
+
 fn ok(class: &'static str, args: &'static str) -> Boundary {
     Boundary {
         class,
@@ -64,6 +74,19 @@ fn no(class: &'static str, args: &'static str, names: &'static [&'static str]) -
         outcome: Outcome::Refused {
             code: REFUSED,
             names,
+        },
+    }
+}
+
+/// The "not a number" class: the program stops at the division that would make the
+/// `NaN`, and the message quotes that division.
+fn nan(class: &'static str, args: &'static str) -> Boundary {
+    Boundary {
+        class,
+        args,
+        outcome: Outcome::Refused {
+            code: UNDEFINED,
+            names: &["`0.0 / 0.0`"],
         },
     }
 }
@@ -97,7 +120,7 @@ fn boundaries(k: Kind) -> Vec<Boundary> {
                 "1.0000000000000002",
                 &["Bernoulli", "`p`"],
             ),
-            no("не число", NAN, &["Bernoulli", "`p`"]),
+            nan("не число", NAN),
             no("бесконечность", INF, &["Bernoulli", "`p`"]),
         ],
         // Weights: non-negative, finite, with a positive sum. A single zero weight
@@ -111,7 +134,7 @@ fn boundaries(k: Kind) -> Vec<Boundary> {
             no("пустая таблица", "[]", &["Categorical", "таблица"]),
             no("сумма весов ноль", "[(1, 0.0)]", &["Categorical", "вес"]),
             no("отрицательный вес", "[(1, -1.0)]", &["Categorical", "вес"]),
-            no("вес не число", "[(1, 0.0 / 0.0)]", &["Categorical", "вес"]),
+            nan("вес не число", "[(1, 0.0 / 0.0)]"),
             no(
                 "вес бесконечен",
                 "[(1, 1.0 / 0.0)]",
@@ -145,11 +168,7 @@ fn boundaries(k: Kind) -> Vec<Boundary> {
                 "10, 1.0000000000000002",
                 &["Binomial", "`p`"],
             ),
-            no(
-                "вероятность не число",
-                "10, 0.0 / 0.0",
-                &["Binomial", "`p`"],
-            ),
+            nan("вероятность не число", "10, 0.0 / 0.0"),
         ],
         // λ > 0, open at zero, and λ ≤ 10⁸.
         Kind::Poisson => vec![
@@ -159,7 +178,7 @@ fn boundaries(k: Kind) -> Vec<Boundary> {
             no("выше предела", "100000001.0", &["Poisson", "`λ`"]),
             no("ноль — граница исключена", "0.0", &["Poisson", "`λ`"]),
             no("отрицательное", "-1.0", &["Poisson", "`λ`"]),
-            no("не число", NAN, &["Poisson", "`λ`"]),
+            nan("не число", NAN),
             no("бесконечность", INF, &["Poisson", "`λ`"]),
         ],
         // σ > 0; μ any finite number, including one at the edge of f64.
@@ -169,7 +188,7 @@ fn boundaries(k: Kind) -> Vec<Boundary> {
             ok("σ почти ноль", "0.0, 1.0e-300"),
             no("σ = 0 — граница исключена", "0.0, 0.0", &["Normal", "`σ`"]),
             no("σ отрицательна", "0.0, -1.0", &["Normal", "`σ`"]),
-            no("μ не число", "0.0 / 0.0, 1.0", &["Normal", "`μ`"]),
+            nan("μ не число", "0.0 / 0.0, 1.0"),
             no(
                 "μ минус бесконечность",
                 "-1.0 / 0.0, 1.0",
@@ -184,7 +203,7 @@ fn boundaries(k: Kind) -> Vec<Boundary> {
             ok("шириной во весь f64", "-1.0e308, 1.0e308"),
             no("границы совпадают", "0.0, 0.0", &["Uniform", "граница"]),
             no("границы переставлены", "1.0, 0.0", &["Uniform", "граница"]),
-            no("нижняя не число", "0.0 / 0.0, 1.0", &["Uniform", "`a`"]),
+            nan("нижняя не число", "0.0 / 0.0, 1.0"),
             no("верхняя бесконечна", "0.0, 1.0 / 0.0", &["Uniform", "`b`"]),
         ],
         // α > 0 and β > 0, both open at zero.
@@ -196,7 +215,7 @@ fn boundaries(k: Kind) -> Vec<Boundary> {
             no("α = 0", "0.0, 1.0", &["Beta", "`α`"]),
             no("β = 0", "1.0, 0.0", &["Beta", "`β`"]),
             no("α отрицательна", "-1.0, 1.0", &["Beta", "`α`"]),
-            no("β не число", "1.0, 0.0 / 0.0", &["Beta", "`β`"]),
+            nan("β не число", "1.0, 0.0 / 0.0"),
         ],
         // k > 0 and rate > 0.
         Kind::Gamma => vec![
@@ -220,7 +239,7 @@ fn boundaries(k: Kind) -> Vec<Boundary> {
                 &["Exponential", "`rate`"],
             ),
             no("отрицательная", "-1.0", &["Exponential", "`rate`"]),
-            no("не число", NAN, &["Exponential", "`rate`"]),
+            nan("не число", NAN),
             no("бесконечность", INF, &["Exponential", "`rate`"]),
             no("минус бесконечность", NEG_INF, &["Exponential", "`rate`"]),
         ],

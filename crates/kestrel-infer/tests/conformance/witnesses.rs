@@ -18,7 +18,7 @@
 //!   ahead of it is not a witness for the right code — it is a witness for whichever
 //!   diagnostic the pipeline reports first. So the check is `codes.first()`, not
 //!   `codes.contains`; a witness whose diagnostics legitimately cascade would need a
-//!   declared list compared whole, not a relaxed `contains` — none of the 33 below
+//!   declared list compared whole, not a relaxed `contains` — none of the 34 below
 //!   needed that, checked by dumping every diagnostic of every witness once while
 //!   writing this file;
 //! - **the message names something.** Where the message quotes a culprit — a name, a
@@ -336,6 +336,9 @@ fn witnesses() -> Vec<Witness> {
             // `Importance(10)` is 10 executions, named in the message.
             &["`Importance`", "10 выполнениях"],
         ),
+        // A computation with no admissible number (stage 2 spec § 3.5): the message
+        // names the operation and the argument the program gave it.
+        w("K0514", "print(log(-1.0))\n", &["`log`", "-1.0"]),
     ]
 }
 
