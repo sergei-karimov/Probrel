@@ -6,12 +6,21 @@ use crate::error::Undefined;
 
 /// `log(Γ(x))` for `x > 0` — Lanczos approximation, g = 7, 9 coefficients.
 ///
-/// Distribution parameters are validated before a `Dist` exists, so `x` is
-/// always positive and the reflection formula is not needed.
+/// Distribution parameters are validated before a `Dist` exists, and the prelude
+/// `lgamma` answers `±0` and negative arguments itself (stage 2 spec § 4.1), so `x`
+/// is always positive and the reflection formula is not needed.
 pub fn lgamma(x: f64) -> f64 {
     debug_assert!(x > 0.0, "lgamma is only defined here for x > 0");
     if x.is_infinite() {
         return f64::INFINITY;
+    }
+    // Below ½ the series loses `x` itself: it is evaluated at `x - 1`, and `x - 1 + 1`
+    // keeps only the bits of `x` above `2^-53`, so `lgamma(1e-10)` was off in the
+    // seventh digit and anything below `1e-16` gave `inf` (`G[1] / 0`) instead of
+    // about `-ln x`. `Γ(x) = Γ(x + 1) / x` moves the argument into `[1, 1.5)`, where
+    // the series is exact enough, and `ln x` is computed from `x` without rounding.
+    if x < 0.5 {
+        return lgamma(x + 1.0) - libm::log(x);
     }
     // Γ(1) = Γ(2) = 1 exactly. The series is accurate but not exact there, and
     // these two points carry the binomial coefficients of small counts, where a
@@ -514,6 +523,33 @@ mod tests {
             );
         }
         assert_eq!(lgamma(f64::INFINITY), f64::INFINITY);
+    }
+
+    /// Below ½ the series alone lost `x` (`lgamma(1e-10)` off in the seventh digit,
+    /// `inf` below `1e-16`); `lgamma(x + 1) - ln x` keeps it. Near zero
+    /// `lgamma(x) = -ln x - γx + O(x²)`, so `-ln x` is the reference to the last bit
+    /// once `γx` is below half an ulp of it.
+    #[test]
+    fn lgamma_keeps_tiny_arguments() {
+        for x in [5e-324, f64::MIN_POSITIVE, 1e-300, 1e-20] {
+            assert_eq!(lgamma(x), -x.ln(), "lgamma({x})");
+        }
+        // Python's `math.lgamma` (the C library's): 23.025850929882736, 1.0957979948180754.
+        let reference = [
+            (1e-10, 23.025_850_929_882_736),
+            (0.3, 1.095_797_994_818_075_4),
+        ];
+        for (x, want) in reference {
+            let got = lgamma(x);
+            assert!(
+                (got - want).abs() <= 1e-14 * want,
+                "lgamma({x}) = {got}, want {want}"
+            );
+        }
+        // Continuous across the switch at ½.
+        let below = lgamma(0.5 - f64::EPSILON / 4.0);
+        let at = lgamma(0.5);
+        assert!((below - at).abs() < 1e-14, "{below} vs {at}");
     }
 
     /// The Stirling branch must join the Lanczos branch smoothly.

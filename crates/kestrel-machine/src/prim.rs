@@ -2,6 +2,7 @@
 //! number and the types of the arguments, and lowering has already chosen the
 //! `Int` or the `Float` variant, so nothing here dispatches on a type.
 
+use std::fmt;
 use std::io::Write;
 use std::rc::Rc;
 
@@ -10,6 +11,7 @@ use kestrel_syntax::Span;
 
 use crate::dist::{BuildError, Builtin, Dist};
 use crate::error::{RuntimeError, Undefined, codes};
+use crate::num;
 use crate::value::{NotNan, Value, ValueList, print_value, values_equal};
 
 type Res<'p> = Result<Value<'p>, RuntimeError>;
@@ -36,8 +38,9 @@ pub fn eval<'p>(
             format!("`{a:?} {sign} {b:?}` не определено")
         })
     };
-    // `floor`/`round` into `Int`: anything outside `[-2^63, 2^63)`, infinities
-    // included, is an `Int` overflow, never a silently different number (§ 3.1 p. 4).
+    // `floor`/`round`/`ceil`/`trunc` into `Int`: anything outside `[-2^63, 2^63)`,
+    // infinities included, is an `Int` overflow, never a silently different number
+    // (§ 3.1 p. 4).
     let to_int = |name: &str, x: f64, r: f64| -> Res<'p> {
         // `2^63` is exact in `f64`, so both bounds are; `i64::MAX as f64` rounds up to
         // `2^63` itself, which is why the upper bound is strict.
@@ -120,6 +123,15 @@ pub fn eval<'p>(
             let x = float_of(&args[0]);
             to_int("round", x, x.round())
         }
+        Ceil => {
+            let x = float_of(&args[0]);
+            to_int("ceil", x, x.ceil())
+        }
+        // Towards zero.
+        Trunc => {
+            let x = float_of(&args[0]);
+            to_int("trunc", x, x.trunc())
+        }
         IntAbs => int(int_of(&args[0]).checked_abs().ok_or_else(overflow)?),
         // `abs(-0.0) = 0.0`, `abs(-inf) = inf`.
         FloatAbs => Ok(Value::Float(
@@ -168,6 +180,142 @@ pub fn eval<'p>(
                 )
             })
         }
+        // `lo` when `x < lo`, `hi` when `x > hi`, otherwise the argument `x` itself, so
+        // `clamp(-0.0, 0.0, 1.0) = -0.0`. Bounds that cross have no answer (§ 3.5).
+        IntClamp => {
+            let (x, lo, hi) = (int_of(&args[0]), int_of(&args[1]), int_of(&args[2]));
+            if lo > hi {
+                return Err(Undefined(clamp_crossed(x, lo, hi)).at(span));
+            }
+            int(if x < lo {
+                lo
+            } else if x > hi {
+                hi
+            } else {
+                x
+            })
+        }
+        FloatClamp => {
+            let (x, lo, hi) = (float_of(&args[0]), float_of(&args[1]), float_of(&args[2]));
+            if lo > hi {
+                return Err(Undefined(clamp_crossed(x, lo, hi)).at(span));
+            }
+            Ok(if x < lo {
+                args[1].clone()
+            } else if x > hi {
+                args[2].clone()
+            } else {
+                args[0].clone()
+            })
+        }
+        // `log1p(-1.0) = -inf`; below `-1` there is no answer.
+        Log1p => {
+            let x = float_of(&args[0]);
+            defined(libm::log1p(x), &|| {
+                format!("`log1p` от числа меньше -1: {x:?}")
+            })
+        }
+        // `expm1(-inf) = -1.0`, `expm1(inf) = inf`: always a number.
+        Expm1 => Ok(Value::Float(
+            NotNan::new(libm::expm1(float_of(&args[0]))).expect("`expm1` of a number is a number"),
+        )),
+        Log2 => {
+            let x = float_of(&args[0]);
+            defined(libm::log2(x), &|| {
+                format!("`log2` от отрицательного числа: {x:?}")
+            })
+        }
+        Log10 => {
+            let x = float_of(&args[0]);
+            defined(libm::log10(x), &|| {
+                format!("`log10` от отрицательного числа: {x:?}")
+            })
+        }
+        // `exp` of a non-positive number only, so it never overflows: `1 / (1 + e^-x)`
+        // for `x ≥ 0`, `e^x / (1 + e^x)` below. `sigmoid(±inf)` is `1.0`/`0.0`.
+        Sigmoid => {
+            let x = float_of(&args[0]);
+            let y = if x >= 0.0 {
+                1.0 / (1.0 + libm::exp(-x))
+            } else {
+                let e = libm::exp(x);
+                e / (1.0 + e)
+            };
+            Ok(Value::Float(
+                NotNan::new(y).expect("`sigmoid` of a number is a number"),
+            ))
+        }
+        // `log(p) - log1p(-p)`: `logit(0) = -inf`, `logit(1) = inf`; outside `[0, 1]`
+        // one of the two logarithms has no answer.
+        Logit => {
+            let p = float_of(&args[0]);
+            defined(libm::log(p) - libm::log1p(-p), &|| {
+                format!("`logit` от числа вне [0, 1]: {p:?}")
+            })
+        }
+        // `m + log(Σ exp(xᵢ - m))`, summed left to right; `-inf` for an empty list or
+        // when every term is `-inf`, `inf` when one is `inf` (§ 4.1). Without `NaN`
+        // among the terms it is always a number.
+        Logsumexp => {
+            let xs: Vec<f64> = list_of(&args[0]).iter().map(float_of).collect();
+            Ok(Value::Float(
+                NotNan::new(num::logsumexp(&xs)).expect("`logsumexp` of numbers is a number"),
+            ))
+        }
+        // The Lanczos `lgamma` the distributions use (§ 4.1): `±0` is a pole, so
+        // `inf`; a negative argument is outside what it covers.
+        Lgamma => {
+            let x = float_of(&args[0]);
+            let y = if x == 0.0 {
+                f64::INFINITY
+            } else if x < 0.0 {
+                f64::NAN
+            } else {
+                num::lgamma(x)
+            };
+            defined(y, &|| format!("`lgamma` от отрицательного числа: {x:?}"))
+        }
+        // Rounded down, unlike `/`: `div_floor(-5, 2) = -3`. The same refusals as `/`.
+        DivFloor => {
+            let (a, b) = (int_of(&args[0]), int_of(&args[1]));
+            if b == 0 {
+                return Err(err(
+                    &format!("`div_floor({a}, 0)`: деление на ноль"),
+                    codes::ARITHMETIC,
+                ));
+            }
+            let q = a.checked_div(b).ok_or_else(|| {
+                err(
+                    &format!("переполнение Int: `div_floor({a}, {b})`"),
+                    codes::ARITHMETIC,
+                )
+            })?;
+            // A remainder whose sign differs from the divisor's means `q` was
+            // rounded up towards zero.
+            int(if a % b != 0 && (a < 0) != (b < 0) {
+                q - 1
+            } else {
+                q
+            })
+        }
+        // The sign of the divisor: `mod_floor(-5, 3) = 1`, `mod_floor(5, -3) = -1`.
+        // `mod_floor(i64::MIN, -1) = 0` — the remainder exists even though the
+        // quotient overflows, so it is computed without the quotient.
+        ModFloor => {
+            let (a, b) = (int_of(&args[0]), int_of(&args[1]));
+            if b == 0 {
+                return Err(err(
+                    &format!("`mod_floor({a}, 0)`: остаток от деления на ноль"),
+                    codes::ARITHMETIC,
+                ));
+            }
+            let r = a.wrapping_rem(b);
+            int(if r != 0 && (r < 0) != (b < 0) {
+                r + b
+            } else {
+                r
+            })
+        }
 
         // --- lists ---------------------------------------------------------
         Len => int(list_of(&args[0]).len() as i64),
@@ -192,6 +340,22 @@ pub fn eval<'p>(
                 .fold(0.0, |acc, x| acc + x),
             &|| "`sum` не определена: в списке есть и `inf`, и `-inf`".to_string(),
         ),
+        // Ascending and stable: equal elements — the two zeros among them (§ 3.4) —
+        // keep their order and their signs. `sort_by` is an iterative merge sort,
+        // so a long list cannot overflow the stack.
+        IntSort => {
+            let mut items: Vec<Value> = list_of(&args[0]).iter().cloned().collect();
+            items.sort_by_key(int_of);
+            Ok(Value::List(items.into_iter().collect()))
+        }
+        FloatSort => {
+            let mut items: Vec<Value> = list_of(&args[0]).iter().cloned().collect();
+            items.sort_by_key(|v| match v {
+                Value::Float(x) => *x,
+                _ => unreachable!("the type checker guarantees a Float"),
+            });
+            Ok(Value::List(items.into_iter().collect()))
+        }
         Zip => {
             let items: Vec<Value> = list_of(&args[0])
                 .iter()
@@ -529,6 +693,11 @@ fn statistic<'p>(d: &Dist<'p>, query: &str, x: f64, program: &Program, span: Spa
     d.defined(query, x, program)
         .map(Value::Float)
         .map_err(|e: Undefined| e.at(span))
+}
+
+/// The K0514 message of `clamp` whose bounds cross.
+fn clamp_crossed(x: impl fmt::Debug, lo: impl fmt::Debug, hi: impl fmt::Debug) -> String {
+    format!("`clamp({x:?}, {lo:?}, {hi:?})` не определено: нижняя граница больше верхней")
 }
 
 /// `-x`: negation never makes a `NaN` out of a number.
