@@ -224,17 +224,22 @@ fn log_acceptance(
     )
 }
 
+/// A chain state as a number, when it is one: `Int`, `Float` and `Bool` (as 0 or 1).
+fn as_number(v: &Value<'_>) -> Option<f64> {
+    match v {
+        Value::Int(k) => Some(*k as f64),
+        Value::Float(x) => Some(x.get()),
+        Value::Bool(b) => Some(f64::from(*b)),
+        _ => None,
+    }
+}
+
 /// The smallest or largest number a chain holds (`pick` is `f64::min` or
 /// `f64::max`), for the K0514 message of an undefined ESS.
 fn extreme(points: &[(Value<'_>, f64)], pick: fn(f64, f64) -> f64) -> String {
     points
         .iter()
-        .filter_map(|(v, _)| match v {
-            Value::Int(k) => Some(*k as f64),
-            Value::Float(x) => Some(x.get()),
-            Value::Bool(b) => Some(f64::from(*b)),
-            _ => None,
-        })
+        .filter_map(|(v, _)| as_number(v))
         .reduce(pick)
         .map_or_else(|| "—".to_string(), |x| format!("{x:?}"))
 }
@@ -251,15 +256,7 @@ fn chain_ess_of(points: &[(Value<'_>, f64)]) -> f64 {
     if n == 0 {
         return 0.0;
     }
-    let numeric: Option<Vec<f64>> = points
-        .iter()
-        .map(|(v, _)| match v {
-            Value::Int(k) => Some(*k as f64),
-            Value::Float(x) => Some(x.get()),
-            Value::Bool(b) => Some(f64::from(*b)),
-            _ => None,
-        })
-        .collect();
+    let numeric: Option<Vec<f64>> = points.iter().map(|(v, _)| as_number(v)).collect();
     if let Some(series) = numeric {
         return chain_ess(&series);
     }
