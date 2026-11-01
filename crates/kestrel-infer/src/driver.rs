@@ -228,17 +228,18 @@ impl<'p> Driver<'p, '_, '_> {
                     // answer as though the observation were not there.
                     let span = k.span();
                     d.observable(&value).map_err(|f| f.at(span))?;
-                    // `Forward` ignores observations, so it does not pay for a
-                    // density it will never look at — nor fail on one with no value —
-                    // but it does pay for the check above, which costs a walk of one
-                    // value.
+                    // A density with no value is K0514 here, at the `observe` — not a
+                    // weight that would later read as zero likelihood (§ 3.3). Every
+                    // strategy computes it, `Forward` included: whether a model is
+                    // numerically valid must not depend on the strategy. A density
+                    // draws no random numbers, so `Forward`'s stream is unchanged.
+                    let log_p = d.log_prob(&value).map_err(|e| e.at(span))?;
+                    // `Forward` ignores observations: it checked the density above
+                    // and discards it.
                     if !run_as.barrier && !run_as.weighted {
                         machine = k.resume(Value::Unit);
                         continue;
                     }
-                    // A density with no value is K0514 here, at the `observe` — not a
-                    // weight that would later read as zero likelihood (§ 3.3).
-                    let log_p = d.log_prob(&value).map_err(|e| e.at(span))?;
                     if run_as.barrier {
                         return Ok(Halt::Barrier {
                             log_alpha: log_p,

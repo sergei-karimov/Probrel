@@ -1096,24 +1096,27 @@ fn internal_numbers_are_undefined_where_they_arise() {
              print(infer({strategy}, m()).mean)\n"
         )
     };
+    // `Forward` ignores the weight of an observation but not its density: a model
+    // whose observation has no density is invalid under every strategy alike.
+    const STRATEGIES: [&str; 5] = [
+        "Forward(1)",
+        "Importance(1)",
+        "Enumerate",
+        "SMC(3)",
+        "MH(3, 0)",
+    ];
     let beta = "`log_prob` от `Beta(1.7976931348623157e308, 1.7976931348623157e308)` в 0.5";
-    let mut cases: Vec<(String, String, Expect)> =
-        ["Importance(1)", "Enumerate", "SMC(3)", "MH(3, 0)"]
-            .iter()
-            .map(|s| {
-                (
-                    format!("observe на Beta(MAX, MAX) под {s}"),
-                    observed(s),
-                    Fails(UNDEFINED, beta),
-                )
-            })
-            .collect();
+    let mut cases: Vec<(String, String, Expect)> = STRATEGIES
+        .iter()
+        .map(|s| {
+            (
+                format!("observe на Beta(MAX, MAX) под {s}"),
+                observed(s),
+                Fails(UNDEFINED, beta),
+            )
+        })
+        .collect();
     cases.extend([
-        (
-            "Forward не считает плотность наблюдения и не падает на ней".to_string(),
-            observed("Forward(1)"),
-            Prints("1.0"),
-        ),
         (
             "ESS цепочки MH над константой inf".to_string(),
             "model m() -> Float {\n    1.0 / 0.0\n}\nprint(infer(MH(20, 0), m()).ess)\n"
@@ -1142,6 +1145,14 @@ fn internal_numbers_are_undefined_where_they_arise() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    // The complete text of the density diagnostic, under every strategy.
+    for s in STRATEGIES {
+        assert_eq!(
+            crate::support::run(&observed(s)),
+            Err((UNDEFINED, format!("{beta} не определено"))),
+            "полное сообщение плотности под {s}"
+        );
+    }
     // The complete text of the ESS diagnostic: operation and arguments.
     for (src, extremes) in [
         (

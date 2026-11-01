@@ -422,6 +422,18 @@ let d = infer(Forward(50), m())
 print(d.mean)
 ");
     close(numbers(&forward)[0], 2.5, 0.6, "the prior mean of 1..4");
+    // The same for an `observe` that can never hold: `Forward` computes its density
+    // (an undefined one is K0514 under every strategy) and then discards it.
+    let observed = out("\
+model m() -> Int {
+    let k = sample(UniformInt(1, 4))
+    observe(UniformInt(1, 4), 10)
+    k
+}
+let d = infer(Forward(50), m())
+print(d.mean)
+");
+    close(numbers(&observed)[0], 2.5, 0.6, "the prior mean of 1..4");
 }
 
 /// `Value::contains_float` walks into tuples, constructors and lists — this is the

@@ -393,23 +393,24 @@ fn below(rng: &mut dyn Rng, n: u64) -> u64 {
 /// How many rounds a rejection sampler may reject before the machine gives up on
 /// itself. Every sampler bounded by it accepts with probability above `π/4` per round,
 /// so a thousand rejections in a row has probability below `0.22¹⁰⁰⁰ ≈ 10⁻⁶⁶⁰`: reaching
-/// the bound means the sampler is broken, not unlucky, and it panics instead of
-/// spinning forever.
+/// the bound means the sampler gives no number at these parameters, not that it was
+/// unlucky. It returns `None` instead of spinning forever, and [`Builtin::sample`]
+/// turns that into K0514 naming the distribution (stage 2 spec § 3.1 p. 6).
 const MAX_REJECTIONS: usize = 1000;
 
 /// Standard normal by the polar Box–Muller method: no tables, and only
 /// `next_u64` consumed. The point is taken strictly inside the unit circle and away
 /// from its centre, where `ln s / s` has no value.
-fn std_normal(rng: &mut dyn Rng) -> f64 {
+fn std_normal(rng: &mut dyn Rng) -> Option<f64> {
     for _ in 0..MAX_REJECTIONS {
         let u = 2.0 * unit(rng) - 1.0;
         let v = 2.0 * unit(rng) - 1.0;
         let s = u * u + v * v;
         if s > 0.0 && s < 1.0 {
-            return u * (-2.0 * libm::log(s) / s).sqrt();
+            return Some(u * (-2.0 * libm::log(s) / s).sqrt());
         }
     }
-    unreachable!("the polar method rejected {MAX_REJECTIONS} points in a row")
+    None
 }
 /// Whether `count_quantile` answers `q` by the log-space walk: strictly below
 /// `10⁻¹²`, the crossover its comment measures. At `10⁻¹²` itself both walks return the
@@ -834,16 +835,17 @@ fn sample_outward(
     }
 }
 
-/// `Gamma(shape, 1)` by Marsaglia–Tsang, with the boost for `shape < 1`.
-fn std_gamma(rng: &mut dyn Rng, shape: f64) -> f64 {
+/// `Gamma(shape, 1)` by Marsaglia–Tsang, with the boost for `shape < 1`; `None` when
+/// it, or the normal inside it, exhausts `MAX_REJECTIONS`.
+fn std_gamma(rng: &mut dyn Rng, shape: f64) -> Option<f64> {
     if shape < 1.0 {
-        let g = std_gamma(rng, shape + 1.0);
-        return g * libm::pow(unit_open(rng), 1.0 / shape);
+        let g = std_gamma(rng, shape + 1.0)?;
+        return Some(g * libm::pow(unit_open(rng), 1.0 / shape));
     }
     let d = shape - 1.0 / 3.0;
     let c = 1.0 / (9.0 * d).sqrt();
     for _ in 0..MAX_REJECTIONS {
-        let x = std_normal(rng);
+        let x = std_normal(rng)?;
         let v = 1.0 + c * x;
         if v <= 0.0 {
             continue;
@@ -851,10 +853,10 @@ fn std_gamma(rng: &mut dyn Rng, shape: f64) -> f64 {
         let v = v * v * v;
         let u = unit_open(rng);
         if marsaglia_tsang_accepts(u, x, d, v) {
-            return d * v;
+            return Some(d * v);
         }
     }
-    unreachable!("Marsaglia–Tsang rejected {MAX_REJECTIONS} candidates in a row")
+    None
 }
 
 /// The acceptance test of Marsaglia–Tsang, `ln u < x²/2 + d − d·v + d·ln v`: strict,
@@ -1077,17 +1079,23 @@ impl<'p> Builtin<'p> {
                     Value::Int(envelope.sample(rng, pmf))
                 }
             }
-            Builtin::Normal(mu, sigma) => self.drawn(mu + sigma * std_normal(rng))?,
+            Builtin::Normal(mu, sigma) => {
+                let x = std_normal(rng).ok_or_else(|| self.exhausted())?;
+                self.drawn(mu + sigma * x)?
+            }
             // Interpolated rather than `a + (b - a) * u`: the width of a valid
             // range such as (-1.7e308, 1.7e308) overflows, while this form does
             // not.
             Builtin::Uniform(a, b) => self.drawn(lerp(*a, *b, unit(rng)))?,
             Builtin::Beta(alpha, beta) => {
-                let x = std_gamma(rng, *alpha);
-                let y = std_gamma(rng, *beta);
+                let x = std_gamma(rng, *alpha).ok_or_else(|| self.exhausted())?;
+                let y = std_gamma(rng, *beta).ok_or_else(|| self.exhausted())?;
                 self.drawn(x / (x + y))?
             }
-            Builtin::Gamma(shape, rate) => self.drawn(std_gamma(rng, *shape) / rate)?,
+            Builtin::Gamma(shape, rate) => {
+                let g = std_gamma(rng, *shape).ok_or_else(|| self.exhausted())?;
+                self.drawn(g / rate)?
+            }
             Builtin::Exponential(rate) => self.drawn(-libm::log(unit_open(rng)) / rate)?,
         })
     }
@@ -1100,6 +1108,16 @@ impl<'p> Builtin<'p> {
                 self.signature()
             )
         })
+    }
+
+    /// K0514 for a rejection sampler that exhausted `MAX_REJECTIONS`, naming the
+    /// distribution and its parameters.
+    fn exhausted(&self) -> Undefined {
+        Undefined(format!(
+            "`{}`: сэмплирование не дало числа — алгоритм отверг {MAX_REJECTIONS} \
+             кандидатов подряд",
+            self.signature()
+        ))
     }
 
     /// The distribution as a program writes it, for a message. A `Categorical` needs
@@ -3900,9 +3918,82 @@ mod tests {
         // (0.5, 0.5) is the centre, s = 0; (0.0, 0.5) is (-1, 0), s = 1.
         for first in [[0.5, 0.5], [0.0, 0.5]] {
             let mut rng = Script::of(&[first[0], first[1], 0.75, 0.5]);
-            assert_eq!(std_normal(&mut rng).to_bits(), want.to_bits(), "{first:?}");
+            assert_eq!(
+                std_normal(&mut rng).map(f64::to_bits),
+                Some(want.to_bits()),
+                "{first:?}"
+            );
             assert!(rng.0.is_empty(), "both pairs are drawn");
         }
+    }
+
+    /// A rejection sampler that exhausts its bound gives no number: K0514 naming the
+    /// distribution and its parameters, never a panic (stage 2 spec § 3.1 p. 6). One
+    /// round fewer and the same script still yields a draw, so the bound is exactly
+    /// `MAX_REJECTIONS` rounds.
+    #[test]
+    fn an_exhausted_rejection_sampler_is_refused_by_name() {
+        let refused = |sig: &str| {
+            Err(Undefined(format!(
+                "`{sig}`: сэмплирование не дало числа — алгоритм отверг \
+                 {MAX_REJECTIONS} кандидатов подряд"
+            )))
+        };
+        // The draw as its bits, so a refusal and a number compare in one assertion.
+        let drawn = |r: Result<Value<'_>, Undefined>| {
+            r.map(|v| match v {
+                Value::Float(x) => x.get().to_bits(),
+                _ => panic!("a Float was expected"),
+            })
+        };
+        let script = |rounds: &[(usize, &[f64])]| {
+            let units: Vec<f64> = rounds
+                .iter()
+                .flat_map(|(n, round)| round.repeat(*n))
+                .collect();
+            Script::of(&units)
+        };
+        // The polar method: (0.5, 0.5) is the centre of the circle, rejected every
+        // round; (0.75, 0.5) is accepted.
+        let centre: &[f64] = &[0.5, 0.5];
+        let normal = Builtin::normal(0.0, 1.0).unwrap();
+        let mut rng = script(&[(MAX_REJECTIONS, centre)]);
+        assert_eq!(drawn(normal.sample(&mut rng)), refused("Normal(0.0, 1.0)"));
+        assert!(rng.0.is_empty(), "every round is drawn");
+        let mut rng = script(&[(MAX_REJECTIONS - 1, centre), (1, &[0.75, 0.5])]);
+        let want = 0.5 * (-2.0 * libm::log(0.25) / 0.25).sqrt();
+        assert_eq!(drawn(normal.sample(&mut rng)), Ok(want.to_bits()));
+        assert!(rng.0.is_empty(), "the last round accepts");
+
+        // Marsaglia–Tsang: the polar point (-0.0001, 0) gives x ≈ -6.07, so
+        // `1 + c·x = 1 + x/√(9d)` is negative at every shape below 4.4 and the
+        // candidate is rejected; the point
+        // (0, 0.5) gives x = 0, v = 1, which `u = ½` accepts with the draw `d`.
+        let negative: &[f64] = &[0.49995, 0.5];
+        let gamma = Builtin::gamma(1.0, 1.0).unwrap();
+        let mut rng = script(&[(MAX_REJECTIONS, negative)]);
+        assert_eq!(drawn(gamma.sample(&mut rng)), refused("Gamma(1.0, 1.0)"));
+        assert!(rng.0.is_empty(), "every candidate is drawn");
+        let mut rng = script(&[(MAX_REJECTIONS - 1, negative), (1, &[0.5, 0.75, 0.5])]);
+        assert_eq!(
+            drawn(gamma.sample(&mut rng)),
+            Ok((1.0 - 1.0 / 3.0_f64).to_bits())
+        );
+        assert!(rng.0.is_empty(), "the last candidate is accepted");
+        // The normal inside Marsaglia–Tsang is refused the same way.
+        let mut rng = script(&[(MAX_REJECTIONS, centre)]);
+        assert_eq!(drawn(gamma.sample(&mut rng)), refused("Gamma(1.0, 1.0)"));
+        // The boost for `shape < 1` draws `Gamma(shape + 1)` first.
+        let small = Builtin::gamma(0.5, 2.0).unwrap();
+        let mut rng = script(&[(MAX_REJECTIONS, negative)]);
+        assert_eq!(drawn(small.sample(&mut rng)), refused("Gamma(0.5, 2.0)"));
+        // `Beta` draws two gammas, and either may be the one refused.
+        let beta = Builtin::beta(2.0, 3.0).unwrap();
+        let mut rng = script(&[(MAX_REJECTIONS, negative)]);
+        assert_eq!(drawn(beta.sample(&mut rng)), refused("Beta(2.0, 3.0)"));
+        let mut rng = script(&[(1, &[0.5, 0.75, 0.5]), (MAX_REJECTIONS, negative)]);
+        assert_eq!(drawn(beta.sample(&mut rng)), refused("Beta(2.0, 3.0)"));
+        assert!(rng.0.is_empty(), "the second gamma is drawn to exhaustion");
     }
 
     /// Marsaglia–Tsang accepts strictly below its bound: at `x = 0`, `v = 1` the bound
