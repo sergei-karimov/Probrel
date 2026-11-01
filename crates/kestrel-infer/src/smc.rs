@@ -9,7 +9,8 @@
 
 use std::rc::Rc;
 
-use kestrel_machine::num::logsumexp;
+use kestrel_machine::error::Undefined;
+use kestrel_machine::num::{add_log_weights, defined, logsumexp};
 use kestrel_machine::value::ModelValue;
 use kestrel_machine::{Dist, Machine, RuntimeError, Value, codes};
 use kestrel_syntax::Span;
@@ -93,8 +94,7 @@ impl<'p> Driver<'p, '_, '_> {
                 }
             }
 
-            let combined: Vec<f64> = log_w.iter().zip(&log_alpha).map(|(w, a)| w + a).collect();
-            let total = logsumexp(&combined);
+            let total = reweigh(&mut log_w, &log_alpha).map_err(|e| e.at(span))?;
             if total == f64::NEG_INFINITY {
                 return Err(RuntimeError::new(
                     codes::ZERO_LIKELIHOOD,
@@ -109,10 +109,7 @@ impl<'p> Driver<'p, '_, '_> {
             // are normalized — which is why resampling below leaves it alone: the
             // contribution is already counted, and a running product of normalized
             // weights would count the old likelihoods again.
-            log_z += total;
-            for (w, c) in log_w.iter_mut().zip(&combined) {
-                *w = c - total;
-            }
+            log_z = add_log_weights(log_z, total, "evidence `SMC`").map_err(|e| e.at(span))?;
 
             // Systematic resampling, once the weights have collapsed onto too few
             // particles. One uniform for the whole operation, not `n`: cheaper, and
@@ -132,8 +129,37 @@ impl<'p> Driver<'p, '_, '_> {
             .collect();
         Dist::empirical(points, Some(log_z))
             .map(Rc::new)
-            .map_err(|message| RuntimeError::new(codes::NOT_COMPARABLE, message, span))
+            .map_err(|fault| fault.at(span))
     }
+}
+
+/// One step of the weights: each particle's barrier weight `log_alpha` joins its
+/// normalized `log_w`, and the results are normalized again in place. Returns the
+/// step's total — its contribution to the evidence — which is `-inf` when every
+/// particle was rejected; the caller reports that as K0512, before anything reads
+/// the weights this leaves behind.
+///
+/// K0514 where a weight stops being a number: `-inf + inf` when a rejected particle
+/// meets a barrier of `inf`, `inf - inf` when the total is `inf`. Resampling and the
+/// evidence read only what passed here, so a `NaN` can reach neither (stage 2 spec
+/// § 3.3). No distribution is known to return a density of `inf`, so programs do not
+/// get here; the tests below do.
+fn reweigh(log_w: &mut [f64], log_alpha: &[f64]) -> Result<f64, Undefined> {
+    let combined = log_w
+        .iter()
+        .zip(log_alpha)
+        .map(|(w, a)| add_log_weights(*w, *a, "вес частицы `SMC`"))
+        .collect::<Result<Vec<f64>, Undefined>>()?;
+    let total = logsumexp(&combined);
+    if total == f64::NEG_INFINITY {
+        return Ok(total);
+    }
+    for (w, c) in log_w.iter_mut().zip(&combined) {
+        *w = defined(c - total, || {
+            format!("нормировка веса частицы `SMC` не определена: `{c:?} - {total:?}`")
+        })?;
+    }
+    Ok(total)
 }
 
 /// Systematic resampling: one uniform offset, then `n` equally spaced points
@@ -215,6 +241,44 @@ fn unit(rng: &mut ChaCha20Rng) -> f64 {
 #[allow(clippy::disallowed_methods)]
 mod tests {
     use super::*;
+
+    /// One step of the weights: barrier weights join the normalized ones, which are
+    /// normalized again, and the total is the step's evidence. A weight that stops
+    /// being a number is K0514 at the step — resampling never sees it (stage 2 spec
+    /// § 3.3). Programs cannot reach the refusals: they need a density of `inf`.
+    #[test]
+    fn reweighing_normalizes_and_refuses_an_undefined_weight() {
+        let half = -2.0_f64.ln();
+        let mut log_w = vec![half, half];
+        let total = reweigh(&mut log_w, &[0.0, f64::NEG_INFINITY]).unwrap();
+        assert!((total - half).abs() < 1e-15, "total {total}");
+        assert_eq!(log_w[0], 0.0);
+        assert_eq!(log_w[1], f64::NEG_INFINITY);
+
+        // Everything rejected: the total says so and the caller reports K0512.
+        let mut log_w = vec![half, half];
+        let all = [f64::NEG_INFINITY, f64::NEG_INFINITY];
+        assert_eq!(reweigh(&mut log_w, &all), Ok(f64::NEG_INFINITY));
+
+        // A rejected particle meets a barrier of `inf`.
+        let mut log_w = vec![f64::NEG_INFINITY, 0.0];
+        assert_eq!(
+            reweigh(&mut log_w, &[f64::INFINITY, 0.0]),
+            Err(Undefined(
+                "вес частицы `SMC`: `-inf + inf` не определено".to_string()
+            ))
+        );
+
+        // A barrier of `inf` makes the total `inf`, and that particle's share is
+        // `inf - inf`.
+        let mut log_w = vec![half, half];
+        assert_eq!(
+            reweigh(&mut log_w, &[f64::INFINITY, 0.0]),
+            Err(Undefined(
+                "нормировка веса частицы `SMC` не определена: `inf - inf`".to_string()
+            ))
+        );
+    }
 
     /// The resampling decision, over every particle count from one to eight and three
     /// shapes of weight: equal, collapsed onto one particle, and split evenly between

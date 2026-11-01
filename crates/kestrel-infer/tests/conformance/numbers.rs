@@ -294,6 +294,25 @@ const CELLS: &[Cell] = &[
         "Categorical([(inf, 0.5), (-inf, 0.5)])",
         Prints("Categorical([(-inf, 0.5), (inf, 0.5)])"),
     ),
+    // --- плотность при крайних параметрах: § 3.3 --------------------------------------
+    c(
+        "log_prob",
+        "Beta(MAX, MAX) — inf - inf в формуле",
+        "Beta(1.7976931348623157e308, 1.7976931348623157e308).log_prob(0.5)",
+        Fails(
+            UNDEFINED,
+            "`log_prob` от `Beta(1.7976931348623157e308, 1.7976931348623157e308)` в 0.5",
+        ),
+    ),
+    c(
+        "prob",
+        "Gamma(MAX, MAX) — inf - inf в формуле",
+        "Gamma(1.7976931348623157e308, 1.7976931348623157e308).prob(1.0)",
+        Fails(
+            UNDEFINED,
+            "`Gamma(1.7976931348623157e308, 1.7976931348623157e308)` в 1.0",
+        ),
+    ),
     c(
         "table",
         "-0.0 и 0.0 — одна строка 0.0",
@@ -452,6 +471,68 @@ fn samplers_summaries_and_inference_tables_have_no_nan() {
         }
         if let Ok(text) = &got {
             assert!(!text.contains("NaN"), "{class}: напечатано {text:?}");
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Внутренние числа машины и стратегий (§ 3.3): `NaN`, возникший не в значении
+/// программы, — `K0514` там, где он возник, а не другой диагноз. `observe` на
+/// `Beta(MAX, MAX)` раньше давал вес `NaN`, который `logsumexp` читал как `-inf`, и
+/// `Importance(1)` отвечал «нулевое правдоподобие» (`K0512`); `ESS` цепочки `MH` над
+/// `inf` был `NaN`.
+///
+/// Нормировка весов, `log Z`, вероятность принятия `MH` и перевыборка `SMC` из программы
+/// `NaN` не получают: веса складываются из плотностей, а плотности `inf` ни одно
+/// распределение не возвращает. Их охраны проверены тестами уровня Rust в `num.rs`,
+/// `dist.rs`, `mh.rs` и `smc.rs` (§ 3.6).
+#[test]
+fn internal_numbers_are_undefined_where_they_arise() {
+    let observed = |strategy: &str| {
+        format!(
+            "model m() -> Float {{\n    \
+             observe(Beta(1.7976931348623157e308, 1.7976931348623157e308), 0.5)\n    \
+             1.0\n}}\n\
+             print(infer({strategy}, m()).mean)\n"
+        )
+    };
+    let beta = "`log_prob` от `Beta(1.7976931348623157e308, 1.7976931348623157e308)` в 0.5";
+    let mut cases: Vec<(String, String, Expect)> =
+        ["Importance(1)", "Enumerate", "SMC(3)", "MH(3, 0)"]
+            .iter()
+            .map(|s| {
+                (
+                    format!("observe на Beta(MAX, MAX) под {s}"),
+                    observed(s),
+                    Fails(UNDEFINED, beta),
+                )
+            })
+            .collect();
+    cases.extend([
+        (
+            "Forward не считает плотность наблюдения и не падает на ней".to_string(),
+            observed("Forward(1)"),
+            Prints("1.0"),
+        ),
+        (
+            "ESS цепочки MH над константой inf".to_string(),
+            "model m() -> Float {\n    1.0 / 0.0\n}\nprint(infer(MH(20, 0), m()).ess)\n"
+                .to_string(),
+            Fails(UNDEFINED, "ESS цепочки `MH` не определено"),
+        ),
+        (
+            "ESS цепочки MH, где inf встречается не всегда".to_string(),
+            "model m() -> Float {\n    if sample(Bernoulli(0.5)) { 1.0 / 0.0 } else { 1.0 }\n}\n\
+             print(infer(MH(50, 0), m()).ess)\n"
+                .to_string(),
+            Fails(UNDEFINED, "ESS цепочки `MH` не определено"),
+        ),
+    ]);
+    let mut wrong = Vec::new();
+    for (class, src, expect) in &cases {
+        let got = crate::support::run(src);
+        if let Some(what) = judge(expect, &got) {
+            wrong.push(format!("{class}: {what}"));
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));

@@ -414,7 +414,7 @@ fn the_quantile_of_the_middle_of_a_step_is_that_step() {
             } else {
                 Value::Int(k)
             };
-            cumulative += dist.log_prob(&point).exp();
+            cumulative += dist.log_prob(&point).unwrap().exp();
             // Ступень нулевой ширины (вероятность ноль) серединой не проверяется: у неё
             // нет середины, и обобщённая обратная её пропускает.
             if cumulative - previous <= 0.0 {

@@ -2,6 +2,8 @@
 //! implemented from series and iterations rather than from tables of magic
 //! constants, so every value can be checked against an independent reference.
 
+use crate::error::Undefined;
+
 /// `log(Γ(x))` for `x > 0` — Lanczos approximation, g = 7, 9 coefficients.
 ///
 /// Distribution parameters are validated before a `Dist` exists, so `x` is
@@ -56,9 +58,33 @@ fn stirling_lgamma(x: f64) -> f64 {
         + inv / 12.0 * (1.0 - inv2 / 30.0 + inv2 * inv2 / 105.0)
 }
 
+/// `x`, or K0514 with the message `what` builds when `x` is `NaN` — the guard the
+/// machine and the strategies put where an internal number could stop being one
+/// (stage 2 spec § 3.3). `what` names the operation, and runs only on refusal.
+pub fn defined(x: f64, what: impl FnOnce() -> String) -> Result<f64, Undefined> {
+    if x.is_nan() {
+        Err(Undefined(what()))
+    } else {
+        Ok(x)
+    }
+}
+
+/// `a + b` of two log weights, or K0514 naming `what` when the sum has no value:
+/// `inf + -inf`, a certainty met by an impossibility.
+pub fn add_log_weights(a: f64, b: f64, what: &str) -> Result<f64, Undefined> {
+    defined(a + b, || format!("{what}: `{a:?} + {b:?}` не определено"))
+}
+
 /// `log(Σ exp(xs))`, computed by subtracting the maximum. `-inf` entries do not
 /// contribute; an all-`-inf` slice gives `-inf`.
+///
+/// A `NaN` entry gives `NaN`: an undefined term makes the sum undefined, and the
+/// caller's guard reports it. `f64::max` skips a `NaN`, so without the check a lone
+/// `NaN` would come out as `-inf` — "every weight is zero", the wrong diagnosis.
 pub fn logsumexp(xs: &[f64]) -> f64 {
+    if xs.iter().any(|x| x.is_nan()) {
+        return f64::NAN;
+    }
     let max = xs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     if max == f64::NEG_INFINITY {
         return f64::NEG_INFINITY;
@@ -518,6 +544,47 @@ mod tests {
         // The mean of nothing is undefined, and says so instead of returning a
         // number that would pass for evidence.
         assert!(logmeanexp(&[]).is_nan());
+    }
+
+    /// An undefined weight makes the sum undefined. Each position matters: `f64::max`
+    /// skips a `NaN`, so a lone one used to give `-inf`, and one beside `inf` used to
+    /// give `inf`.
+    #[test]
+    fn logsumexp_propagates_nan() {
+        assert!(logsumexp(&[f64::NAN]).is_nan());
+        assert!(logsumexp(&[0.0, f64::NAN]).is_nan());
+        assert!(logsumexp(&[f64::NAN, f64::INFINITY]).is_nan());
+        assert!(logsumexp(&[f64::NEG_INFINITY, f64::NAN]).is_nan());
+        assert!(logmeanexp(&[f64::NAN, 0.0]).is_nan());
+    }
+
+    #[test]
+    fn defined_refuses_only_nan() {
+        assert_eq!(defined(1.5, || unreachable!()), Ok(1.5));
+        assert_eq!(defined(f64::INFINITY, || unreachable!()), Ok(f64::INFINITY));
+        assert_eq!(
+            defined(f64::NAN, || "операция".to_string()),
+            Err(Undefined("операция".to_string()))
+        );
+    }
+
+    #[test]
+    fn adding_log_weights_refuses_only_inf_plus_neg_inf() {
+        assert_eq!(add_log_weights(-1.0, -2.5, "вес"), Ok(-3.5));
+        assert_eq!(
+            add_log_weights(f64::NEG_INFINITY, -1.0, "вес"),
+            Ok(f64::NEG_INFINITY)
+        );
+        assert_eq!(
+            add_log_weights(f64::INFINITY, 1.0, "вес"),
+            Ok(f64::INFINITY)
+        );
+        assert_eq!(
+            add_log_weights(f64::INFINITY, f64::NEG_INFINITY, "сложение весов"),
+            Err(Undefined(
+                "сложение весов: `inf + -inf` не определено".to_string()
+            ))
+        );
     }
 
     #[test]

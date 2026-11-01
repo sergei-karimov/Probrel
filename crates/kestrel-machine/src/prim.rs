@@ -352,13 +352,17 @@ pub fn eval<'p>(
         Exponential => dist(Builtin::exponential(float_of(&args[0])), span),
 
         // --- queries ---------------------------------------------------------
+        // A density with no value is K0514 naming the distribution and the point
+        // (stage 2 spec § 3.3).
         Prob => {
             let d = dist_of(&args[0]);
-            statistic(d, "prob", libm::exp(d.log_prob(&args[1])), program, span)
+            let log_p = d.log_prob(&args[1]).map_err(|e| e.at(span))?;
+            statistic(d, "prob", libm::exp(log_p), program, span)
         }
         LogProb => {
             let d = dist_of(&args[0]);
-            statistic(d, "log_prob", d.log_prob(&args[1]), program, span)
+            let log_p = d.log_prob(&args[1]).map_err(|e| e.at(span))?;
+            statistic(d, "log_prob", log_p, program, span)
         }
         Mean => {
             let d = dist_of(&args[0]);

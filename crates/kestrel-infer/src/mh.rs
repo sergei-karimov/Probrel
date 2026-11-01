@@ -10,7 +10,8 @@
 
 use std::rc::Rc;
 
-use kestrel_machine::num::chain_ess;
+use kestrel_machine::error::Undefined;
+use kestrel_machine::num::{chain_ess, defined};
 use kestrel_machine::value::{ModelValue, compare_values, values_equal};
 use kestrel_machine::{Addr, Dist, RuntimeError, Value, codes};
 use kestrel_syntax::Span;
@@ -41,7 +42,9 @@ impl<'p> Driver<'p, '_, '_> {
         let (mut state, mut trace) = self.start(model, &mut rng, &seed, depth, span)?;
         let mut points: Vec<(Value<'p>, f64)> = Vec::with_capacity(n);
         for step in 0..burn + n {
-            if let Some((value, accepted)) = self.propose(model, &mut rng, &seed, depth, &trace)? {
+            if let Some((value, accepted)) =
+                self.propose(model, &mut rng, &seed, depth, &trace, span)?
+            {
                 state = value;
                 trace = accepted;
             }
@@ -51,10 +54,18 @@ impl<'p> Driver<'p, '_, '_> {
         }
         // Equal weights, and an effective sample size that says what the chain is
         // worth rather than how many points it holds (§ 4.4).
-        let ess = chain_ess_of(&points);
+        // The autocorrelation of a chain that holds an infinity is `inf - inf`: K0514
+        // here, where it arises, rather than a `NaN` kept inside the result (stage 2
+        // spec § 3.3).
+        let ess = defined(chain_ess_of(&points), || {
+            "ESS цепочки `MH` не определено: автокорреляция её значений не вычисляется \
+             (среди них бесконечность или числа на грани переполнения)"
+                .to_string()
+        })
+        .map_err(|e| e.at(span))?;
         Dist::chain(points, ess)
             .map(Rc::new)
-            .map_err(|message| RuntimeError::new(codes::NOT_COMPARABLE, message, span))
+            .map_err(|fault| fault.at(span))
     }
 
     /// The first state: run with fresh values until the weight is finite.
@@ -89,7 +100,7 @@ impl<'p> Driver<'p, '_, '_> {
             let Halt::Done { value, .. } = halt else {
                 unreachable!("no barrier was asked for")
             };
-            if trace.log_gamma() > f64::NEG_INFINITY {
+            if trace.log_gamma().map_err(|e| e.at(span))? > f64::NEG_INFINITY {
                 return Ok((value, trace));
             }
         }
@@ -111,6 +122,7 @@ impl<'p> Driver<'p, '_, '_> {
         seed: &[u8; 32],
         depth: u32,
         trace: &Trace<'p>,
+        span: Span,
     ) -> Result<Option<(Value<'p>, Trace<'p>)>, RuntimeError> {
         // A trace with no choices has nothing to resample: the chain stands still
         // on a deterministic answer, which is the right answer.
@@ -151,7 +163,8 @@ impl<'p> Driver<'p, '_, '_> {
             proposed.contains(&site),
             "the resampled address disappeared from the proposal: {site}"
         );
-        if proposed.log_gamma() == f64::NEG_INFINITY {
+        let proposed_gamma = proposed.log_gamma().map_err(|e| e.at(span))?;
+        if proposed_gamma == f64::NEG_INFINITY {
             return Ok(None);
         }
         // `fresh` are the addresses the proposal drew; `stale` are the ones the
@@ -165,10 +178,39 @@ impl<'p> Driver<'p, '_, '_> {
             .collect();
         let log_q_fwd = -libm::log(trace.len() as f64) + proposed.log_density_at(proposed.fresh());
         let log_q_rev = -libm::log(proposed.len() as f64) + trace.log_density_at(&stale);
-        let log_alpha = proposed.log_gamma() - trace.log_gamma() + log_q_rev - log_q_fwd;
+        let current_gamma = trace.log_gamma().map_err(|e| e.at(span))?;
+        let log_alpha = log_acceptance(proposed_gamma, current_gamma, log_q_rev, log_q_fwd)
+            .map_err(|e| e.at(span))?;
         let accept = log_alpha >= 0.0 || libm::log(unit(rng)) < log_alpha;
         Ok(accept.then_some((value, proposed)))
     }
+}
+
+/// The log acceptance ratio `log γ(x') − log γ(x) + log q_rev − log q_fwd`, or K0514
+/// when it has no value.
+///
+/// Every comparison with a `NaN` is false, so an undefined ratio would reject the
+/// proposal without a word, and the chain would quietly stand where the arithmetic
+/// failed (stage 2 spec § 2, § 3.3). From a program the terms are finite — the
+/// current trace has a finite weight, a proposal of weight `-inf` never gets here —
+/// so the guard answers for densities of `inf`, which no distribution is known to
+/// return; the tests below reach it directly.
+fn log_acceptance(
+    proposed_gamma: f64,
+    current_gamma: f64,
+    log_q_rev: f64,
+    log_q_fwd: f64,
+) -> Result<f64, Undefined> {
+    defined(
+        proposed_gamma - current_gamma + log_q_rev - log_q_fwd,
+        || {
+            format!(
+                "вероятность принятия `MH` не определена: \
+                 log γ' = {proposed_gamma:?}, log γ = {current_gamma:?}, \
+                 log q_rev = {log_q_rev:?}, log q_fwd = {log_q_fwd:?}"
+            )
+        },
+    )
 }
 
 /// The chain's effective sample size (§ 4.4).
@@ -263,6 +305,50 @@ mod tests {
     fn points(values: Vec<Value<'static>>) -> Vec<(Value<'static>, f64)> {
         let log_w = -(values.len() as f64).ln();
         values.into_iter().map(|v| (v, log_w)).collect()
+    }
+
+    /// The acceptance ratio is the arithmetic of § 7.1, and an undefined one is K0514
+    /// naming every term — never a `NaN` that rejects the proposal because every
+    /// comparison with it is false (stage 2 spec § 3.3). Programs cannot reach the
+    /// refusal: it needs a density of `inf`.
+    #[test]
+    fn an_undefined_acceptance_ratio_is_refused() {
+        assert_eq!(log_acceptance(-1.0, -3.0, -0.5, -2.0), Ok(3.5));
+        assert_eq!(
+            log_acceptance(f64::NEG_INFINITY, -3.0, 0.0, 0.0),
+            Ok(f64::NEG_INFINITY)
+        );
+        assert_eq!(
+            log_acceptance(f64::INFINITY, f64::INFINITY, 0.0, 0.0),
+            Err(Undefined(
+                "вероятность принятия `MH` не определена: log γ' = inf, log γ = inf, \
+                 log q_rev = 0.0, log q_fwd = 0.0"
+                    .to_string()
+            ))
+        );
+        assert!(log_acceptance(0.0, 0.0, f64::INFINITY, f64::INFINITY).is_err());
+    }
+
+    /// The weight of a trace meets its prior and its likelihood: `inf` against `-inf`
+    /// is K0514, which `MH` would otherwise take for "not finite" and skip in silence.
+    #[test]
+    fn an_undefined_trace_weight_is_refused() {
+        let mut trace = Trace::new();
+        trace.record(Addr::root(), Value::Int(1), -1.5, true);
+        trace.weigh(-2.0);
+        assert_eq!(trace.log_gamma(), Ok(-3.5));
+        trace.weigh(f64::NEG_INFINITY);
+        assert_eq!(trace.log_gamma(), Ok(f64::NEG_INFINITY));
+
+        let mut torn = Trace::new();
+        torn.record(Addr::root(), Value::Int(1), f64::INFINITY, true);
+        torn.weigh(f64::NEG_INFINITY);
+        assert_eq!(
+            torn.log_gamma(),
+            Err(Undefined(
+                "вес трассы `MH`: `inf + -inf` не определено".to_string()
+            ))
+        );
     }
 
     /// A chain of numbers is summarized by the numeric kernel, whatever kind of number

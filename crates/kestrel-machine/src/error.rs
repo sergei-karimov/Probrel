@@ -81,3 +81,34 @@ impl Undefined {
         RuntimeError::new(codes::UNDEFINED, self.0, span)
     }
 }
+
+/// A runtime error with its code but not yet its place: what a constructor of the
+/// machine refuses with when the code depends on why it refused. The caller that knows
+/// the span places it with [`Fault::at`]. Building the result of `infer` is the case
+/// that needs it: an unusable weight, values that cannot be compared and an undefined
+/// number are three different diagnoses, and one code for all of them would turn a
+/// numeric failure into "not comparable" (stage 2 spec § 3.3).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fault {
+    pub code: &'static str,
+    pub message: String,
+}
+
+impl Fault {
+    pub fn new(code: &'static str, message: impl Into<String>) -> Fault {
+        Fault {
+            code,
+            message: message.into(),
+        }
+    }
+
+    pub fn at(self, span: Span) -> RuntimeError {
+        RuntimeError::new(self.code, self.message, span)
+    }
+}
+
+impl From<Undefined> for Fault {
+    fn from(e: Undefined) -> Fault {
+        Fault::new(codes::UNDEFINED, e.0)
+    }
+}

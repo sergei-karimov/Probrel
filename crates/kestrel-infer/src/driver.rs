@@ -10,7 +10,7 @@ use std::io::Write;
 use std::rc::Rc;
 
 use kestrel_core::ir::Program;
-use kestrel_machine::num::{logmeanexp, logsumexp};
+use kestrel_machine::num::{add_log_weights, logmeanexp, logsumexp};
 use kestrel_machine::value::ModelValue;
 use kestrel_machine::{Addr, Dist, Machine, RuntimeError, Step, Value, codes, run};
 use kestrel_syntax::Span;
@@ -158,9 +158,11 @@ impl<'p> Driver<'p, '_, '_> {
         } else {
             points.into_iter().map(|(v, _)| (v, 0.0)).collect()
         };
+        // A refusal keeps its own code: values that cannot be compared are K0503, an
+        // undefined weight K0514 (stage 2 spec § 3.3).
         Dist::empirical(points, log_z)
             .map(Rc::new)
-            .map_err(|message| RuntimeError::new(codes::NOT_COMPARABLE, message, span))
+            .map_err(|fault| fault.at(span))
     }
 
     /// One execution of a model, and the only place a `sample` gets its value.
@@ -206,7 +208,7 @@ impl<'p> Driver<'p, '_, '_> {
                         },
                     };
                     if let Some(t) = trace.as_deref_mut() {
-                        let log_p = d.log_prob(&value);
+                        let log_p = d.log_prob(&value).map_err(|e| e.at(span))?;
                         // Two clones of a reused value — one for the trace, one for
                         // the machine, which needs ownership. Deliberately left: a
                         // `Value` clone is an `Rc` bump for anything compound and a
@@ -224,16 +226,19 @@ impl<'p> Driver<'p, '_, '_> {
                     // cannot be interpreted by *any* strategy, so every strategy says the
                     // same thing. `Forward` would otherwise ignore the question and
                     // answer as though the observation were not there.
-                    let log_p = d.observe_log_prob(&value).map_err(|m| {
-                        RuntimeError::new(codes::OBSERVE_EMPIRICAL_CONTINUOUS, m, k.span())
-                    })?;
+                    let span = k.span();
+                    d.observable(&value).map_err(|f| f.at(span))?;
                     // `Forward` ignores observations, so it does not pay for a
-                    // density it will never look at — but it does pay for the check
-                    // above, which costs a walk of one value.
+                    // density it will never look at — nor fail on one with no value —
+                    // but it does pay for the check above, which costs a walk of one
+                    // value.
                     if !run_as.barrier && !run_as.weighted {
                         machine = k.resume(Value::Unit);
                         continue;
                     }
+                    // A density with no value is K0514 here, at the `observe` — not a
+                    // weight that would later read as zero likelihood (§ 3.3).
+                    let log_p = d.log_prob(&value).map_err(|e| e.at(span))?;
                     if run_as.barrier {
                         return Ok(Halt::Barrier {
                             log_alpha: log_p,
@@ -241,7 +246,8 @@ impl<'p> Driver<'p, '_, '_> {
                             fuel,
                         });
                     }
-                    log_w += log_p;
+                    log_w =
+                        add_log_weights(log_w, log_p, "вес выполнения").map_err(|e| e.at(span))?;
                     if let Some(t) = trace.as_deref_mut() {
                         t.weigh(log_p);
                     }
@@ -256,7 +262,8 @@ impl<'p> Driver<'p, '_, '_> {
                         });
                     }
                     if run_as.weighted {
-                        log_w += w;
+                        log_w = add_log_weights(log_w, w, "вес выполнения")
+                            .map_err(|e| e.at(k.span()))?;
                         if let Some(t) = trace.as_deref_mut() {
                             t.weigh(w);
                         }
@@ -379,22 +386,29 @@ impl<'p> Driver<'p, '_, '_> {
                             pruned += 1;
                             continue;
                         }
-                        stack.push((k.clone().resume(value), log_w + log_p, fuel));
+                        let log_w = add_log_weights(log_w, log_p, "вес пути `Enumerate`")
+                            .map_err(|e| e.at(k.span()))?;
+                        stack.push((k.clone().resume(value), log_w, fuel));
                     }
                 }
                 Step::Observe { dist, value, k, .. } => {
-                    let log_p = dist_of(&dist).observe_log_prob(&value).map_err(|m| {
-                        RuntimeError::new(codes::OBSERVE_EMPIRICAL_CONTINUOUS, m, k.span())
-                    })?;
+                    let span = k.span();
+                    let log_p = dist_of(&dist)
+                        .observe_log_prob(&value)
+                        .map_err(|f| f.at(span))?;
                     if log_p > f64::NEG_INFINITY {
-                        stack.push((k.resume(Value::Unit), log_w + log_p, fuel));
+                        let log_w = add_log_weights(log_w, log_p, "вес пути `Enumerate`")
+                            .map_err(|e| e.at(span))?;
+                        stack.push((k.resume(Value::Unit), log_w, fuel));
                     } else {
                         pruned += 1;
                     }
                 }
                 Step::Factor { log_w: w, k } => {
                     if w > f64::NEG_INFINITY {
-                        stack.push((k.resume(Value::Unit), log_w + w, fuel));
+                        let log_w = add_log_weights(log_w, w, "вес пути `Enumerate`")
+                            .map_err(|e| e.at(k.span()))?;
+                        stack.push((k.resume(Value::Unit), log_w, fuel));
                     } else {
                         pruned += 1;
                     }
@@ -422,7 +436,7 @@ impl<'p> Driver<'p, '_, '_> {
         }
         Dist::exact(done)
             .map(Rc::new)
-            .map_err(|message| RuntimeError::new(codes::NOT_COMPARABLE, message, span))
+            .map_err(|fault| fault.at(span))
     }
 
     /// A nested `infer`: its own deterministic seed from this context and the
