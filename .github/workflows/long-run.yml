@@ -29,7 +29,12 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      # Toolchain — из `rust-toolchain.toml`, единственного места, где записана версия
+      # (спецификация этапа 2, § 5). `rustup` на раннере уже есть; без аргументов
+      # `rustup toolchain install` ставит именно ту версию и компоненты, что в файле.
+      # Шаг стоит до кэша: ключ `rust-cache` включает версию `rustc`.
+      - name: Toolchain из rust-toolchain.toml
+        run: rustup toolchain install --no-self-update && rustc --version
       - uses: Swatinem/rust-cache@v2
       # В release: в debug те же тесты идут минутами и объявленный ESS перестаёт быть
       # достижимым за разумное время.
@@ -46,7 +51,12 @@ jobs:
         shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      # Toolchain — из `rust-toolchain.toml`, единственного места, где записана версия
+      # (спецификация этапа 2, § 5). `rustup` на раннере уже есть; без аргументов
+      # `rustup toolchain install` ставит именно ту версию и компоненты, что в файле.
+      # Шаг стоит до кэша: ключ `rust-cache` включает версию `rustc`.
+      - name: Toolchain из rust-toolchain.toml
+        run: rustup toolchain install --no-self-update && rustc --version
       - uses: Swatinem/rust-cache@v2
       - name: Установить cargo-mutants
         run: cargo install cargo-mutants --locked

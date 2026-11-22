@@ -1,6 +1,10 @@
 //! `SMC`: particles against exact answers, the evidence it reports, and the cases
 //! the filter's argument is about (plan-5 design § 5, § 9.1).
 
+// Reference values may use the std `f64` methods: the libm rule of stage 2 spec § 5
+// (clippy.toml) binds the code under test, and an independent oracle is a feature.
+#![allow(clippy::disallowed_methods)]
+
 mod common;
 
 use common::{

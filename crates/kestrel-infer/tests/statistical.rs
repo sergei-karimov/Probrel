@@ -14,6 +14,10 @@
 //! before a merge. Every one of them is
 //! deterministic — the seeds are fixed — so a failure is a defect, never weather.
 
+// Reference values may use the std `f64` methods: the libm rule of stage 2 spec § 5
+// (clippy.toml) binds the code under test, and an independent oracle is a feature.
+#![allow(clippy::disallowed_methods)]
+
 mod common;
 
 use common::{numbers, out_seeded, with_inferred};
@@ -66,7 +70,7 @@ fn mh_matches_the_beta_posterior_by_kolmogorov_smirnov() {
                 let points = dist.samples().expect("a chain has its points");
                 assert_eq!(points.len(), 1, "one state per chain");
                 match points[0].0 {
-                    Value::Float(x) => x,
+                    Value::Float(x) => x.get(),
                     ref other => panic!("the coin model returns a Float, got {other:?}"),
                 }
             })

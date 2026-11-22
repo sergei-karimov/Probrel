@@ -1,0 +1,9 @@
+# Точная версия toolchain (спецификация этапа 2, § 5): побитовая одинаковость вывода
+# `infer` между macOS aarch64 и Linux x86_64 проверяется на этой версии, а не на
+# движущемся `stable`. CI берёт версию отсюда (`rustup toolchain install` без
+# аргументов). `rust-version` в `Cargo.toml` — минимальная версия для сборки, не для
+# гарантии битов.
+[toolchain]
+channel = "1.97.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

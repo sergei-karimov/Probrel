@@ -32,8 +32,8 @@ type Binds = Vec<(String, Comp)>;
 enum Lowering {
     /// One primitive for every type.
     Op(PrimOp),
-    /// Chosen by the type of the first argument (`abs`, `min`, `max`) or of its
-    /// elements (`sum`).
+    /// Chosen by the type of the first argument (`abs`, `min`, `max`, `clamp`) or
+    /// of its elements (`sum`, `sort`).
     NumOp {
         int: PrimOp,
         float: PrimOp,
@@ -726,6 +726,19 @@ impl<'a> Lowerer<'a> {
             "log" => Lowering::Op(PrimOp::Log),
             "sqrt" => Lowering::Op(PrimOp::Sqrt),
             "pow" => Lowering::Op(PrimOp::Pow),
+            "ceil" => Lowering::Op(PrimOp::Ceil),
+            "trunc" => Lowering::Op(PrimOp::Trunc),
+            "clamp" => num(PrimOp::IntClamp, PrimOp::FloatClamp),
+            "log1p" => Lowering::Op(PrimOp::Log1p),
+            "expm1" => Lowering::Op(PrimOp::Expm1),
+            "log2" => Lowering::Op(PrimOp::Log2),
+            "log10" => Lowering::Op(PrimOp::Log10),
+            "sigmoid" => Lowering::Op(PrimOp::Sigmoid),
+            "logit" => Lowering::Op(PrimOp::Logit),
+            "logsumexp" => Lowering::Op(PrimOp::Logsumexp),
+            "lgamma" => Lowering::Op(PrimOp::Lgamma),
+            "div_floor" => Lowering::Op(PrimOp::DivFloor),
+            "mod_floor" => Lowering::Op(PrimOp::ModFloor),
             "inf" => Lowering::Const(f64::INFINITY),
             "pi" => Lowering::Const(std::f64::consts::PI),
             "len" => Lowering::Op(PrimOp::Len),
@@ -736,6 +749,11 @@ impl<'a> Lowerer<'a> {
             "sum" => Lowering::NumOp {
                 int: PrimOp::IntSum,
                 float: PrimOp::FloatSum,
+                on_elem: true,
+            },
+            "sort" => Lowering::NumOp {
+                int: PrimOp::IntSort,
+                float: PrimOp::FloatSort,
                 on_elem: true,
             },
             "zip" => Lowering::Op(PrimOp::Zip),

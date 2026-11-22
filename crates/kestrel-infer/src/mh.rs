@@ -10,7 +10,8 @@
 
 use std::rc::Rc;
 
-use kestrel_machine::num::chain_ess;
+use kestrel_machine::error::Undefined;
+use kestrel_machine::num::{chain_ess, defined};
 use kestrel_machine::value::{ModelValue, compare_values, values_equal};
 use kestrel_machine::{Addr, Dist, RuntimeError, Value, codes};
 use kestrel_syntax::Span;
@@ -41,7 +42,9 @@ impl<'p> Driver<'p, '_, '_> {
         let (mut state, mut trace) = self.start(model, &mut rng, &seed, depth, span)?;
         let mut points: Vec<(Value<'p>, f64)> = Vec::with_capacity(n);
         for step in 0..burn + n {
-            if let Some((value, accepted)) = self.propose(model, &mut rng, &seed, depth, &trace)? {
+            if let Some((value, accepted)) =
+                self.propose(model, &mut rng, &seed, depth, &trace, span)?
+            {
                 state = value;
                 trace = accepted;
             }
@@ -51,10 +54,23 @@ impl<'p> Driver<'p, '_, '_> {
         }
         // Equal weights, and an effective sample size that says what the chain is
         // worth rather than how many points it holds (§ 4.4).
-        let ess = chain_ess_of(&points);
+        // The autocorrelation of a chain that holds an infinity is `inf - inf`: K0514
+        // here, where it arises, rather than a `NaN` kept inside the result (stage 2
+        // spec § 3.3).
+        let ess = defined(chain_ess_of(&points), || {
+            format!(
+                "ESS цепочки `MH` не определено: автокорреляция её значений не вычисляется \
+                 (длина цепочки {}, наименьшее значение {}, наибольшее {}; среди них \
+                 бесконечность или числа на грани переполнения)",
+                points.len(),
+                extreme(&points, f64::min),
+                extreme(&points, f64::max),
+            )
+        })
+        .map_err(|e| e.at(span))?;
         Dist::chain(points, ess)
             .map(Rc::new)
-            .map_err(|message| RuntimeError::new(codes::NOT_COMPARABLE, message, span))
+            .map_err(|fault| fault.at(span))
     }
 
     /// The first state: run with fresh values until the weight is finite.
@@ -89,7 +105,7 @@ impl<'p> Driver<'p, '_, '_> {
             let Halt::Done { value, .. } = halt else {
                 unreachable!("no barrier was asked for")
             };
-            if trace.log_gamma() > f64::NEG_INFINITY {
+            if trace.log_gamma().map_err(|e| e.at(span))? > f64::NEG_INFINITY {
                 return Ok((value, trace));
             }
         }
@@ -111,6 +127,7 @@ impl<'p> Driver<'p, '_, '_> {
         seed: &[u8; 32],
         depth: u32,
         trace: &Trace<'p>,
+        span: Span,
     ) -> Result<Option<(Value<'p>, Trace<'p>)>, RuntimeError> {
         // A trace with no choices has nothing to resample: the chain stands still
         // on a deterministic answer, which is the right answer.
@@ -151,7 +168,8 @@ impl<'p> Driver<'p, '_, '_> {
             proposed.contains(&site),
             "the resampled address disappeared from the proposal: {site}"
         );
-        if proposed.log_gamma() == f64::NEG_INFINITY {
+        let proposed_gamma = proposed.log_gamma().map_err(|e| e.at(span))?;
+        if proposed_gamma == f64::NEG_INFINITY {
             return Ok(None);
         }
         // `fresh` are the addresses the proposal drew; `stale` are the ones the
@@ -163,12 +181,67 @@ impl<'p> Driver<'p, '_, '_> {
             .filter(|a| **a == site || !proposed.contains(a))
             .cloned()
             .collect();
-        let log_q_fwd = -(trace.len() as f64).ln() + proposed.log_density_at(proposed.fresh());
-        let log_q_rev = -(proposed.len() as f64).ln() + trace.log_density_at(&stale);
-        let log_alpha = proposed.log_gamma() - trace.log_gamma() + log_q_rev - log_q_fwd;
-        let accept = log_alpha >= 0.0 || unit(rng).ln() < log_alpha;
-        Ok(accept.then_some((value, proposed)))
+        let log_q_fwd = -libm::log(trace.len() as f64) + proposed.log_density_at(proposed.fresh());
+        let log_q_rev = -libm::log(proposed.len() as f64) + trace.log_density_at(&stale);
+        let current_gamma = trace.log_gamma().map_err(|e| e.at(span))?;
+        let log_alpha = log_acceptance(proposed_gamma, current_gamma, log_q_rev, log_q_fwd)
+            .map_err(|e| e.at(span))?;
+        Ok(accepts(log_alpha, || unit(rng)).then_some((value, proposed)))
     }
+}
+
+/// Metropolis–Hastings acceptance: certain when `log α ≥ 0`, without drawing; otherwise
+/// a uniform is drawn and the proposal accepted when `ln u < log α` — strictly, so `u = α`
+/// rejects, as `u < α` does in the textbook form.
+fn accepts(log_alpha: f64, draw: impl FnOnce() -> f64) -> bool {
+    log_alpha >= 0.0 || libm::log(draw()) < log_alpha
+}
+
+/// The log acceptance ratio `log γ(x') − log γ(x) + log q_rev − log q_fwd`, or K0514
+/// when it has no value.
+///
+/// Every comparison with a `NaN` is false, so an undefined ratio would reject the
+/// proposal without a word, and the chain would quietly stand where the arithmetic
+/// failed (stage 2 spec § 2, § 3.3). From a program the terms are finite — the
+/// current trace has a finite weight, a proposal of weight `-inf` never gets here —
+/// so the guard answers for densities of `inf`, which no distribution is known to
+/// return; the tests below reach it directly.
+fn log_acceptance(
+    proposed_gamma: f64,
+    current_gamma: f64,
+    log_q_rev: f64,
+    log_q_fwd: f64,
+) -> Result<f64, Undefined> {
+    defined(
+        proposed_gamma - current_gamma + log_q_rev - log_q_fwd,
+        || {
+            format!(
+                "вероятность принятия `MH` не определена: \
+                 log γ' = {proposed_gamma:?}, log γ = {current_gamma:?}, \
+                 log q_rev = {log_q_rev:?}, log q_fwd = {log_q_fwd:?}"
+            )
+        },
+    )
+}
+
+/// A chain state as a number, when it is one: `Int`, `Float` and `Bool` (as 0 or 1).
+fn as_number(v: &Value<'_>) -> Option<f64> {
+    match v {
+        Value::Int(k) => Some(*k as f64),
+        Value::Float(x) => Some(x.get()),
+        Value::Bool(b) => Some(f64::from(*b)),
+        _ => None,
+    }
+}
+
+/// The smallest or largest number a chain holds (`pick` is `f64::min` or
+/// `f64::max`), for the K0514 message of an undefined ESS.
+fn extreme(points: &[(Value<'_>, f64)], pick: fn(f64, f64) -> f64) -> String {
+    points
+        .iter()
+        .filter_map(|(v, _)| as_number(v))
+        .reduce(pick)
+        .map_or_else(|| "—".to_string(), |x| format!("{x:?}"))
 }
 
 /// The chain's effective sample size (§ 4.4).
@@ -183,15 +256,7 @@ fn chain_ess_of(points: &[(Value<'_>, f64)]) -> f64 {
     if n == 0 {
         return 0.0;
     }
-    let numeric: Option<Vec<f64>> = points
-        .iter()
-        .map(|(v, _)| match v {
-            Value::Int(k) => Some(*k as f64),
-            Value::Float(x) => Some(*x),
-            Value::Bool(b) => Some(f64::from(*b)),
-            _ => None,
-        })
-        .collect();
+    let numeric: Option<Vec<f64>> = points.iter().map(|(v, _)| as_number(v)).collect();
     if let Some(series) = numeric {
         return chain_ess(&series);
     }
@@ -253,6 +318,8 @@ fn unit(rng: &mut ChaCha20Rng) -> f64 {
 }
 
 #[cfg(test)]
+// Reference values may use the std `f64` methods (stage 2 spec § 5 binds the code under test).
+#[allow(clippy::disallowed_methods)]
 mod tests {
     use super::*;
     use kestrel_core::ir::Tag;
@@ -261,6 +328,87 @@ mod tests {
     fn points(values: Vec<Value<'static>>) -> Vec<(Value<'static>, f64)> {
         let log_w = -(values.len() as f64).ln();
         values.into_iter().map(|v| (v, log_w)).collect()
+    }
+
+    /// Acceptance is certain at `log α ≥ 0` and then draws nothing, so the stream of
+    /// the chain does not move; below, it is `ln u < log α`, strict at the boundary.
+    #[test]
+    fn acceptance_is_strict_and_draws_only_when_uncertain() {
+        assert!(accepts(0.0, || unreachable!("no draw at log α = 0")));
+        assert!(accepts(2.0, || unreachable!("no draw at log α > 0")));
+        assert!(!accepts(libm::log(0.5), || 0.5));
+        assert!(accepts(libm::log(0.5), || 0.25));
+        assert!(!accepts(libm::log(0.5), || 0.75));
+    }
+
+    /// The acceptance ratio is the arithmetic of § 7.1, and an undefined one is K0514
+    /// naming every term — never a `NaN` that rejects the proposal because every
+    /// comparison with it is false (stage 2 spec § 3.3). Programs cannot reach the
+    /// refusal: it needs a density of `inf`.
+    #[test]
+    fn an_undefined_acceptance_ratio_is_refused() {
+        assert_eq!(log_acceptance(-1.0, -3.0, -0.5, -2.0), Ok(3.5));
+        assert_eq!(
+            log_acceptance(f64::NEG_INFINITY, -3.0, 0.0, 0.0),
+            Ok(f64::NEG_INFINITY)
+        );
+        assert_eq!(
+            log_acceptance(f64::INFINITY, f64::INFINITY, 0.0, 0.0),
+            Err(Undefined(
+                "вероятность принятия `MH` не определена: log γ' = inf, log γ = inf, \
+                 log q_rev = 0.0, log q_fwd = 0.0"
+                    .to_string()
+            ))
+        );
+        assert!(log_acceptance(0.0, 0.0, f64::INFINITY, f64::INFINITY).is_err());
+    }
+
+    /// The weight of a trace meets its prior and its likelihood: `inf` against `-inf`
+    /// is K0514, which `MH` would otherwise take for "not finite" and skip in silence.
+    #[test]
+    fn an_undefined_trace_weight_is_refused() {
+        let mut trace = Trace::new();
+        trace.record(Addr::root(), Value::Int(1), -1.5, true);
+        trace.weigh(-2.0);
+        assert_eq!(trace.log_gamma(), Ok(-3.5));
+        trace.weigh(f64::NEG_INFINITY);
+        assert_eq!(trace.log_gamma(), Ok(f64::NEG_INFINITY));
+
+        let mut torn = Trace::new();
+        torn.record(Addr::root(), Value::Int(1), f64::INFINITY, true);
+        torn.weigh(f64::NEG_INFINITY);
+        assert_eq!(
+            torn.log_gamma(),
+            Err(Undefined(
+                "вес трассы `MH`: `inf + -inf` не определено".to_string()
+            ))
+        );
+    }
+
+    /// `as_number` reads every numeric state and nothing else. The `Bool` arm cannot be
+    /// seen through `chain_ess_of` (see the test below), and the K0514 message of an
+    /// undefined ESS reads the same helper, so the arms are pinned here directly.
+    #[test]
+    fn chain_states_read_as_numbers() {
+        assert_eq!(as_number(&Value::Int(-3)), Some(-3.0));
+        assert_eq!(
+            as_number(&Value::Float(
+                kestrel_machine::value::NotNan::new(2.5).unwrap()
+            )),
+            Some(2.5)
+        );
+        assert_eq!(as_number(&Value::Bool(true)), Some(1.0));
+        assert_eq!(as_number(&Value::Bool(false)), Some(0.0));
+        assert_eq!(
+            as_number(&Value::Ctor(
+                Tag {
+                    enum_id: 0,
+                    variant: 0
+                },
+                Rc::from(vec![])
+            )),
+            None
+        );
     }
 
     /// A chain of numbers is summarized by the numeric kernel, whatever kind of number
@@ -277,9 +425,8 @@ mod tests {
     /// gap: a two-valued chain's frequency branch measures the autocorrelation of one
     /// value's indicator, which *is* the chain, and the other's indicator is its
     /// complement with the same autocorrelation. Measured on four block patterns, the
-    /// two branches agree to the last bit. Deleting the `Bool` arm is therefore an
-    /// equivalent mutant, and it is recorded in the mutation baseline with this reason
-    /// instead of being chased with a test that cannot exist.
+    /// two branches agree to the last bit. The `Bool` arm is pinned instead where it
+    /// lives, in `as_number`, by `chain_states_read_as_numbers` above.
     #[test]
     fn a_chain_of_numbers_goes_through_the_numeric_kernel() {
         let ramp: Vec<i64> = (0..64).collect();
@@ -289,7 +436,12 @@ mod tests {
         assert_eq!(chain_ess_of(&as_values), numeric, "цепочка `Int`");
 
         let floats: Vec<f64> = (0..64).map(|i| i as f64 * 0.25).collect();
-        let as_values = points(floats.iter().map(|x| Value::Float(*x)).collect());
+        let as_values = points(
+            floats
+                .iter()
+                .map(|x| Value::Float(kestrel_machine::value::NotNan::new(*x).unwrap()))
+                .collect(),
+        );
         assert_eq!(
             chain_ess_of(&as_values),
             chain_ess(&floats),

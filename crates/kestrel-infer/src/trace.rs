@@ -9,6 +9,8 @@
 
 use std::collections::HashMap;
 
+use kestrel_machine::error::Undefined;
+use kestrel_machine::num::add_log_weights;
 use kestrel_machine::{Addr, Value};
 
 /// One recorded choice.
@@ -85,8 +87,13 @@ impl<'p> Trace<'p> {
     /// `log γ(x)`: the prior of the choices times the likelihood of the
     /// observations. The two halves are kept apart because the acceptance ratio
     /// needs the prior alone for `q_fwd` and `q_rev`.
-    pub fn log_gamma(&self) -> f64 {
-        self.log_prior + self.log_like
+    ///
+    /// K0514 when the product has no value — a prior of `inf` against a likelihood
+    /// of `-inf`. Checked here, where both halves meet, because a `NaN` in either
+    /// sum reaches this point too: `MH` would otherwise read it as neither finite
+    /// nor `-inf` and quietly skip the trace (stage 2 spec § 3.3).
+    pub fn log_gamma(&self) -> Result<f64, Undefined> {
+        add_log_weights(self.log_prior, self.log_like, "вес трассы `MH`")
     }
 
     /// The density of the values `MH` drew in this execution, at the addresses

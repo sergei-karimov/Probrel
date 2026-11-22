@@ -1,0 +1,20 @@
+// Корпус детерминизма (этап 2, § 5): Importance — веса из log_prob Normal и
+// Binomial (ln, lgamma), нормировка весов, log Z и ESS.
+model fit(xs: List<Float>, counts: List<Int>) -> Float {
+    let mu = sample(Normal(0.0, 5.0))
+    let s = sample(Gamma(2.0, 1.0))
+    let p = sample(Beta(2.0, 2.0))
+    for x in xs {
+        observe(Normal(mu, s), x)
+    }
+    for c in counts {
+        observe(Binomial(10, p), c)
+    }
+    mu + p
+}
+let d = infer(Importance(3000), fit([1.2, 0.4, 2.1, 1.7], [3, 4, 6]))
+print(d.mean)
+print(d.variance)
+print(d.quantile(0.25))
+print(d.log_evidence)
+print(d.ess)

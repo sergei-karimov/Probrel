@@ -1,0 +1,16 @@
+// Корпус детерминизма (этап 2, § 5): Forward по Normal, Gamma (форма < 1 — ветка
+// с pow), Beta, Exponential, Poisson, Binomial и exp/log/pow в теле модели.
+model draw() -> Float {
+    let a = sample(Normal(1.0, 2.0))
+    let b = sample(Gamma(0.5, 2.0))
+    let c = sample(Beta(2.0, 5.0))
+    let e = sample(Exponential(3.0))
+    let k = sample(Poisson(40.0))
+    let n = sample(Binomial(200, 0.3))
+    a + b + c + e + pow(c, 1.5) + exp(-e) + log(b + 1.0) + to_float(k + n)
+}
+let d = infer(Forward(2000), draw())
+print(d.mean)
+print(d.variance)
+print(d.quantile(0.9))
+print(take(d.samples, 5))

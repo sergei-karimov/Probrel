@@ -21,3 +21,7 @@ rand_core = "0.10"
 rand_chacha = "0.10"
 siphasher = "1.0"
 serde_json = "1.0"
+# Transcendental functions in pure Rust, the same code on every platform (stage 2
+# spec § 5). Exact version and no `arch` feature: the guarantee is the code, not
+# the crate name.
+libm = { version = "=0.2.16", default-features = false }

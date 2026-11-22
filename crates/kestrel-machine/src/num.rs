@@ -2,14 +2,25 @@
 //! implemented from series and iterations rather than from tables of magic
 //! constants, so every value can be checked against an independent reference.
 
+use crate::error::Undefined;
+
 /// `log(Γ(x))` for `x > 0` — Lanczos approximation, g = 7, 9 coefficients.
 ///
-/// Distribution parameters are validated before a `Dist` exists, so `x` is
-/// always positive and the reflection formula is not needed.
+/// Distribution parameters are validated before a `Dist` exists, and the prelude
+/// `lgamma` answers `±0` and negative arguments itself (stage 2 spec § 4.1), so `x`
+/// is always positive and the reflection formula is not needed.
 pub fn lgamma(x: f64) -> f64 {
     debug_assert!(x > 0.0, "lgamma is only defined here for x > 0");
     if x.is_infinite() {
         return f64::INFINITY;
+    }
+    // Below ½ the series loses `x` itself: it is evaluated at `x - 1`, and `x - 1 + 1`
+    // keeps only the bits of `x` above `2^-53`, so `lgamma(1e-10)` was off in the
+    // seventh digit and anything below `1e-16` gave `inf` (`G[1] / 0`) instead of
+    // about `-ln x`. `Γ(x) = Γ(x + 1) / x` moves the argument into `[1, 1.5)`, where
+    // the series is exact enough, and `ln x` is computed from `x` without rounding.
+    if x < 0.5 {
+        return lgamma(x + 1.0) - libm::log(x);
     }
     // Γ(1) = Γ(2) = 1 exactly. The series is accurate but not exact there, and
     // these two points carry the binomial coefficients of small counts, where a
@@ -42,7 +53,7 @@ pub fn lgamma(x: f64) -> f64 {
     }
     let t = x + 7.5;
     // log(√(2π)) = 0.9189385332046727
-    0.9189385332046727 + (x + 0.5) * t.ln() - t + series.ln()
+    0.9189385332046727 + (x + 0.5) * libm::log(t) - t + libm::log(series)
 }
 
 /// `log(Γ(x))` for large `x`: Stirling's series, which needs only a handful of
@@ -51,14 +62,38 @@ fn stirling_lgamma(x: f64) -> f64 {
     let inv = 1.0 / x;
     let inv2 = inv * inv;
     // x·ln x − x + ½·ln(2π/x) + 1/(12x) − 1/(360x³) + 1/(1260x⁵)
-    x * x.ln() - x
-        + 0.5 * (std::f64::consts::TAU * inv).ln()
+    x * libm::log(x) - x
+        + 0.5 * libm::log(std::f64::consts::TAU * inv)
         + inv / 12.0 * (1.0 - inv2 / 30.0 + inv2 * inv2 / 105.0)
+}
+
+/// `x`, or K0514 with the message `what` builds when `x` is `NaN` — the guard the
+/// machine and the strategies put where an internal number could stop being one
+/// (stage 2 spec § 3.3). `what` names the operation, and runs only on refusal.
+pub fn defined(x: f64, what: impl FnOnce() -> String) -> Result<f64, Undefined> {
+    if x.is_nan() {
+        Err(Undefined(what()))
+    } else {
+        Ok(x)
+    }
+}
+
+/// `a + b` of two log weights, or K0514 naming `what` when the sum has no value:
+/// `inf + -inf`, a certainty met by an impossibility.
+pub fn add_log_weights(a: f64, b: f64, what: &str) -> Result<f64, Undefined> {
+    defined(a + b, || format!("{what}: `{a:?} + {b:?}` не определено"))
 }
 
 /// `log(Σ exp(xs))`, computed by subtracting the maximum. `-inf` entries do not
 /// contribute; an all-`-inf` slice gives `-inf`.
+///
+/// A `NaN` entry gives `NaN`: an undefined term makes the sum undefined, and the
+/// caller's guard reports it. `f64::max` skips a `NaN`, so without the check a lone
+/// `NaN` would come out as `-inf` — "every weight is zero", the wrong diagnosis.
 pub fn logsumexp(xs: &[f64]) -> f64 {
+    if xs.iter().any(|x| x.is_nan()) {
+        return f64::NAN;
+    }
     let max = xs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     if max == f64::NEG_INFINITY {
         return f64::NEG_INFINITY;
@@ -66,8 +101,8 @@ pub fn logsumexp(xs: &[f64]) -> f64 {
     if max == f64::INFINITY {
         return f64::INFINITY;
     }
-    let sum: f64 = xs.iter().map(|x| (x - max).exp()).sum();
-    max + sum.ln()
+    let sum: f64 = xs.iter().map(|x| libm::exp(x - max)).sum();
+    max + libm::log(sum)
 }
 
 /// `log(mean(exp(xs)))` — the log evidence of importance sampling.
@@ -79,7 +114,7 @@ pub fn logmeanexp(xs: &[f64]) -> f64 {
     if xs.is_empty() {
         return f64::NAN;
     }
-    logsumexp(xs) - (xs.len() as f64).ln()
+    logsumexp(xs) - libm::log(xs.len() as f64)
 }
 
 /// The error function, accurate to a few ulp: Taylor series near zero,
@@ -155,7 +190,7 @@ fn erfc_large(x: f64) -> f64 {
             break;
         }
     }
-    x * (-x2).exp() / std::f64::consts::PI.sqrt() * f
+    x * libm::exp(-x2) / std::f64::consts::PI.sqrt() * f
 }
 
 /// The standard normal cumulative distribution function.
@@ -165,7 +200,7 @@ pub fn norm_cdf(x: f64) -> f64 {
 
 /// The standard normal density.
 pub fn norm_pdf(x: f64) -> f64 {
-    (-0.5 * x * x).exp() / std::f64::consts::TAU.sqrt()
+    libm::exp(-0.5 * x * x) / std::f64::consts::TAU.sqrt()
 }
 
 /// `Φ⁻¹(p)` — the standard normal quantile. A coarse initial guess refined by
@@ -188,11 +223,7 @@ pub fn norm_inv(p: f64) -> f64 {
     if p > 0.5 {
         return -norm_inv(1.0 - p);
     }
-    // Initial guess from the tail asymptotic: with the first correction term it
-    // is already accurate to ~1e-3 even at p = 1e-300, where the plain
-    // √(-2 ln p) is off by 0.12.
-    let t = (-2.0 * p.ln()).sqrt();
-    let guess = -(t - (t.ln() + 0.5 * std::f64::consts::TAU.ln()) / t);
+    let guess = tail_guess(p);
     // The bracket goes around the guess rather than around the whole axis. Deep
     // in the tail the density underflows and bisection is the only tool left, and
     // bisecting (-40, 0) from there would throw the guess away — at p = 1e-315
@@ -260,6 +291,16 @@ pub fn norm_inv(p: f64) -> f64 {
     x
 }
 
+/// The initial guess of [`norm_inv`] for `p < ½`, from the tail asymptotic: with the
+/// first correction term it is already accurate to ~1e-3 even at p = 1e-300, where the
+/// plain √(-2 ln p) is off by 0.12. Only the speed of `norm_inv` depends on it — the
+/// bracketed Newton walk reaches the same root from any guess — so its accuracy is
+/// checked on its own.
+fn tail_guess(p: f64) -> f64 {
+    let t = (-2.0 * libm::log(p)).sqrt();
+    -(t - (libm::log(t) + 0.5 * libm::log(std::f64::consts::TAU)) / t)
+}
+
 /// The regularized incomplete beta function `I_x(a, b)` — the CDF of
 /// `Beta(a, b)`.
 ///
@@ -278,7 +319,9 @@ pub fn betainc(x: f64, a: f64, b: f64) -> f64 {
     }
     // The continued fraction converges quickly only on one side of the mean, so
     // the other side is reached through `I_x(a,b) = 1 − I_{1−x}(b,a)`.
-    let front = (lgamma(a + b) - lgamma(a) - lgamma(b) + a * x.ln() + b * (1.0 - x).ln()).exp();
+    let front = libm::exp(
+        lgamma(a + b) - lgamma(a) - lgamma(b) + a * libm::log(x) + b * libm::log(1.0 - x),
+    );
     if x < (a + 1.0) / (a + b + 2.0) {
         front * betacf(x, a, b) / a
     } else {
@@ -349,9 +392,9 @@ pub fn kolmogorov_q(lambda: f64) -> f64 {
         let mut sum = 0.0;
         for k in 1..=100u32 {
             let odd = f64::from(2 * k - 1);
-            let term = (-odd * odd * std::f64::consts::PI * std::f64::consts::PI
-                / (8.0 * lambda * lambda))
-                .exp();
+            let term = libm::exp(
+                -odd * odd * std::f64::consts::PI * std::f64::consts::PI / (8.0 * lambda * lambda),
+            );
             sum += term;
             if term < 1e-18 {
                 break;
@@ -362,7 +405,7 @@ pub fn kolmogorov_q(lambda: f64) -> f64 {
     let mut sum = 0.0;
     for j in 1..=200u32 {
         let j = f64::from(j);
-        let term = (-2.0 * j * j * lambda * lambda).exp();
+        let term = libm::exp(-2.0 * j * j * lambda * lambda);
         sum += if j as u32 % 2 == 1 { term } else { -term };
         if term < 1e-18 {
             break;
@@ -456,6 +499,8 @@ pub fn chain_ess(xs: &[f64]) -> f64 {
 }
 
 #[cfg(test)]
+// Reference values may use the std `f64` methods (stage 2 spec § 5 binds the code under test).
+#[allow(clippy::disallowed_methods)]
 mod tests {
     use super::*;
 
@@ -484,6 +529,43 @@ mod tests {
             );
         }
         assert_eq!(lgamma(f64::INFINITY), f64::INFINITY);
+    }
+
+    /// Below ½ the series alone lost `x` (`lgamma(1e-10)` off in the seventh digit,
+    /// `inf` below `1e-16`); `lgamma(x + 1) - ln x` keeps it. Near zero
+    /// `lgamma(x) = -ln x - γx + O(x²)`, so `-ln x` is the reference to the last bit
+    /// once `γx` is below half an ulp of it.
+    #[test]
+    fn lgamma_keeps_tiny_arguments() {
+        // Expected bits are fixed, not computed on the host: `f64::ln` is
+        // platform-dependent. Validated with Python 3 `mpmath` 1.3.0 at 300 bits:
+        // for each x, both `-ln x` and `loggamma(x)` (they differ by less than
+        // half an ulp here) round to the same f64, and these are its bits.
+        let reference: [(f64, u64); 4] = [
+            (5e-324, 0x4087_4385_446d_71c3),            // 744.4400719213812
+            (f64::MIN_POSITIVE, 0x4086_232b_dd7a_bcd2), // 708.3964185322641
+            (1e-300, 0x4085_9634_47f8_7fb5),            // 690.7755278982137
+            (1e-20, 0x4047_069e_2aa2_aa5b),             // 46.051701859880914
+        ];
+        for (x, bits) in reference {
+            assert_eq!(lgamma(x).to_bits(), bits, "lgamma({x})");
+        }
+        // Python's `math.lgamma` (the C library's): 23.025850929882736, 1.0957979948180754.
+        let reference = [
+            (1e-10, 23.025_850_929_882_736),
+            (0.3, 1.095_797_994_818_075_4),
+        ];
+        for (x, want) in reference {
+            let got = lgamma(x);
+            assert!(
+                (got - want).abs() <= 1e-14 * want,
+                "lgamma({x}) = {got}, want {want}"
+            );
+        }
+        // Continuous across the switch at ½.
+        let below = lgamma(0.5 - f64::EPSILON / 4.0);
+        let at = lgamma(0.5);
+        assert!((below - at).abs() < 1e-14, "{below} vs {at}");
     }
 
     /// The Stirling branch must join the Lanczos branch smoothly.
@@ -516,6 +598,47 @@ mod tests {
         assert!(logmeanexp(&[]).is_nan());
     }
 
+    /// An undefined weight makes the sum undefined. Each position matters: `f64::max`
+    /// skips a `NaN`, so a lone one used to give `-inf`, and one beside `inf` used to
+    /// give `inf`.
+    #[test]
+    fn logsumexp_propagates_nan() {
+        assert!(logsumexp(&[f64::NAN]).is_nan());
+        assert!(logsumexp(&[0.0, f64::NAN]).is_nan());
+        assert!(logsumexp(&[f64::NAN, f64::INFINITY]).is_nan());
+        assert!(logsumexp(&[f64::NEG_INFINITY, f64::NAN]).is_nan());
+        assert!(logmeanexp(&[f64::NAN, 0.0]).is_nan());
+    }
+
+    #[test]
+    fn defined_refuses_only_nan() {
+        assert_eq!(defined(1.5, || unreachable!()), Ok(1.5));
+        assert_eq!(defined(f64::INFINITY, || unreachable!()), Ok(f64::INFINITY));
+        assert_eq!(
+            defined(f64::NAN, || "операция".to_string()),
+            Err(Undefined("операция".to_string()))
+        );
+    }
+
+    #[test]
+    fn adding_log_weights_refuses_only_inf_plus_neg_inf() {
+        assert_eq!(add_log_weights(-1.0, -2.5, "вес"), Ok(-3.5));
+        assert_eq!(
+            add_log_weights(f64::NEG_INFINITY, -1.0, "вес"),
+            Ok(f64::NEG_INFINITY)
+        );
+        assert_eq!(
+            add_log_weights(f64::INFINITY, 1.0, "вес"),
+            Ok(f64::INFINITY)
+        );
+        assert_eq!(
+            add_log_weights(f64::INFINITY, f64::NEG_INFINITY, "сложение весов"),
+            Err(Undefined(
+                "сложение весов: `inf + -inf` не определено".to_string()
+            ))
+        );
+    }
+
     #[test]
     fn erf_matches_reference_values() {
         let reference: [(f64, f64); 6] = [
@@ -538,6 +661,42 @@ mod tests {
         // erfc(20) ≈ 5.4e-176 is representable; erfc(30) ≈ 2.6e-393 is not.
         assert!(erfc(20.0) > 0.0 && erfc(20.0) < 1e-175);
         assert_eq!(erfc(30.0), 0.0);
+    }
+
+    /// `norm_pdf` only steers the Newton steps of `norm_inv`, which reach the same root
+    /// with any slope, so it is checked against its closed form directly.
+    #[test]
+    fn norm_pdf_matches_its_closed_form() {
+        for (x, want) in [
+            (0.0, 0.398_942_280_401_432_7),
+            (1.0, 0.241_970_724_519_143_37),
+            (-2.0, 0.053_990_966_513_188_06),
+        ] {
+            let got = norm_pdf(x);
+            assert!(
+                (got - want).abs() <= 2e-16 * want,
+                "norm_pdf({x}) = {got}, want {want}"
+            );
+        }
+    }
+
+    /// The tail guess of `norm_inv` is as close as its comment says: within 1e-3 of the
+    /// quantile from 1e-100 down, within 1e-2 already at 1e-10. A guess that loses the
+    /// correction term is off by 0.12 or more at every one of these points.
+    #[test]
+    fn the_tail_guess_is_close_to_the_quantile() {
+        for (p, want, tol) in [
+            (1e-10, -6.361_340_902_404_056, 1e-2),
+            (1e-20, -9.262340089798407, 1e-2),
+            (1e-100, -21.273453560965322, 1e-3),
+            (1e-300, -37.0470962993612, 1e-3),
+        ] {
+            let got = tail_guess(p);
+            assert!(
+                (got - want).abs() <= tol,
+                "tail_guess({p}) = {got}, want {want} ± {tol}"
+            );
+        }
     }
 
     #[test]

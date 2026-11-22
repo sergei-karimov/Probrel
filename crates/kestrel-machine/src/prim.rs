@@ -2,6 +2,7 @@
 //! number and the types of the arguments, and lowering has already chosen the
 //! `Int` or the `Float` variant, so nothing here dispatches on a type.
 
+use std::fmt;
 use std::io::Write;
 use std::rc::Rc;
 
@@ -9,8 +10,9 @@ use kestrel_core::ir::{OPTION_NONE, OPTION_SOME, PrimOp, Program};
 use kestrel_syntax::Span;
 
 use crate::dist::{BuildError, Builtin, Dist};
-use crate::error::{RuntimeError, codes};
-use crate::value::{Value, ValueList, print_value, values_equal};
+use crate::error::{RuntimeError, Undefined, codes};
+use crate::num;
+use crate::value::{NotNan, Value, ValueList, print_value, values_equal};
 
 type Res<'p> = Result<Value<'p>, RuntimeError>;
 
@@ -25,6 +27,33 @@ pub fn eval<'p>(
     use PrimOp::*;
     let err = |message: &str, code: &'static str| RuntimeError::new(code, message, span);
     let overflow = || err("переполнение Int", codes::ARITHMETIC);
+    // A `Float` result, or K0514 with the message `what` builds (stage 2 spec § 3.1).
+    let defined = |x: f64, what: &dyn Fn() -> String| -> Res<'p> {
+        Value::float(x, what).map_err(|e| e.at(span))
+    };
+    // `a op b` with no IEEE answer: `0.0 / 0.0`, `inf - inf`, `0.0 * inf`, `inf % 2.0`.
+    let arithmetic = |sign: &str, apply: fn(f64, f64) -> f64| {
+        let (a, b) = (float_of(&args[0]), float_of(&args[1]));
+        defined(apply(a, b), &|| {
+            format!("`{a:?} {sign} {b:?}` не определено")
+        })
+    };
+    // `floor`/`round`/`ceil`/`trunc` into `Int`: anything outside `[-2^63, 2^63)`,
+    // infinities included, is an `Int` overflow, never a silently different number
+    // (§ 3.1 p. 4).
+    let to_int = |name: &str, x: f64, r: f64| -> Res<'p> {
+        // `2^63` is exact in `f64`, so both bounds are; `i64::MAX as f64` rounds up to
+        // `2^63` itself, which is why the upper bound is strict.
+        const BOUND: f64 = 9_223_372_036_854_775_808.0;
+        if (-BOUND..BOUND).contains(&r) {
+            int(r as i64)
+        } else {
+            Err(err(
+                &format!("переполнение Int: `{name}({x:?})` не помещается в Int"),
+                codes::ARITHMETIC,
+            ))
+        }
+    };
     match op {
         // --- Int arithmetic -------------------------------------------------
         IntAdd => int(int_of(&args[0])
@@ -57,12 +86,13 @@ pub fn eval<'p>(
         IntGe => bool_(int_of(&args[0]) >= int_of(&args[1])),
 
         // --- Float arithmetic ----------------------------------------------
-        FloatAdd => float(float_of(&args[0]) + float_of(&args[1])),
-        FloatSub => float(float_of(&args[0]) - float_of(&args[1])),
-        FloatMul => float(float_of(&args[0]) * float_of(&args[1])),
-        FloatDiv => float(float_of(&args[0]) / float_of(&args[1])),
-        FloatRem => float(float_of(&args[0]) % float_of(&args[1])),
-        FloatNeg => float(-float_of(&args[0])),
+        FloatAdd => arithmetic("+", |a, b| a + b),
+        FloatSub => arithmetic("-", |a, b| a - b),
+        FloatMul => arithmetic("*", |a, b| a * b),
+        // `x / 0.0` is `±inf` for `x ≠ 0`, not an error; only `0.0 / 0.0` is.
+        FloatDiv => arithmetic("/", |a, b| a / b),
+        FloatRem => arithmetic("%", |a, b| a % b),
+        FloatNeg => Ok(Value::Float(negate(&args[0]))),
         FloatLt => bool_(float_of(&args[0]) < float_of(&args[1])),
         FloatLe => bool_(float_of(&args[0]) <= float_of(&args[1])),
         FloatGt => bool_(float_of(&args[0]) > float_of(&args[1])),
@@ -81,19 +111,206 @@ pub fn eval<'p>(
         Not => bool_(!bool_of(&args[0])),
 
         // --- numbers -------------------------------------------------------
-        ToFloat => float(int_of(&args[0]) as f64),
-        Floor => int(float_of(&args[0]).floor() as i64),
-        Round => int(float_of(&args[0]).round() as i64),
+        ToFloat => Ok(Value::Float(
+            NotNan::new(int_of(&args[0]) as f64).expect("an Int converts to a number"),
+        )),
+        Floor => {
+            let x = float_of(&args[0]);
+            to_int("floor", x, x.floor())
+        }
+        // Half away from zero: `round(-2.5) = -3`.
+        Round => {
+            let x = float_of(&args[0]);
+            to_int("round", x, x.round())
+        }
+        Ceil => {
+            let x = float_of(&args[0]);
+            to_int("ceil", x, x.ceil())
+        }
+        // Towards zero.
+        Trunc => {
+            let x = float_of(&args[0]);
+            to_int("trunc", x, x.trunc())
+        }
         IntAbs => int(int_of(&args[0]).checked_abs().ok_or_else(overflow)?),
-        FloatAbs => float(float_of(&args[0]).abs()),
+        // `abs(-0.0) = 0.0`, `abs(-inf) = inf`.
+        FloatAbs => Ok(Value::Float(
+            NotNan::new(float_of(&args[0]).abs())
+                .expect("the absolute value of a number is a number"),
+        )),
         IntMin => int(int_of(&args[0]).min(int_of(&args[1]))),
         IntMax => int(int_of(&args[0]).max(int_of(&args[1]))),
-        FloatMin => float(float_of(&args[0]).min(float_of(&args[1]))),
-        FloatMax => float(float_of(&args[0]).max(float_of(&args[1]))),
-        Exp => float(float_of(&args[0]).exp()),
-        Log => float(float_of(&args[0]).ln()),
-        Sqrt => float(float_of(&args[0]).sqrt()),
-        Pow => float(float_of(&args[0]).powf(float_of(&args[1]))),
+        // On a tie the first argument, so `min(-0.0, 0.0) = -0.0` and
+        // `min(0.0, -0.0) = 0.0` (§ 4.2) — `f64::min` leaves the zero unspecified.
+        FloatMin => Ok(if float_of(&args[1]) < float_of(&args[0]) {
+            args[1].clone()
+        } else {
+            args[0].clone()
+        }),
+        FloatMax => Ok(if float_of(&args[1]) > float_of(&args[0]) {
+            args[1].clone()
+        } else {
+            args[0].clone()
+        }),
+        Exp => {
+            let x = float_of(&args[0]);
+            defined(libm::exp(x), &|| format!("`exp({x:?})` не определено"))
+        }
+        Log => {
+            let x = float_of(&args[0]);
+            defined(libm::log(x), &|| {
+                format!("`log` от отрицательного числа: {x:?}")
+            })
+        }
+        Sqrt => {
+            let x = float_of(&args[0]);
+            defined(x.sqrt(), &|| {
+                format!("`sqrt` от отрицательного числа: {x:?}")
+            })
+        }
+        // Every special case is `libm::pow`'s (C99 Annex F); the one where it gives
+        // `NaN` — a finite negative base with a finite non-integer exponent — is the
+        // error (§ 4.2).
+        Pow => {
+            let (x, y) = (float_of(&args[0]), float_of(&args[1]));
+            defined(libm::pow(x, y), &|| {
+                format!(
+                    "`pow({x:?}, {y:?})` не определено: отрицательное основание \
+                     в нецелой степени"
+                )
+            })
+        }
+        // `lo` when `x < lo`, `hi` when `x > hi`, otherwise the argument `x` itself, so
+        // `clamp(-0.0, 0.0, 1.0) = -0.0`. Bounds that cross have no answer (§ 3.5).
+        IntClamp => {
+            let (x, lo, hi) = (int_of(&args[0]), int_of(&args[1]), int_of(&args[2]));
+            if lo > hi {
+                return Err(Undefined(clamp_crossed(x, lo, hi)).at(span));
+            }
+            // An `Int` equal to a bound is that bound, so there is no `-0.0` to keep and
+            // the standard `clamp` is exact; the crossed bounds it would panic on are
+            // refused above.
+            int(x.clamp(lo, hi))
+        }
+        FloatClamp => {
+            let (x, lo, hi) = (float_of(&args[0]), float_of(&args[1]), float_of(&args[2]));
+            if lo > hi {
+                return Err(Undefined(clamp_crossed(x, lo, hi)).at(span));
+            }
+            Ok(if x < lo {
+                args[1].clone()
+            } else if x > hi {
+                args[2].clone()
+            } else {
+                args[0].clone()
+            })
+        }
+        // `log1p(-1.0) = -inf`; below `-1` there is no answer.
+        Log1p => {
+            let x = float_of(&args[0]);
+            defined(libm::log1p(x), &|| {
+                format!("`log1p` от числа меньше -1: {x:?}")
+            })
+        }
+        // `expm1(-inf) = -1.0`, `expm1(inf) = inf`: always a number.
+        Expm1 => Ok(Value::Float(
+            NotNan::new(libm::expm1(float_of(&args[0]))).expect("`expm1` of a number is a number"),
+        )),
+        Log2 => {
+            let x = float_of(&args[0]);
+            defined(libm::log2(x), &|| {
+                format!("`log2` от отрицательного числа: {x:?}")
+            })
+        }
+        Log10 => {
+            let x = float_of(&args[0]);
+            defined(libm::log10(x), &|| {
+                format!("`log10` от отрицательного числа: {x:?}")
+            })
+        }
+        // `exp` of a non-positive number only, so it never overflows: `1 / (1 + e^-x)`
+        // for `x ≥ 0`, `e^x / (1 + e^x)` below. `sigmoid(±inf)` is `1.0`/`0.0`.
+        Sigmoid => {
+            let x = float_of(&args[0]);
+            let y = if x >= 0.0 {
+                1.0 / (1.0 + libm::exp(-x))
+            } else {
+                let e = libm::exp(x);
+                e / (1.0 + e)
+            };
+            Ok(Value::Float(
+                NotNan::new(y).expect("`sigmoid` of a number is a number"),
+            ))
+        }
+        // `log(p) - log1p(-p)`: `logit(0) = -inf`, `logit(1) = inf`; outside `[0, 1]`
+        // one of the two logarithms has no answer.
+        Logit => {
+            let p = float_of(&args[0]);
+            defined(libm::log(p) - libm::log1p(-p), &|| {
+                format!("`logit` от числа вне [0, 1]: {p:?}")
+            })
+        }
+        // `m + log(Σ exp(xᵢ - m))`, summed left to right; `-inf` for an empty list or
+        // when every term is `-inf`, `inf` when one is `inf` (§ 4.1). Without `NaN`
+        // among the terms it is always a number.
+        Logsumexp => {
+            let xs: Vec<f64> = list_of(&args[0]).iter().map(float_of).collect();
+            Ok(Value::Float(
+                NotNan::new(num::logsumexp(&xs)).expect("`logsumexp` of numbers is a number"),
+            ))
+        }
+        // The Lanczos `lgamma` the distributions use (§ 4.1): `±0` is a pole, so
+        // `inf`; a negative argument is outside what it covers.
+        Lgamma => {
+            let x = float_of(&args[0]);
+            let y = if x < 0.0 {
+                f64::NAN
+            } else if x == 0.0 {
+                f64::INFINITY
+            } else {
+                num::lgamma(x)
+            };
+            defined(y, &|| format!("`lgamma` от отрицательного числа: {x:?}"))
+        }
+        // Rounded down, unlike `/`: `div_floor(-5, 2) = -3`. The same refusals as `/`.
+        DivFloor => {
+            let (a, b) = (int_of(&args[0]), int_of(&args[1]));
+            if b == 0 {
+                return Err(err(
+                    &format!("`div_floor({a}, 0)`: деление на ноль"),
+                    codes::ARITHMETIC,
+                ));
+            }
+            let q = a.checked_div(b).ok_or_else(|| {
+                err(
+                    &format!("переполнение Int: `div_floor({a}, {b})`"),
+                    codes::ARITHMETIC,
+                )
+            })?;
+            // A remainder whose sign is opposite to the divisor's means `q` was
+            // rounded up towards zero. A zero remainder has sign `0`, which is opposite
+            // to neither.
+            int(if (a % b).signum() == -b.signum() {
+                q - 1
+            } else {
+                q
+            })
+        }
+        // The sign of the divisor: `mod_floor(-5, 3) = 1`, `mod_floor(5, -3) = -1`.
+        // `mod_floor(i64::MIN, -1) = 0` — the remainder exists even though the
+        // quotient overflows, so it is computed without the quotient.
+        ModFloor => {
+            let (a, b) = (int_of(&args[0]), int_of(&args[1]));
+            if b == 0 {
+                return Err(err(
+                    &format!("`mod_floor({a}, 0)`: остаток от деления на ноль"),
+                    codes::ARITHMETIC,
+                ));
+            }
+            let r = a.wrapping_rem(b);
+            // As in `div_floor`: a nonzero remainder of the opposite sign moves by `b`.
+            int(if r.signum() == -b.signum() { r + b } else { r })
+        }
 
         // --- lists ---------------------------------------------------------
         Len => int(list_of(&args[0]).len() as i64),
@@ -108,7 +325,32 @@ pub fn eval<'p>(
             }
             int(sum)
         }
-        FloatSum => float(list_of(&args[0]).iter().map(float_of).sum()),
+        // Left to right from `0.0`; `inf + -inf` on the way has no answer (§ 4.2).
+        // An explicit fold, not `Iterator::sum`: that one starts from `-0.0`, so the
+        // sum of an empty list printed as `-0.0`.
+        FloatSum => defined(
+            list_of(&args[0])
+                .iter()
+                .map(float_of)
+                .fold(0.0, |acc, x| acc + x),
+            &|| "`sum` не определена: в списке есть и `inf`, и `-inf`".to_string(),
+        ),
+        // Ascending and stable: equal elements — the two zeros among them (§ 3.4) —
+        // keep their order and their signs. `sort_by` is an iterative merge sort,
+        // so a long list cannot overflow the stack.
+        IntSort => {
+            let mut items: Vec<Value> = list_of(&args[0]).iter().cloned().collect();
+            items.sort_by_key(int_of);
+            Ok(Value::List(items.into_iter().collect()))
+        }
+        FloatSort => {
+            let mut items: Vec<Value> = list_of(&args[0]).iter().cloned().collect();
+            items.sort_by_key(|v| match v {
+                Value::Float(x) => *x,
+                _ => unreachable!("the type checker guarantees a Float"),
+            });
+            Ok(Value::List(items.into_iter().collect()))
+        }
         Zip => {
             let items: Vec<Value> = list_of(&args[0])
                 .iter()
@@ -229,10 +471,15 @@ pub fn eval<'p>(
             let joined = format!("{}{}", str_of(&args[0]), str_of(&args[1]));
             Ok(Value::str(joined))
         }
-        ToString => Ok(Value::str(print_value(&args[0], program))),
+        // Printing a distribution computes its statistics, which may have no
+        // answer (§ 3.2): then nothing is printed and the program stops with K0514.
+        ToString => Ok(Value::str(
+            print_value(&args[0], program).map_err(|e| e.at(span))?,
+        )),
         Print => {
+            let text = print_value(&args[0], program).map_err(|e| e.at(span))?;
             // A closed pipe is not a program error: `kestrel run … | head`.
-            let _ = writeln!(out, "{}", print_value(&args[0], program));
+            let _ = writeln!(out, "{text}");
             Ok(Value::Unit)
         }
 
@@ -264,14 +511,31 @@ pub fn eval<'p>(
         Exponential => dist(Builtin::exponential(float_of(&args[0])), span),
 
         // --- queries ---------------------------------------------------------
-        Prob => float(dist_of(&args[0]).log_prob(&args[1]).exp()),
-        LogProb => float(dist_of(&args[0]).log_prob(&args[1])),
-        Mean => float(dist_of(&args[0]).mean()),
-        Variance => float(dist_of(&args[0]).variance()),
+        // A density with no value is K0514 naming the distribution and the point
+        // (stage 2 spec § 3.3).
+        Prob => {
+            let d = dist_of(&args[0]);
+            let log_p = d.log_prob(&args[1]).map_err(|e| e.at(span))?;
+            statistic(d, "prob", libm::exp(log_p), program, span)
+        }
+        LogProb => {
+            let d = dist_of(&args[0]);
+            let log_p = d.log_prob(&args[1]).map_err(|e| e.at(span))?;
+            statistic(d, "log_prob", log_p, program, span)
+        }
+        Mean => {
+            let d = dist_of(&args[0]);
+            statistic(d, "mean", d.mean(), program, span)
+        }
+        Variance => {
+            let d = dist_of(&args[0]);
+            statistic(d, "variance", d.variance(), program, span)
+        }
         Quantile => {
             let d = dist_of(&args[0]);
             let q = float_of(&args[1]);
-            if q.is_nan() || !(0.0..=1.0).contains(&q) {
+            // `q` is a `Float` value, so never `NaN` (stage 2 spec § 3.2).
+            if !(0.0..=1.0).contains(&q) {
                 return Err(RuntimeError::new(
                     codes::BAD_PARAMETER,
                     format!("`quantile` ожидает вероятность в [0, 1], а не {q}"),
@@ -279,7 +543,7 @@ pub fn eval<'p>(
                 ));
             }
             match d.quantile(q) {
-                Some(x) => float(x),
+                Some(x) => statistic(d, "quantile", x, program, span),
                 None => Err(not_applicable("quantile", d, span)),
             }
         }
@@ -287,7 +551,7 @@ pub fn eval<'p>(
             let d = dist_of(&args[0]);
             too_big_to_build("table", d, span)?;
             match d.table() {
-                Some(Ok(table)) => Ok(pairs(table)),
+                Some(Ok(table)) => pairs(table, d, "table", program, span),
                 // A table has to compare its values in order to aggregate them.
                 Some(Err(message)) => Err(RuntimeError::new(codes::NOT_COMPARABLE, message, span)),
                 None => Err(not_applicable("table", d, span)),
@@ -304,21 +568,21 @@ pub fn eval<'p>(
             }
             too_big_to_build("samples", d, span)?;
             match d.samples() {
-                Some(points) => Ok(pairs(points)),
+                Some(points) => pairs(points, d, "samples", program, span),
                 None => Err(not_applicable("samples", d, span)),
             }
         }
         LogEvidence => {
             let d = dist_of(&args[0]);
             match d.log_evidence() {
-                Some(z) => float(z),
+                Some(z) => statistic(d, "log_evidence", z, program, span),
                 None => Err(not_applicable("log_evidence", d, span)),
             }
         }
         Ess => {
             let d = dist_of(&args[0]);
             match d.ess() {
-                Some(n) => float(n),
+                Some(n) => statistic(d, "ess", n, program, span),
                 None => Err(not_applicable("ess", d, span)),
             }
         }
@@ -399,14 +663,41 @@ fn categorical_items<'p>(v: &Value<'p>) -> Vec<(Value<'p>, f64)> {
         .collect()
 }
 
-/// Value–number pairs as the `List<(T, Float)>` the language sees.
-fn pairs<'p>(points: Vec<(Value<'p>, f64)>) -> Value<'p> {
-    Value::List(
-        points
-            .into_iter()
-            .map(|(v, p)| Value::Tuple(Rc::from([v, Value::Float(p)])))
-            .collect(),
-    )
+/// Value–number pairs as the `List<(T, Float)>` the language sees; a weight with no
+/// answer is K0514 naming the query.
+fn pairs<'p>(
+    points: Vec<(Value<'p>, f64)>,
+    d: &Dist<'p>,
+    query: &str,
+    program: &Program,
+    span: Span,
+) -> Res<'p> {
+    let items = points
+        .into_iter()
+        .map(|(v, p)| {
+            let p = d.defined(query, p, program).map_err(|e| e.at(span))?;
+            Ok(Value::Tuple(Rc::from([v, Value::Float(p)])))
+        })
+        .collect::<Result<Vec<_>, RuntimeError>>()?;
+    Ok(Value::List(items.into_iter().collect()))
+}
+
+/// The answer of a query as a `Float` value, or K0514 naming the query and the
+/// distribution.
+fn statistic<'p>(d: &Dist<'p>, query: &str, x: f64, program: &Program, span: Span) -> Res<'p> {
+    d.defined(query, x, program)
+        .map(Value::Float)
+        .map_err(|e: Undefined| e.at(span))
+}
+
+/// The K0514 message of `clamp` whose bounds cross.
+fn clamp_crossed(x: impl fmt::Debug, lo: impl fmt::Debug, hi: impl fmt::Debug) -> String {
+    format!("`clamp({x:?}, {lo:?}, {hi:?})` не определено: нижняя граница больше верхней")
+}
+
+/// `-x`: negation never makes a `NaN` out of a number.
+fn negate<'p>(v: &Value<'p>) -> NotNan {
+    NotNan::new(-float_of(v)).expect("the negation of a number is a number")
 }
 
 fn dist_of<'a, 'p>(v: &'a Value<'p>) -> &'a Dist<'p> {
@@ -418,10 +709,6 @@ fn dist_of<'a, 'p>(v: &'a Value<'p>) -> &'a Dist<'p> {
 
 fn int<'p>(n: i64) -> Res<'p> {
     Ok(Value::Int(n))
-}
-
-fn float<'p>(x: f64) -> Res<'p> {
-    Ok(Value::Float(x))
 }
 
 fn some(v: Value<'_>) -> Value<'_> {
@@ -460,7 +747,7 @@ fn int_of(v: &Value<'_>) -> i64 {
 
 fn float_of(v: &Value<'_>) -> f64 {
     match v {
-        Value::Float(x) => *x,
+        Value::Float(x) => x.get(),
         _ => unreachable!("the type checker guarantees a Float"),
     }
 }
@@ -516,6 +803,10 @@ mod tests {
             globals: vec![],
             main: Expr::Ret(Atom::Lit(Lit::Unit)),
         }
+    }
+
+    fn fl(x: f64) -> Value<'static> {
+        Value::Float(NotNan::new(x).expect("not NaN"))
     }
 
     fn call<'p>(op: PrimOp, args: &[Value<'p>]) -> Result<Value<'p>, RuntimeError> {
@@ -586,7 +877,7 @@ mod tests {
     fn cons_puts_a_value_in_front() {
         let xs = list([Value::Int(2)]);
         let consed = call(PrimOp::Cons, &[Value::Int(1), xs]).expect("cons succeeds");
-        assert_eq!(print_value(&consed, &program()), "[1, 2]");
+        assert_eq!(print_value(&consed, &program()).unwrap(), "[1, 2]");
     }
 
     #[test]
@@ -633,37 +924,39 @@ mod tests {
         // σ = 0.1 puts the density at the mean above one, which is exactly the
         // case that proves `log_prob` may be positive: it is a log density, not a
         // log probability.
-        let d = call(PrimOp::Normal, &[Value::Float(0.0), Value::Float(0.1)]).expect("valid");
+        let d = call(PrimOp::Normal, &[fl(0.0), fl(0.1)]).expect("valid");
         match &d {
             Value::Dist(_) => {}
             other => panic!("expected a distribution, got {}", other.kind_name()),
         }
-        let at_mean = call(PrimOp::LogProb, &[d.clone(), Value::Float(0.0)]).expect("log_prob");
+        let at_mean = call(PrimOp::LogProb, &[d.clone(), fl(0.0)]).expect("log_prob");
         match at_mean {
-            Value::Float(x) => assert!(x > 0.0, "log density at the mean is positive: {x}"),
+            Value::Float(x) => {
+                let x = x.get();
+                assert!(x > 0.0, "log density at the mean is positive: {x}")
+            }
             other => panic!("expected a Float, got {}", other.kind_name()),
         }
         assert_eq!(
-            code(PrimOp::Normal, &[Value::Float(0.0), Value::Float(0.0)]),
+            code(PrimOp::Normal, &[fl(0.0), fl(0.0)]),
             codes::BAD_PARAMETER,
             "σ must be positive"
         );
         assert_eq!(
-            code(PrimOp::Poisson, &[Value::Float(f64::NAN)]),
-            codes::BAD_PARAMETER
-        );
-        assert_eq!(
-            code(PrimOp::Bernoulli, &[Value::Float(f64::INFINITY)]),
+            code(PrimOp::Bernoulli, &[fl(f64::INFINITY)]),
             codes::BAD_PARAMETER
         );
         // `Categorical` takes the list of pairs the language builds.
         let items = list([
-            Value::Tuple(Rc::from([Value::Int(1), Value::Float(1.0)])),
-            Value::Tuple(Rc::from([Value::Int(2), Value::Float(3.0)])),
+            Value::Tuple(Rc::from([Value::Int(1), fl(1.0)])),
+            Value::Tuple(Rc::from([Value::Int(2), fl(3.0)])),
         ]);
         let categorical = call(PrimOp::Categorical, &[items]).expect("valid");
         match call(PrimOp::Prob, &[categorical, Value::Int(2)]).expect("prob") {
-            Value::Float(p) => assert!((p - 0.75).abs() < 1e-12, "p(2) = {p}"),
+            Value::Float(p) => {
+                let p = p.get();
+                assert!((p - 0.75).abs() < 1e-12, "p(2) = {p}")
+            }
             other => panic!("expected a Float, got {}", other.kind_name()),
         }
     }
@@ -672,7 +965,7 @@ mod tests {
     /// the message names both the query and the kind.
     #[test]
     fn inapplicable_queries_report_k0510() {
-        let normal = call(PrimOp::Normal, &[Value::Float(0.0), Value::Float(1.0)]).expect("valid");
+        let normal = call(PrimOp::Normal, &[fl(0.0), fl(1.0)]).expect("valid");
         for query in [PrimOp::LogEvidence, PrimOp::Ess, PrimOp::Samples] {
             let error = call(query, std::slice::from_ref(&normal)).expect_err("not applicable");
             assert_eq!(error.code, codes::NOT_APPLICABLE, "{}", query.name());
@@ -688,14 +981,14 @@ mod tests {
             codes::NOT_APPLICABLE
         );
         // Beta and Gamma quantiles are the two v0.1 leaves out.
-        let beta = call(PrimOp::Beta, &[Value::Float(2.0), Value::Float(3.0)]).expect("valid");
+        let beta = call(PrimOp::Beta, &[fl(2.0), fl(3.0)]).expect("valid");
         assert_eq!(
-            code(PrimOp::Quantile, &[beta, Value::Float(0.5)]),
+            code(PrimOp::Quantile, &[beta, fl(0.5)]),
             codes::NOT_APPLICABLE
         );
         // A probability outside [0, 1] is a bad argument, not an inapplicable one.
         assert_eq!(
-            code(PrimOp::Quantile, &[normal, Value::Float(1.5)]),
+            code(PrimOp::Quantile, &[normal, fl(1.5)]),
             codes::BAD_PARAMETER
         );
     }
@@ -705,11 +998,17 @@ mod tests {
     fn applicable_queries_answer() {
         let die = call(PrimOp::UniformInt, &[Value::Int(1), Value::Int(6)]).expect("valid");
         match call(PrimOp::Mean, std::slice::from_ref(&die)).expect("mean") {
-            Value::Float(x) => assert!((x - 3.5).abs() < 1e-12, "mean = {x}"),
+            Value::Float(x) => {
+                let x = x.get();
+                assert!((x - 3.5).abs() < 1e-12, "mean = {x}")
+            }
             other => panic!("expected a Float, got {}", other.kind_name()),
         }
-        match call(PrimOp::Quantile, &[die.clone(), Value::Float(0.5)]).expect("quantile") {
-            Value::Float(x) => assert!((x - 3.0).abs() < 1e-12, "median = {x}"),
+        match call(PrimOp::Quantile, &[die.clone(), fl(0.5)]).expect("quantile") {
+            Value::Float(x) => {
+                let x = x.get();
+                assert!((x - 3.0).abs() < 1e-12, "median = {x}")
+            }
             other => panic!("expected a Float, got {}", other.kind_name()),
         }
         // `table` of a finite support is a list of value–probability pairs.
@@ -720,7 +1019,7 @@ mod tests {
                     .iter()
                     .map(|item| match item {
                         Value::Tuple(fields) => match fields[1] {
-                            Value::Float(p) => p,
+                            Value::Float(p) => p.get(),
                             _ => panic!("the second field is a probability"),
                         },
                         _ => panic!("pairs"),

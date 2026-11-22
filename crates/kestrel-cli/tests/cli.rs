@@ -497,3 +497,23 @@ fn run_prints_an_inferred_distribution() {
     assert!(text.contains("true   0.7500"), "{text}");
     assert!(text.contains("false  0.2500"), "{text}");
 }
+
+/// `MH(n, burn)` keeps the last `n` of `burn + n` states. Checked here, small, on
+/// purpose: this binary runs before `criteria`, whose `MH(20000, 2000)` would run for
+/// hours under a chain that took `burn · n` steps, so a wrong step count fails in
+/// seconds instead of hiding behind a timeout.
+#[test]
+fn run_keeps_the_last_n_states_of_mh() {
+    let path = source_file(
+        "mh_len.ksr",
+        "model m() -> Float {\n    sample(Normal(0.0, 1.0))\n}\nprint(len(infer(MH(4, 3), m()).samples))\n",
+    );
+    let out = kestrel(&["run", path.to_str().unwrap()]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), "4\n");
+}

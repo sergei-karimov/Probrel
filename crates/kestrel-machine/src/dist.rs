@@ -3,8 +3,12 @@
 //!
 //! Two invariants hold for every `Dist` that exists:
 //!
-//! - **parameters are valid** — they are checked once, when the constructor runs,
-//!   so `sample`, `log_prob`, `mean` and `variance` cannot fail;
+//! - **parameters are valid** — they are checked once, when the constructor runs.
+//!   Valid parameters do not make every computation defined, though: at extreme
+//!   ones a sampler or a statistic may have no admissible answer, and then it is
+//!   K0514 rather than a `NaN` (stage 2 spec § 3.3). So `sample` and `log_prob`
+//!   either give a number or [`Undefined`], and a statistic that becomes a program
+//!   value passes through [`Dist::defined`];
 //! - **weights are normalized** — `Exact` holds `log p` summing to one and
 //!   `Empirical` holds `log w` summing to one, with the evidence kept apart in
 //!   `log_z`, so every query reads the same numbers.
@@ -20,8 +24,9 @@ use rand_core::Rng;
 
 use kestrel_core::ir::Program;
 
-use crate::num::{lgamma, logsumexp, norm_inv};
-use crate::value::{Value, compare_values, print_value};
+use crate::error::{Fault, Undefined, codes};
+use crate::num::{defined, lgamma, logsumexp, norm_inv};
+use crate::value::{NotNan, Value, canonical, compare_values, print_value};
 
 /// The ten built-in distributions of § 4.9. Parameters are validated by the
 /// constructors below.
@@ -164,7 +169,9 @@ impl<'p> Builtin<'p> {
                 }
             }
             if !merged {
-                aggregated.push((v.clone(), scaled));
+                // `-0.0` and `0.0` merged above, as one value; the row keeps `0.0`
+                // whichever came first (stage 2 spec § 3.4).
+                aggregated.push((canonical(v), scaled));
             }
         }
         sort_table(&mut aggregated)?;
@@ -325,9 +332,9 @@ fn no_negative_zero(x: f64) -> f64 {
 fn log_width(a: f64, b: f64) -> f64 {
     let width = b - a;
     if width.is_finite() {
-        width.ln()
+        libm::log(width)
     } else {
-        (0.5 * b - 0.5 * a).ln() + std::f64::consts::LN_2
+        libm::log(0.5 * b - 0.5 * a) + std::f64::consts::LN_2
     }
 }
 
@@ -383,18 +390,35 @@ fn below(rng: &mut dyn Rng, n: u64) -> u64 {
     }
 }
 
+/// How many rounds a rejection sampler may reject before the machine gives up on
+/// itself. Every sampler bounded by it accepts with probability above `π/4` per round,
+/// so a thousand rejections in a row has probability below `0.22¹⁰⁰⁰ ≈ 10⁻⁶⁶⁰`: reaching
+/// the bound means the sampler gives no number at these parameters, not that it was
+/// unlucky. It returns `None` instead of spinning forever, and [`Builtin::sample`]
+/// turns that into K0514 naming the distribution (stage 2 spec § 3.1 p. 6).
+const MAX_REJECTIONS: usize = 1000;
+
 /// Standard normal by the polar Box–Muller method: no tables, and only
-/// `next_u64` consumed.
-fn std_normal(rng: &mut dyn Rng) -> f64 {
-    loop {
+/// `next_u64` consumed. The point is taken strictly inside the unit circle and away
+/// from its centre, where `ln s / s` has no value.
+fn std_normal(rng: &mut dyn Rng) -> Option<f64> {
+    for _ in 0..MAX_REJECTIONS {
         let u = 2.0 * unit(rng) - 1.0;
         let v = 2.0 * unit(rng) - 1.0;
         let s = u * u + v * v;
         if s > 0.0 && s < 1.0 {
-            return u * (-2.0 * s.ln() / s).sqrt();
+            return Some(u * (-2.0 * libm::log(s) / s).sqrt());
         }
     }
+    None
 }
+/// Whether `count_quantile` answers `q` by the log-space walk: strictly below
+/// `10⁻¹²`, the crossover its comment measures. At `10⁻¹²` itself both walks return the
+/// same `k`, so the boundary is a choice of side, and this is the side chosen.
+fn in_log_space(q: f64) -> bool {
+    q < 1e-12
+}
+
 /// The quantile of a count distribution: the smallest `k` whose cumulative
 /// probability reaches `q`.
 ///
@@ -449,8 +473,8 @@ fn count_quantile(
     };
     // A `q` this small lives where linear sums have no digits left; the log-space
     // walk answers it exactly.
-    if q < 1e-12 {
-        let log_q = q.ln();
+    if in_log_space(q) {
+        let log_q = libm::log(q);
         let mut log_f = log_pmf(from);
         let mut log_acc = f64::NEG_INFINITY;
         let mut k = from;
@@ -463,14 +487,14 @@ fn count_quantile(
             if r <= 0.0 {
                 return k as f64;
             }
-            log_f += r.ln();
+            log_f += libm::log(r);
             k += 1;
         }
     }
     // The walk starts at the mode, never at an edge of the window: forty sigma
     // out the pmf is below `1e-300` and underflows to zero, and a recurrence that
     // starts from zero stays there.
-    let at_mode = log_pmf(mode).exp();
+    let at_mode = libm::exp(log_pmf(mode));
     // Everything strictly below the mode, by walking down: `f(k−1) = f(k)/r(k−1)`.
     let mut below = 0.0;
     let mut f = at_mode;
@@ -630,15 +654,15 @@ impl Envelope {
     ///   carries `u` otherwise, and two multiplications and a division add three
     ///   more, so `|δ_r| ≤ 4u`. The **left** tail uses the reciprocal
     ///   `1/r(left−1)`, one division more: `2u` for `Poisson`, `5u` for `Binomial`.
-    /// - `r^d` through `powi`, which squares repeatedly: at most `2·log₂ d`
-    ///   multiplications, so `(1+u)^{2log₂ d} − 1 ≈ 2u·log₂ d`, on top of the
-    ///   ratio's own error amplified by the exponent, `d·|δ_r| ≤ 4u·d`.
+    /// - `r^d` through `libm::pow` (not `powi`, whose repeated squaring is
+    ///   neither correctly rounded nor the same code on every platform): its error
+    ///   is below one ulp, so at most `2u`, on top of the ratio's own error
+    ///   amplified by the exponent, `d·|δ_r| ≤ 4u·d`.
     /// - one multiplication by `f(edge)` and two in the acceptance test: `3u`.
     ///
-    /// Total `≤ 5u·d + 2u·log₂ d + 3u` in the worst case (the left tail of a
-    /// `Binomial`), and since `4ε·d = 8u·d` and `128ε = 256u ≥ 2u·log₂ d + 3u` for
-    /// every `d` an `f64` can hold, the term `4·ε·(d_max + 32)` covers all of it
-    /// with room. `d` is bounded too, and by the
+    /// Total `≤ 5u·d + 5u` in the worst case (the left tail of a `Binomial`),
+    /// and since `4ε·d = 8u·d` and `128ε = 256u ≥ 5u`, the term
+    /// `4·ε·(d_max + 32)` covers all of it with room. `d` is bounded too, and by the
     /// generator rather than by taste: `unit` returns a multiple of `2⁻⁵³`, so the
     /// smallest positive uniform is `2⁻⁵³` and `j = ⌊ln u / ln r⌋` can never exceed
     /// `ln(2⁻⁵³)/ln r` — 186 steps at λ = 30, 374 281 at λ = 10⁸, about 37 σ at
@@ -697,7 +721,7 @@ impl Envelope {
         let max_steps = |r: f64| {
             const U_MIN: f64 = 1.0 / (1u64 << 53) as f64;
             if r > 0.0 && r < 1.0 {
-                (U_MIN.ln() / r.ln()).ceil()
+                (libm::log(U_MIN) / libm::log(r)).ceil()
             } else {
                 0.0
             }
@@ -715,18 +739,18 @@ impl Envelope {
             mass_flat: (right - left + 1) as f64 * f_mode,
             mass_right: tail(f_right, ratio_right),
             mass_left: tail(f_left, ratio_left),
-            margin: 16.0 * f64::EPSILON * scale * scale.max(2.0).ln()
+            margin: 16.0 * f64::EPSILON * scale * libm::log(scale.max(2.0))
                 + 4.0 * f64::EPSILON * (max_steps(ratio_right).max(max_steps(ratio_left)) + 32.0),
         }
     }
 
     fn g(&self, k: i64) -> f64 {
-        if k >= self.left && k <= self.right {
-            self.f_mode
-        } else if k > self.right {
-            self.f_right * self.ratio_right.powi((k - self.right) as i32)
+        if k > self.right {
+            self.f_right * libm::pow(self.ratio_right, (k - self.right) as f64)
+        } else if k < self.left {
+            self.f_left * libm::pow(self.ratio_left, (self.left - k) as f64)
         } else {
-            self.f_left * self.ratio_left.powi((self.left - k) as i32)
+            self.f_mode
         }
     }
 
@@ -742,10 +766,10 @@ impl Envelope {
                 self.left + (unit(rng) * width) as i64
             } else if piece < self.mass_flat + self.mass_right {
                 // Geometric with ratio `ratio_right`, starting one past the piece.
-                let j = (unit_open(rng).ln() / self.ratio_right.ln()) as i64;
+                let j = (libm::log(unit_open(rng)) / libm::log(self.ratio_right)) as i64;
                 self.right.saturating_add(1).saturating_add(j)
             } else {
-                let j = (unit_open(rng).ln() / self.ratio_left.ln()) as i64;
+                let j = (libm::log(unit_open(rng)) / libm::log(self.ratio_left)) as i64;
                 self.left.saturating_sub(1).saturating_sub(j)
             };
             if k < self.lo || self.hi.is_some_and(|h| k > h) {
@@ -811,26 +835,34 @@ fn sample_outward(
     }
 }
 
-/// `Gamma(shape, 1)` by Marsaglia–Tsang, with the boost for `shape < 1`.
-fn std_gamma(rng: &mut dyn Rng, shape: f64) -> f64 {
+/// `Gamma(shape, 1)` by Marsaglia–Tsang, with the boost for `shape < 1`; `None` when
+/// it, or the normal inside it, exhausts `MAX_REJECTIONS`.
+fn std_gamma(rng: &mut dyn Rng, shape: f64) -> Option<f64> {
     if shape < 1.0 {
-        let g = std_gamma(rng, shape + 1.0);
-        return g * unit_open(rng).powf(1.0 / shape);
+        let g = std_gamma(rng, shape + 1.0)?;
+        return Some(g * libm::pow(unit_open(rng), 1.0 / shape));
     }
     let d = shape - 1.0 / 3.0;
     let c = 1.0 / (9.0 * d).sqrt();
-    loop {
-        let x = std_normal(rng);
+    for _ in 0..MAX_REJECTIONS {
+        let x = std_normal(rng)?;
         let v = 1.0 + c * x;
         if v <= 0.0 {
             continue;
         }
         let v = v * v * v;
         let u = unit_open(rng);
-        if u.ln() < 0.5 * x * x + d - d * v + d * (v.ln()) {
-            return d * v;
+        if marsaglia_tsang_accepts(u, x, d, v) {
+            return Some(d * v);
         }
     }
+    None
+}
+
+/// The acceptance test of Marsaglia–Tsang, `ln u < x²/2 + d − d·v + d·ln v`: strict,
+/// as the method states it, so a candidate exactly on the boundary is rejected.
+fn marsaglia_tsang_accepts(u: f64, x: f64, d: f64, v: f64) -> bool {
+    libm::log(u) < 0.5 * x * x + d - d * v + d * (libm::log(v))
 }
 
 // --- built-in operations -------------------------------------------------
@@ -840,22 +872,42 @@ fn std_gamma(rng: &mut dyn Rng, shape: f64) -> f64 {
 fn numeric(v: &Value<'_>) -> f64 {
     match v {
         Value::Int(n) => *n as f64,
-        Value::Float(x) => *x,
+        Value::Float(x) => x.get(),
         _ => unreachable!("`Num` guarantees a numeric value"),
     }
 }
 
-/// `log(x)` that stays `-inf` instead of producing `NaN` at zero.
+/// `log(x)` of a probability or a weight: `-inf` at zero, and never `NaN` for a
+/// negative argument, which can only be a rounding residue of `1 - p`.
 fn ln_or_neg_inf(x: f64) -> f64 {
-    if x > 0.0 { x.ln() } else { f64::NEG_INFINITY }
+    libm::log(x.max(0.0))
 }
 
 impl<'p> Builtin<'p> {
-    /// The log density (continuous) or log probability (discrete) of `v`.
+    /// The log density (continuous) or log probability (discrete) of `v`, or K0514
+    /// naming the distribution and the value when the formula has no answer there.
     /// A value outside the support — including `±∞` — gives `-inf` (§ 4.9).
-    pub fn log_prob(&self, v: &Value<'p>) -> f64 {
+    ///
+    /// Only `Beta` and `Gamma` can fail, and only at extreme parameters: their
+    /// formulas add `lgamma` terms that overflow to `inf` against a logarithmic term
+    /// that overflows to `-inf`, so `Beta(MAX, MAX).log_prob(0.5)` is `inf - inf`
+    /// (stage 2 spec § 3.3). The other formulas never meet an infinity of each sign.
+    pub fn log_prob(&self, v: &Value<'p>) -> Result<f64, Undefined> {
+        defined(self.log_density(v), || {
+            format!(
+                "`log_prob` от `{}` в {:?} не определено",
+                self.signature(),
+                numeric(v)
+            )
+        })
+    }
+
+    /// The formula behind [`Builtin::log_prob`], unchecked. The discrete
+    /// distributions use it directly for their pmf: no term of theirs reaches an
+    /// infinity, so it cannot be `NaN` there.
+    fn log_density(&self, v: &Value<'p>) -> f64 {
         if let Value::Float(x) = v {
-            if !x.is_finite() {
+            if !x.get().is_finite() {
                 return f64::NEG_INFINITY;
             }
         }
@@ -875,7 +927,7 @@ impl<'p> Builtin<'p> {
                 // The span is computed in i128: `UniformInt(i64::MIN, i64::MAX)`
                 // is a valid distribution whose width overflows i64.
                 Value::Int(k) if k >= lo && k <= hi => {
-                    no_negative_zero(-((int_span(*lo, *hi) as f64).ln()))
+                    no_negative_zero(-(libm::log(int_span(*lo, *hi) as f64)))
                 }
                 _ => f64::NEG_INFINITY,
             },
@@ -898,13 +950,13 @@ impl<'p> Builtin<'p> {
             Builtin::Poisson(lambda) => match v {
                 Value::Int(k) if *k >= 0 => {
                     let k = *k as f64;
-                    k * lambda.ln() - lambda - lgamma(k + 1.0)
+                    k * libm::log(*lambda) - lambda - lgamma(k + 1.0)
                 }
                 _ => f64::NEG_INFINITY,
             },
             Builtin::Normal(mu, sigma) => {
                 let z = (numeric(v) - mu) / sigma;
-                -0.5 * z * z - sigma.ln() - 0.5 * std::f64::consts::TAU.ln()
+                -0.5 * z * z - libm::log(*sigma) - 0.5 * libm::log(std::f64::consts::TAU)
             }
             Builtin::Uniform(a, b) => {
                 let x = numeric(v);
@@ -919,7 +971,9 @@ impl<'p> Builtin<'p> {
                 if x <= 0.0 || x >= 1.0 {
                     return f64::NEG_INFINITY;
                 }
-                (alpha - 1.0) * x.ln() + (beta - 1.0) * (1.0 - x).ln() + lgamma(alpha + beta)
+                (alpha - 1.0) * libm::log(x)
+                    + (beta - 1.0) * libm::log(1.0 - x)
+                    + lgamma(alpha + beta)
                     - lgamma(*alpha)
                     - lgamma(*beta)
             }
@@ -928,21 +982,25 @@ impl<'p> Builtin<'p> {
                 if x <= 0.0 {
                     return f64::NEG_INFINITY;
                 }
-                shape * rate.ln() + (shape - 1.0) * x.ln() - rate * x - lgamma(*shape)
+                shape * libm::log(*rate) + (shape - 1.0) * libm::log(x) - rate * x - lgamma(*shape)
             }
             Builtin::Exponential(rate) => {
                 let x = numeric(v);
                 if x < 0.0 {
                     f64::NEG_INFINITY
                 } else {
-                    rate.ln() - rate * x
+                    libm::log(*rate) - rate * x
                 }
             }
         }
     }
 
-    pub fn sample(&self, rng: &mut dyn Rng) -> Value<'p> {
-        match self {
+    /// A draw, or K0514 when the algorithm gives no number at these parameters:
+    /// `Beta(5e-324, 5e-324)` draws two gammas that both underflow to zero, and
+    /// `0 / 0` is not a value (stage 2 spec § 3.3). Only the continuous samplers
+    /// compute a `Float`; the others pick an `Int`, a `Bool` or a table entry.
+    pub fn sample(&self, rng: &mut dyn Rng) -> Result<Value<'p>, Undefined> {
+        Ok(match self {
             Builtin::Bernoulli(p) => Value::Bool(unit(rng) < *p),
             Builtin::Categorical(table) => {
                 let u = unit(rng);
@@ -955,7 +1013,7 @@ impl<'p> Builtin<'p> {
                     acc += w;
                     last = Some(v);
                     if u < acc {
-                        return v.clone();
+                        return Ok(v.clone());
                     }
                 }
                 // Rounding can leave `u` just above the last boundary; the answer
@@ -976,7 +1034,7 @@ impl<'p> Builtin<'p> {
             }
             Builtin::Binomial(n, p) => {
                 let mode = (((*n as f64 + 1.0) * p).floor() as i64).clamp(0, *n);
-                let pmf = |k: i64| self.log_prob(&Value::Int(k)).exp();
+                let pmf = |k: i64| libm::exp(self.log_density(&Value::Int(k)));
                 let mean = *n as f64 * p;
                 if mean.min(*n as f64 - mean) < 10.0 {
                     // A narrow distribution: the walk touches a handful of terms,
@@ -997,7 +1055,7 @@ impl<'p> Builtin<'p> {
             Builtin::Poisson(lambda) => {
                 if *lambda < 30.0 {
                     // Knuth: multiply uniforms until the product drops below e^-λ.
-                    let limit = (-lambda).exp();
+                    let limit = libm::exp(-lambda);
                     let mut product = unit_open(rng);
                     let mut k = 0i64;
                     while product > limit {
@@ -1008,7 +1066,7 @@ impl<'p> Builtin<'p> {
                 } else {
                     // Above 30 the walk from the mode costs O(√λ) pmf evaluations
                     // per draw; the envelope costs about 1.28 attempts at any λ.
-                    let pmf = |k: i64| self.log_prob(&Value::Int(k)).exp();
+                    let pmf = |k: i64| libm::exp(self.log_density(&Value::Int(k)));
                     let envelope = Envelope::new(
                         lambda.floor() as i64,
                         lambda.sqrt(),
@@ -1021,18 +1079,54 @@ impl<'p> Builtin<'p> {
                     Value::Int(envelope.sample(rng, pmf))
                 }
             }
-            Builtin::Normal(mu, sigma) => Value::Float(mu + sigma * std_normal(rng)),
+            Builtin::Normal(mu, sigma) => {
+                let x = std_normal(rng).ok_or_else(|| self.exhausted())?;
+                self.drawn(mu + sigma * x)?
+            }
             // Interpolated rather than `a + (b - a) * u`: the width of a valid
             // range such as (-1.7e308, 1.7e308) overflows, while this form does
             // not.
-            Builtin::Uniform(a, b) => Value::Float(lerp(*a, *b, unit(rng))),
+            Builtin::Uniform(a, b) => self.drawn(lerp(*a, *b, unit(rng)))?,
             Builtin::Beta(alpha, beta) => {
-                let x = std_gamma(rng, *alpha);
-                let y = std_gamma(rng, *beta);
-                Value::Float(x / (x + y))
+                let x = std_gamma(rng, *alpha).ok_or_else(|| self.exhausted())?;
+                let y = std_gamma(rng, *beta).ok_or_else(|| self.exhausted())?;
+                self.drawn(x / (x + y))?
             }
-            Builtin::Gamma(shape, rate) => Value::Float(std_gamma(rng, *shape) / rate),
-            Builtin::Exponential(rate) => Value::Float(-unit_open(rng).ln() / rate),
+            Builtin::Gamma(shape, rate) => {
+                let g = std_gamma(rng, *shape).ok_or_else(|| self.exhausted())?;
+                self.drawn(g / rate)?
+            }
+            Builtin::Exponential(rate) => self.drawn(-libm::log(unit_open(rng)) / rate)?,
+        })
+    }
+
+    /// A drawn number as a value, or K0514 naming the distribution and its parameters.
+    fn drawn(&self, x: f64) -> Result<Value<'p>, Undefined> {
+        Value::float(x, || {
+            format!(
+                "`{}`: сэмплирование дало неопределённое значение",
+                self.signature()
+            )
+        })
+    }
+
+    /// K0514 for a rejection sampler that exhausted `MAX_REJECTIONS`, naming the
+    /// distribution and its parameters.
+    fn exhausted(&self) -> Undefined {
+        Undefined(format!(
+            "`{}`: сэмплирование не дало числа — алгоритм отверг {MAX_REJECTIONS} \
+             кандидатов подряд",
+            self.signature()
+        ))
+    }
+
+    /// The distribution as a program writes it, for a message. A `Categorical` needs
+    /// the program to print its values, so it is named without them; no message that
+    /// uses this one is about a `Categorical`.
+    fn signature(&self) -> String {
+        match numeric_args(self) {
+            Some(args) => format!("{}({args})", self.name()),
+            None => format!("{}(…)", self.name()),
         }
     }
 
@@ -1061,12 +1155,12 @@ impl<'p> Builtin<'p> {
                     .collect(),
             ),
             Builtin::UniformInt(lo, hi) => {
-                let log_p = no_negative_zero(-((int_span(*lo, *hi) as f64).ln()));
+                let log_p = no_negative_zero(-(libm::log(int_span(*lo, *hi) as f64)));
                 Some((*lo..=*hi).map(|k| (Value::Int(k), log_p)).collect())
             }
             Builtin::Binomial(n, _) => Some(
                 (0..=*n)
-                    .map(|k| (Value::Int(k), self.log_prob(&Value::Int(k))))
+                    .map(|k| (Value::Int(k), self.log_density(&Value::Int(k))))
                     .collect(),
             ),
             _ => None,
@@ -1076,7 +1170,13 @@ impl<'p> Builtin<'p> {
     pub fn mean(&self) -> f64 {
         match self {
             Builtin::Bernoulli(p) => *p,
-            Builtin::Categorical(table) => table.iter().map(|(v, w)| numeric(v) * w).sum(),
+            // A row of weight zero cannot occur and takes no part, as in `weighted_mean`:
+            // `inf · 0` would otherwise make the mean undefined.
+            Builtin::Categorical(table) => table
+                .iter()
+                .filter(|(_, w)| *w > 0.0)
+                .map(|(v, w)| numeric(v) * w)
+                .sum(),
             Builtin::UniformInt(lo, hi) => (*lo as f64 + *hi as f64) / 2.0,
             Builtin::Binomial(n, p) => *n as f64 * p,
             Builtin::Poisson(lambda) => *lambda,
@@ -1096,6 +1196,7 @@ impl<'p> Builtin<'p> {
                 let mean = self.mean();
                 table
                     .iter()
+                    .filter(|(_, w)| *w > 0.0)
                     .map(|(v, w)| {
                         let d = numeric(v) - mean;
                         d * d * w
@@ -1188,7 +1289,7 @@ impl<'p> Builtin<'p> {
                     (mean * (1.0 - p)).sqrt(),
                     0,
                     Some(*n),
-                    |k| self.log_prob(&Value::Int(k)),
+                    |k| self.log_density(&Value::Int(k)),
                     |k| {
                         if k >= *n {
                             0.0
@@ -1212,7 +1313,7 @@ impl<'p> Builtin<'p> {
                     lambda.sqrt(),
                     0,
                     None,
-                    |k| self.log_prob(&Value::Int(k)),
+                    |k| self.log_density(&Value::Int(k)),
                     |k| lambda / (k + 1) as f64,
                 )
             }
@@ -1226,7 +1327,7 @@ impl<'p> Builtin<'p> {
                     // `-ln(1)/rate`, which is negative zero, and a loss printed as
                     // `-0.0` sends its reader looking for a sign error that is not
                     // there. Every other value is unchanged — adding zero is exact.
-                    no_negative_zero(-(1.0 - q).ln() / rate)
+                    no_negative_zero(-libm::log(1.0 - q) / rate)
                 }
             }
             Builtin::Beta(..) | Builtin::Gamma(..) => return None,
@@ -1240,7 +1341,7 @@ fn discrete_quantile(support: &[(Value<'_>, f64)], q: f64) -> f64 {
     let mut acc = 0.0;
     let mut last = None;
     for (v, log_p) in support {
-        let p = log_p.exp();
+        let p = libm::exp(*log_p);
         // A zero-probability entry is not an answer: at q = 0 the quantile is the
         // smallest value that can actually occur.
         if p <= 0.0 {
@@ -1260,14 +1361,12 @@ fn discrete_quantile(support: &[(Value<'_>, f64)], q: f64) -> f64 {
 impl<'p> Dist<'p> {
     /// The exact result of `Enumerate`: aggregates equal values, sorts them and
     /// normalizes, keeping the evidence in `log_z`.
-    pub fn exact(points: Vec<(Value<'p>, f64)>) -> Result<Self, BuildError> {
+    pub fn exact(points: Vec<(Value<'p>, f64)>) -> Result<Self, Fault> {
         check_weights(&points)?;
-        let mut table = aggregate(points)?;
+        let mut table =
+            aggregate(points).map_err(|message| Fault::new(codes::NOT_COMPARABLE, message))?;
         let log_z = logsumexp(&table.iter().map(|(_, w)| *w).collect::<Vec<_>>());
-        require(
-            log_z > f64::NEG_INFINITY,
-            "все выполнения получили нулевой вес",
-        )?;
+        some_weight(log_z)?;
         for (_, w) in table.iter_mut() {
             *w -= log_z;
         }
@@ -1277,16 +1376,10 @@ impl<'p> Dist<'p> {
     /// The result of a sampling strategy: keeps the points in sampling order and
     /// normalizes their weights; `log_z` is the evidence, when the strategy has
     /// one.
-    pub fn empirical(
-        points: Vec<(Value<'p>, f64)>,
-        log_z: Option<f64>,
-    ) -> Result<Self, BuildError> {
+    pub fn empirical(points: Vec<(Value<'p>, f64)>, log_z: Option<f64>) -> Result<Self, Fault> {
         check_weights(&points)?;
         let total = logsumexp(&points.iter().map(|(_, w)| *w).collect::<Vec<_>>());
-        require(
-            total > f64::NEG_INFINITY,
-            "все выполнения получили нулевой вес",
-        )?;
+        some_weight(total)?;
         let points = points
             .into_iter()
             .map(|(v, w)| (v, w - total))
@@ -1301,9 +1394,9 @@ impl<'p> Dist<'p> {
     /// The result of a Markov chain: equal weights, no evidence, and an effective
     /// sample size the chain itself measured rather than one implied by weights
     /// that are all the same.
-    pub fn chain(points: Vec<(Value<'p>, f64)>, ess: f64) -> Result<Self, BuildError> {
+    pub fn chain(points: Vec<(Value<'p>, f64)>, ess: f64) -> Result<Self, Fault> {
         check_weights(&points)?;
-        let total = (points.len() as f64).ln();
+        let total = libm::log(points.len() as f64);
         let points = points
             .into_iter()
             .map(|(v, _)| (v, -total))
@@ -1335,9 +1428,11 @@ impl<'p> Dist<'p> {
         }
     }
 
-    pub fn log_prob(&self, v: &Value<'p>) -> f64 {
-        match self {
-            Dist::Builtin(b) => b.log_prob(v),
+    /// Only a built-in computes a formula, so only it can fail; a table reads
+    /// normalized weights, which are numbers or `-inf`.
+    pub fn log_prob(&self, v: &Value<'p>) -> Result<f64, Undefined> {
+        Ok(match self {
+            Dist::Builtin(b) => b.log_prob(v)?,
             Dist::Exact { table, .. } => {
                 match table
                     .binary_search_by(|(u, _)| compare_values(u, v).unwrap_or(Ordering::Less))
@@ -1354,15 +1449,35 @@ impl<'p> Dist<'p> {
                     .collect();
                 logsumexp(&equal)
             }
+        })
+    }
+
+    /// A draw; only a built-in sampler computes a number, so only it can fail.
+    pub fn sample(&self, rng: &mut dyn Rng) -> Result<Value<'p>, Undefined> {
+        match self {
+            Dist::Builtin(b) => b.sample(rng),
+            Dist::Exact { table, .. } => Ok(pick(table, rng)),
+            Dist::Empirical { points, .. } => Ok(pick(points, rng)),
         }
     }
 
-    pub fn sample(&self, rng: &mut dyn Rng) -> Value<'p> {
-        match self {
-            Dist::Builtin(b) => b.sample(rng),
-            Dist::Exact { table, .. } => pick(table, rng),
-            Dist::Empirical { points, .. } => pick(points, rng),
-        }
+    /// `x`, the answer of the query `query` about this distribution, as a program
+    /// value — or K0514 naming the query and the distribution (stage 2 spec § 3.2).
+    /// `Categorical([(inf, 0.5), (-inf, 0.5)]).mean` is `inf - inf`, and it is here,
+    /// not in each statistic, that such an answer is refused: everything that hands a
+    /// statistic to the program — the query itself and the printing of a
+    /// distribution — passes through this one door.
+    pub fn defined(&self, query: &str, x: f64, program: &Program) -> Result<NotNan, Undefined> {
+        NotNan::or_undefined(x, || {
+            let of = match self {
+                Dist::Builtin(b) => match print_builtin(b, program) {
+                    Ok(text) => format!("`{text}`"),
+                    Err(_) => format!("`{}`", b.name()),
+                },
+                _ => format!("{} распределения", self.kind()),
+            };
+            format!("`{query}` от {of} не определено")
+        })
     }
 
     pub fn support_len(&self) -> Option<u128> {
@@ -1419,8 +1534,8 @@ impl<'p> Dist<'p> {
         }
     }
 
-    /// The log-density of an **observation**, or why this distribution cannot answer at
-    /// all (§ 7.2).
+    /// Whether this distribution can answer an **observation** of `value` at all
+    /// (§ 7.2): K0513 when it cannot.
     ///
     /// A distribution of samples has no density: its points are atoms, and a continuous
     /// value almost never lands on one. Answering `-inf` would be arithmetically true and
@@ -1428,16 +1543,24 @@ impl<'p> Dist<'p> {
     /// «the posterior is undefined» (K0512) under a weighted strategy and *nothing at
     /// all* under `Forward`, which ignores observations. § 7.2 has promised a dedicated
     /// error since v0.1; it was never built, and no test asked for it through five plans.
-    pub fn observe_log_prob(&self, value: &Value<'p>) -> Result<f64, BuildError> {
+    pub fn observable(&self, value: &Value<'p>) -> Result<(), Fault> {
         if matches!(self, Dist::Empirical { .. }) && value.contains_float() {
-            return Err(
+            return Err(Fault::new(
+                codes::OBSERVE_EMPIRICAL_CONTINUOUS,
                 "`observe` на эмпирическом непрерывном распределении не поддерживается: \
                  его точки — атомы, и плотности у него нет; наблюдайте встроенное \
-                 распределение или сравнивайте значения через `condition`"
-                    .to_string(),
-            );
+                 распределение или сравнивайте значения через `condition`",
+            ));
         }
-        Ok(self.log_prob(value))
+        Ok(())
+    }
+
+    /// The log-density of an observation, or why there is none: K0513 from
+    /// [`Dist::observable`], K0514 for a density with no value (stage 2 spec § 3.3) —
+    /// never K0512, which a `NaN` weight used to turn into.
+    pub fn observe_log_prob(&self, value: &Value<'p>) -> Result<f64, Fault> {
+        self.observable(value)?;
+        Ok(self.log_prob(value)?)
     }
 
     /// `None` for a built-in distribution and for `Forward`, which has no
@@ -1466,7 +1589,7 @@ impl<'p> Dist<'p> {
                 // it is the familiar `1 / Σw²`; with weights that sum to one only up to
                 // the rounding of `exp(ln w)`, it is the form that still answers `n` for
                 // `n` equal weights.
-                let sum_sq = compensated_sum(points.iter().map(|(_, w)| (2.0 * w).exp()));
+                let sum_sq = compensated_sum(points.iter().map(|(_, w)| libm::exp(2.0 * w)));
                 let total = total_weight(points);
                 Some(normalized(total * total, sum_sq))
             }
@@ -1487,7 +1610,7 @@ impl<'p> Dist<'p> {
         };
         Some(Ok(log_table
             .into_iter()
-            .map(|(v, log_p)| (v, log_p.exp()))
+            .map(|(v, log_p)| (v, libm::exp(log_p)))
             .collect()))
     }
 
@@ -1507,13 +1630,13 @@ impl<'p> Dist<'p> {
             Dist::Exact { table, .. } => Some(
                 table
                     .iter()
-                    .map(|(v, log_p)| (v.clone(), log_p.exp()))
+                    .map(|(v, log_p)| (v.clone(), libm::exp(*log_p)))
                     .collect(),
             ),
             Dist::Empirical { points, .. } => Some(
                 points
                     .iter()
-                    .map(|(v, log_w)| (v.clone(), log_w.exp()))
+                    .map(|(v, log_w)| (v.clone(), libm::exp(*log_w)))
                     .collect(),
             ),
         }
@@ -1524,20 +1647,53 @@ impl<'p> Dist<'p> {
 /// `NaN` or `+∞` weight would poison normalization, an empty table has no
 /// distribution, and a value that cannot be compared cannot be aggregated or
 /// looked up. `-∞` is fine — it is a point with zero weight.
-fn check_weights(points: &[(Value<'_>, f64)]) -> Result<(), BuildError> {
-    require(!points.is_empty(), "распределение не может быть пустым")?;
+///
+/// Each refusal has its own code. The strategies guard every weight where it is
+/// formed, so from a program only the comparison can fail here; the others are
+/// checked by the tests of this module (stage 2 spec § 3.6). An empty table would
+/// come from a strategy that ran zero times — a bad strategy parameter, K0506.
+fn check_weights(points: &[(Value<'_>, f64)]) -> Result<(), Fault> {
+    if points.is_empty() {
+        return Err(Fault::new(
+            codes::BAD_PARAMETER,
+            "распределение не может быть пустым",
+        ));
+    }
     for (v, w) in points {
-        require(
-            !w.is_nan() && *w < f64::INFINITY,
-            format!("вес выполнения должен быть числом или `-inf`, а не {w}"),
-        )?;
-        require(
-            v.comparable(),
-            "значения этого вида нельзя сравнивать: функция или модель не может \
-             быть значением распределения",
-        )?;
+        if w.is_nan() {
+            return Err(Fault::new(
+                codes::UNDEFINED,
+                format!("вес выполнения не определён: у значения {v:?} вес NaN"),
+            ));
+        }
+        if *w == f64::INFINITY {
+            return Err(Fault::new(
+                codes::BAD_PARAMETER,
+                "вес выполнения должен быть числом или `-inf`, а не inf",
+            ));
+        }
+        if !v.comparable() {
+            return Err(Fault::new(
+                codes::NOT_COMPARABLE,
+                "значения этого вида нельзя сравнивать: функция или модель не может \
+                 быть значением распределения",
+            ));
+        }
     }
     Ok(())
+}
+
+/// K0512 when the weights, already summed in log space, leave nothing: every
+/// execution was rejected, so there is no posterior to normalize.
+fn some_weight(log_total: f64) -> Result<(), Fault> {
+    if log_total > f64::NEG_INFINITY {
+        Ok(())
+    } else {
+        Err(Fault::new(
+            codes::ZERO_LIKELIHOOD,
+            "все выполнения получили нулевой вес",
+        ))
+    }
 }
 
 /// Sums the weights of equal values in log space and sorts the result.
@@ -1563,7 +1719,8 @@ fn aggregate<'p>(points: Vec<(Value<'p>, f64)>) -> Result<Vec<(Value<'p>, f64)>,
             Some((u, acc)) if compare_values(u, &v) == Some(Ordering::Equal) => {
                 *acc = logsumexp(&[*acc, w]);
             }
-            _ => merged.push((v, w)),
+            // The representative of the zeros is `0.0` (stage 2 spec § 3.4).
+            _ => merged.push((canonical(&v), w)),
         }
     }
     Ok(merged)
@@ -1575,7 +1732,7 @@ fn pick<'p>(points: &[(Value<'p>, f64)], rng: &mut dyn Rng) -> Value<'p> {
     let mut acc = 0.0;
     let mut last = None;
     for (v, log_w) in points {
-        let w = log_w.exp();
+        let w = libm::exp(*log_w);
         if w <= 0.0 {
             continue;
         }
@@ -1605,7 +1762,13 @@ fn compensated_sum(terms: impl Iterator<Item = f64>) -> f64 {
         };
         sum = next;
     }
-    sum + compensation
+    // Once the sum is infinite the compensation is `inf - inf`: the plain sum is then
+    // the IEEE answer — the infinity, or `NaN` when both of them were added.
+    if sum.is_finite() {
+        sum + compensation
+    } else {
+        sum
+    }
 }
 
 /// The total weight, which § 7.2 says is one — and which in floating point is one only
@@ -1625,7 +1788,7 @@ fn compensated_sum(terms: impl Iterator<Item = f64>) -> f64 {
 /// starting value, vacuously), and there is no code path that reaches it with an
 /// unvalidated weight to say what would happen instead.
 fn total_weight(points: &[(Value<'_>, f64)]) -> f64 {
-    compensated_sum(points.iter().map(|(_, log_w)| log_w.exp()))
+    compensated_sum(points.iter().map(|(_, log_w)| libm::exp(*log_w)))
 }
 
 /// Divides by the total weight when there is one to divide by. A total of zero means
@@ -1665,31 +1828,46 @@ fn normalized(sum: f64, total: f64) -> f64 {
 /// A conditioned-to-a-point posterior is an ordinary inference result, not a corner
 /// case, so getting it exactly right was worth that trade.
 fn weighted_mean(points: &[(Value<'_>, f64)]) -> f64 {
-    let Some((first, _)) = points.first() else {
+    // An infinity that can occur decides the mean alone: that infinity, or no number
+    // when both of them can (`inf - inf`). Shifting by an infinity would turn every
+    // difference into `NaN`, so this is answered before any shifting.
+    let occurs = |x: f64| possible(points).any(|(v, _)| v == x);
+    match (occurs(f64::INFINITY), occurs(f64::NEG_INFINITY)) {
+        (true, true) => return f64::NAN,
+        (true, false) => return f64::INFINITY,
+        (false, true) => return f64::NEG_INFINITY,
+        (false, false) => {}
+    }
+    // The first finite value, whatever its weight: an impossible point adds an exact
+    // zero to the offset, so it is as good a centre as any.
+    let Some(base) = points
+        .iter()
+        .map(|(v, _)| numeric(v))
+        .find(|x| x.is_finite())
+    else {
         return 0.0;
     };
-    let base = numeric(first);
-    if !base.is_finite() {
-        // Shifting by an infinity would turn every difference into `NaN`, and shifting
-        // by a `NaN` already is one; the plain form at least answers the infinity.
-        let sum = compensated_sum(points.iter().map(|(v, log_w)| numeric(v) * log_w.exp()));
-        return normalized(sum, total_weight(points));
-    }
-    let offset = compensated_sum(
-        points
-            .iter()
-            .map(|(v, log_w)| (numeric(v) - base) * log_w.exp()),
-    );
+    let offset = compensated_sum(possible(points).map(|(x, w)| (x - base) * w));
     base + normalized(offset, total_weight(points))
 }
 
 fn weighted_variance(points: &[(Value<'_>, f64)]) -> f64 {
     let mean = weighted_mean(points);
-    let sum = compensated_sum(points.iter().map(|(v, log_w)| {
-        let d = numeric(v) - mean;
-        d * d * log_w.exp()
+    let sum = compensated_sum(possible(points).map(|(x, w)| {
+        let d = x - mean;
+        d * d * w
     }));
     normalized(sum, total_weight(points))
+}
+
+/// The points that can occur, as `(value, weight)`. A point of weight zero takes no
+/// part in a moment, as it takes none in a quantile: `inf · 0` would turn a value
+/// that cannot occur — a sample the observations rejected — into `NaN`.
+fn possible<'a>(points: &'a [(Value<'_>, f64)]) -> impl Iterator<Item = (f64, f64)> + 'a {
+    points
+        .iter()
+        .map(|(v, log_w)| (numeric(v), libm::exp(*log_w)))
+        .filter(|(_, w)| *w > 0.0)
 }
 
 /// The generalized inverse CDF over weighted points: the smallest value whose
@@ -1697,7 +1875,7 @@ fn weighted_variance(points: &[(Value<'_>, f64)]) -> f64 {
 fn weighted_quantile(points: &[(Value<'_>, f64)], q: f64) -> f64 {
     let mut sorted: Vec<(f64, f64)> = points
         .iter()
-        .map(|(v, log_w)| (numeric(v), log_w.exp()))
+        .map(|(v, log_w)| (numeric(v), libm::exp(*log_w)))
         .collect();
     sorted.sort_by(|(a, _), (b, _)| a.total_cmp(b));
     let mut acc = 0.0;
@@ -1724,10 +1902,13 @@ fn weighted_quantile(points: &[(Value<'_>, f64)], q: f64) -> f64 {
 /// the most probable values otherwise.
 ///
 /// Every branch is deterministic, so golden tests are stable.
-pub fn print_dist(d: &Dist<'_>, program: &Program) -> String {
+///
+/// A summary computes statistics, and printing one with no answer is K0514, as asking
+/// for it would be (stage 2 spec § 3.2) — never a `NaN` on the screen.
+pub fn print_dist(d: &Dist<'_>, program: &Program) -> Result<String, Undefined> {
     const MAX_ROWS: usize = 20;
-    match d {
-        Dist::Builtin(b) => print_builtin(b, program),
+    Ok(match d {
+        Dist::Builtin(b) => print_builtin(b, program)?,
         _ => {
             let table = match d.table() {
                 Some(Ok(table)) => Some(table),
@@ -1735,33 +1916,31 @@ pub fn print_dist(d: &Dist<'_>, program: &Program) -> String {
                 // summary, which does not aggregate.
                 _ => None,
             };
-            let header = header_line(d);
+            let header = header_line(d, program)?;
             match table {
                 Some(table) if table.len() <= MAX_ROWS => {
                     let mut out = header;
                     out.push('\n');
-                    out.push_str(&print_table(&table, program));
+                    out.push_str(&print_table(&table, program)?);
                     out
                 }
                 _ => {
                     let mut out = header;
                     out.push('\n');
-                    out.push_str(&print_summary(d, program, MAX_ROWS));
+                    out.push_str(&print_summary(d, program, MAX_ROWS)?);
                     out
                 }
             }
         }
-    }
+    })
 }
 
-fn print_builtin(b: &Builtin<'_>, program: &Program) -> String {
-    let args = match b {
+/// The parameters of a built-in as a program writes them; `None` for `Categorical`,
+/// whose values need the program to be printed.
+fn numeric_args(b: &Builtin<'_>) -> Option<String> {
+    Some(match b {
         Builtin::Bernoulli(p) => format!("{p:?}"),
-        Builtin::Categorical(table) => table
-            .iter()
-            .map(|(v, w)| format!("({}, {w:?})", print_value(v, program)))
-            .collect::<Vec<_>>()
-            .join(", "),
+        Builtin::Categorical(_) => return None,
         Builtin::UniformInt(lo, hi) => format!("{lo}, {hi}"),
         Builtin::Binomial(n, p) => format!("{n}, {p:?}"),
         Builtin::Poisson(lambda) => format!("{lambda:?}"),
@@ -1770,20 +1949,34 @@ fn print_builtin(b: &Builtin<'_>, program: &Program) -> String {
         Builtin::Beta(alpha, beta) => format!("{alpha:?}, {beta:?}"),
         Builtin::Gamma(shape, rate) => format!("{shape:?}, {rate:?}"),
         Builtin::Exponential(rate) => format!("{rate:?}"),
-    };
-    match b {
-        // A categorical prints as the list it was built from.
-        Builtin::Categorical(_) => format!("Categorical([{args}])"),
-        _ => format!("{}({args})", b.name()),
-    }
+    })
 }
 
-fn header_line(d: &Dist<'_>) -> String {
+/// A built-in prints as its constructor call. The values of a `Categorical` are
+/// comparable, so no distribution hides among them and this never fails in
+/// practice; the `Result` is what `print_value` returns.
+fn print_builtin(b: &Builtin<'_>, program: &Program) -> Result<String, Undefined> {
+    Ok(match (b, numeric_args(b)) {
+        (_, Some(args)) => format!("{}({args})", b.name()),
+        // A categorical prints as the list it was built from.
+        (Builtin::Categorical(table), None) => {
+            let rows = table
+                .iter()
+                .map(|(v, w)| Ok(format!("({}, {w:?})", print_value(v, program)?)))
+                .collect::<Result<Vec<_>, Undefined>>()?;
+            format!("Categorical([{}])", rows.join(", "))
+        }
+        (_, None) => unreachable!("only `Categorical` has no numeric arguments"),
+    })
+}
+
+fn header_line(d: &Dist<'_>, program: &Program) -> Result<String, Undefined> {
     let mut header = match d {
         Dist::Exact { table, .. } => format!("точное распределение: {} значений", table.len()),
         Dist::Empirical { points, .. } => {
             let mut text = format!("выборочное распределение: n = {}", points.len());
             if let Some(ess) = d.ess() {
+                let ess = d.defined("ess", ess, program)?.get();
                 text.push_str(&format!(", ESS = {:.1}", ess));
             }
             text
@@ -1791,14 +1984,18 @@ fn header_line(d: &Dist<'_>) -> String {
         Dist::Builtin(_) => unreachable!("handled by `print_dist`"),
     };
     if let Some(log_z) = d.log_evidence() {
+        let log_z = d.defined("log_evidence", log_z, program)?.get();
         header.push_str(&format!(", log Z = {log_z:.4}"));
     }
-    header
+    Ok(header)
 }
 
 /// `значение | вероятность | полоса`, twenty blocks wide at probability one.
-fn print_table(table: &[(Value<'_>, f64)], program: &Program) -> String {
-    let labels: Vec<String> = table.iter().map(|(v, _)| print_value(v, program)).collect();
+fn print_table(table: &[(Value<'_>, f64)], program: &Program) -> Result<String, Undefined> {
+    let labels = table
+        .iter()
+        .map(|(v, _)| print_value(v, program))
+        .collect::<Result<Vec<String>, Undefined>>()?;
     let width = labels.iter().map(|l| l.chars().count()).max().unwrap_or(0);
     let mut out = String::new();
     for (label, (_, p)) in labels.iter().zip(table) {
@@ -1810,10 +2007,10 @@ fn print_table(table: &[(Value<'_>, f64)], program: &Program) -> String {
         out.push_str(row.trim_end());
         out.push('\n');
     }
-    out
+    Ok(out)
 }
 
-fn print_summary(d: &Dist<'_>, program: &Program, max_rows: usize) -> String {
+fn print_summary(d: &Dist<'_>, program: &Program, max_rows: usize) -> Result<String, Undefined> {
     let points = match d {
         Dist::Exact { table, .. } => table.clone(),
         Dist::Empirical { points, .. } => points.clone(),
@@ -1835,32 +2032,33 @@ fn print_summary(d: &Dist<'_>, program: &Program, max_rows: usize) -> String {
             }
             _ => points
                 .iter()
-                .map(|(v, log_w)| (v.clone(), log_w.exp()))
+                .map(|(v, log_w)| (v.clone(), libm::exp(*log_w)))
                 .collect(),
         };
         let shown = table.len().min(max_rows);
-        out.push_str(&print_table(&table[..shown], program));
+        out.push_str(&print_table(&table[..shown], program)?);
         if table.len() > shown {
             out.push_str(&format!("  … и ещё {} значений\n", table.len() - shown));
         }
-        return out;
+        return Ok(out);
     }
-    let sd = d.variance().max(0.0).sqrt();
-    out.push_str(&format!(
-        "  среднее {:.4}, ст. отклонение {sd:.4}\n",
-        d.mean()
-    ));
+    let mean = d.defined("mean", d.mean(), program)?.get();
+    // Checked before `max`: `f64::max` would quietly turn a `NaN` variance into 0.
+    let variance = d.defined("variance", d.variance(), program)?.get();
+    let sd = variance.max(0.0).sqrt();
+    out.push_str(&format!("  среднее {mean:.4}, ст. отклонение {sd:.4}\n"));
     let quantiles = [0.05, 0.25, 0.5, 0.75, 0.95];
-    let text: Vec<String> = quantiles
+    let text = quantiles
         .iter()
         .map(|q| {
             let value = d.quantile(*q).expect("a numeric table has quantiles");
-            format!("{:.0}% {value:.4}", q * 100.0)
+            let value = d.defined("quantile", value, program)?.get();
+            Ok(format!("{:.0}% {value:.4}", q * 100.0))
         })
-        .collect();
+        .collect::<Result<Vec<String>, Undefined>>()?;
     out.push_str(&format!("  квантили {}\n", text.join(", ")));
     out.push_str(&histogram(&points, 20));
-    out
+    Ok(out)
 }
 
 /// Twenty equal bins between the smallest and the largest value, with the
@@ -1868,7 +2066,7 @@ fn print_summary(d: &Dist<'_>, program: &Program, max_rows: usize) -> String {
 fn histogram(points: &[(Value<'_>, f64)], bins: usize) -> String {
     let xs: Vec<(f64, f64)> = points
         .iter()
-        .map(|(v, log_w)| (numeric(v), log_w.exp()))
+        .map(|(v, log_w)| (numeric(v), libm::exp(*log_w)))
         .collect();
     let lo = xs.iter().map(|(x, _)| *x).fold(f64::INFINITY, f64::min);
     let hi = xs.iter().map(|(x, _)| *x).fold(f64::NEG_INFINITY, f64::max);
@@ -1914,6 +2112,8 @@ fn histogram(points: &[(Value<'_>, f64)], bins: usize) -> String {
 }
 
 #[cfg(test)]
+// Reference values may use the std `f64` methods (stage 2 spec § 5 binds the code under test).
+#[allow(clippy::disallowed_methods)]
 mod tests {
     use rand_chacha::ChaCha20Rng;
     use rand_core::SeedableRng;
@@ -1929,7 +2129,7 @@ mod tests {
     }
 
     fn float(x: f64) -> Value<'static> {
-        Value::Float(x)
+        Value::Float(NotNan::new(x).expect("not NaN"))
     }
 
     fn close(got: f64, want: f64, tol: f64, what: &str) {
@@ -1989,7 +2189,7 @@ mod tests {
         ];
         for (d, v, density) in cases {
             close(
-                d.log_prob(&v).exp(),
+                d.log_prob(&v).unwrap().exp(),
                 density,
                 1e-12,
                 &format!("{} at {v:?}", d.name()),
@@ -2017,7 +2217,7 @@ mod tests {
         ];
         for (d, v) in cases {
             assert_eq!(
-                d.log_prob(&v),
+                d.log_prob(&v).unwrap(),
                 f64::NEG_INFINITY,
                 "{} at {v:?} must be outside the support",
                 d.name()
@@ -2027,12 +2227,22 @@ mod tests {
         assert_eq!(
             Builtin::bernoulli(1.0)
                 .unwrap()
-                .log_prob(&Value::Bool(false)),
+                .log_prob(&Value::Bool(false))
+                .unwrap(),
             f64::NEG_INFINITY
         );
-        assert_eq!(Builtin::binomial(3, 0.0).unwrap().log_prob(&int(0)), 0.0);
         assert_eq!(
-            Builtin::binomial(3, 0.0).unwrap().log_prob(&int(1)),
+            Builtin::binomial(3, 0.0)
+                .unwrap()
+                .log_prob(&int(0))
+                .unwrap(),
+            0.0
+        );
+        assert_eq!(
+            Builtin::binomial(3, 0.0)
+                .unwrap()
+                .log_prob(&int(1))
+                .unwrap(),
             f64::NEG_INFINITY
         );
     }
@@ -2114,9 +2324,9 @@ mod tests {
             })
             .collect();
         assert_eq!(values, vec![1, 3], "sorted, duplicates merged");
-        close(d.log_prob(&int(1)).exp(), 2.0 / 6.0, 1e-12, "p(1)");
-        close(d.log_prob(&int(3)).exp(), 4.0 / 6.0, 1e-12, "p(3)");
-        assert_eq!(d.log_prob(&int(2)), f64::NEG_INFINITY);
+        close(d.log_prob(&int(1)).unwrap().exp(), 2.0 / 6.0, 1e-12, "p(1)");
+        close(d.log_prob(&int(3)).unwrap().exp(), 4.0 / 6.0, 1e-12, "p(3)");
+        assert_eq!(d.log_prob(&int(2)).unwrap(), f64::NEG_INFINITY);
         close(d.mean(), (2.0 + 12.0) / 6.0, 1e-12, "mean");
     }
 
@@ -2210,16 +2420,16 @@ mod tests {
             let mut rng = rng();
             let mut sum = 0.0;
             for _ in 0..n {
-                let v = d.sample(&mut rng);
+                let v = d.sample(&mut rng).expect("drawn");
                 assert!(
-                    d.log_prob(&v) > f64::NEG_INFINITY,
+                    d.log_prob(&v).unwrap() > f64::NEG_INFINITY,
                     "{} produced {v:?} outside its own support",
                     d.name()
                 );
                 sum += match v {
                     Value::Bool(b) => b as i64 as f64,
                     Value::Int(k) => k as f64,
-                    Value::Float(x) => x,
+                    Value::Float(x) => x.get(),
                     other => panic!("unexpected {other:?}"),
                 };
             }
@@ -2308,8 +2518,11 @@ mod tests {
             "log evidence is the raw total",
         );
         close(d.mean(), 0.25 + 3.75, 1e-12, "mean");
-        assert!(d.log_prob(&int(5)) <= 0.0, "tabular log_prob is ≤ 0");
-        assert_eq!(d.log_prob(&int(2)), f64::NEG_INFINITY);
+        assert!(
+            d.log_prob(&int(5)).unwrap() <= 0.0,
+            "tabular log_prob is ≤ 0"
+        );
+        assert_eq!(d.log_prob(&int(2)).unwrap(), f64::NEG_INFINITY);
         assert_eq!(d.ess(), None, "an exact table has no sample size");
         // `samples` on Exact is the table (§ 4.11).
         assert_eq!(d.samples().unwrap().len(), 2);
@@ -2320,9 +2533,12 @@ mod tests {
         let points = vec![(int(1), 0.0), (int(2), 0.0), (int(1), 0.0)];
         let d = Dist::empirical(points, Some(1.5)).unwrap();
         // Equal weights: log_prob(1) = ln(2/3), log_prob(2) = ln(1/3).
-        close(d.log_prob(&int(1)).exp(), 2.0 / 3.0, 1e-12, "p(1)");
-        close(d.log_prob(&int(2)).exp(), 1.0 / 3.0, 1e-12, "p(2)");
-        assert!(d.log_prob(&int(1)) <= 0.0, "tabular log_prob is ≤ 0");
+        close(d.log_prob(&int(1)).unwrap().exp(), 2.0 / 3.0, 1e-12, "p(1)");
+        close(d.log_prob(&int(2)).unwrap().exp(), 1.0 / 3.0, 1e-12, "p(2)");
+        assert!(
+            d.log_prob(&int(1)).unwrap() <= 0.0,
+            "tabular log_prob is ≤ 0"
+        );
         close(d.ess().unwrap(), 3.0, 1e-12, "equal weights give ess = n");
         assert_eq!(d.log_evidence(), Some(1.5));
         // `table` aggregates, `samples` keeps every point.
@@ -2365,7 +2581,7 @@ mod tests {
         )
         .unwrap();
         for (name, d) in [("exact", exact), ("empirical", empirical)] {
-            let want = d.log_prob(&int(1)).exp();
+            let want = d.log_prob(&int(1)).unwrap().exp();
             assert!(
                 (want - 2.0 / 3.0).abs() < 1e-12,
                 "{name}: the table itself says p(1) = {want}"
@@ -2373,7 +2589,7 @@ mod tests {
             let mut rng = rng();
             let mut ones = 0;
             for _ in 0..n {
-                if matches!(d.sample(&mut rng), Value::Int(1)) {
+                if matches!(d.sample(&mut rng).expect("drawn"), Value::Int(1)) {
                     ones += 1;
                 }
             }
@@ -2393,8 +2609,8 @@ mod tests {
     #[test]
     fn categorical_survives_extreme_weights() {
         let d = Builtin::categorical(&[(int(1), f64::MAX), (int(2), f64::MAX)]).unwrap();
-        close(d.log_prob(&int(1)).exp(), 0.5, 1e-12, "p(1)");
-        close(d.log_prob(&int(2)).exp(), 0.5, 1e-12, "p(2)");
+        close(d.log_prob(&int(1)).unwrap().exp(), 0.5, 1e-12, "p(1)");
+        close(d.log_prob(&int(2)).unwrap().exp(), 0.5, 1e-12, "p(2)");
         let total: f64 = d
             .support()
             .unwrap()
@@ -2405,8 +2621,13 @@ mod tests {
         // A tiny weight beside a huge one keeps its (vanishing) place as long as
         // the ratio is representable: 1 / f64::MAX is about 5.6e-309.
         let skewed = Builtin::categorical(&[(int(1), f64::MAX), (int(2), 1.0)]).unwrap();
-        close(skewed.log_prob(&int(1)).exp(), 1.0, 1e-12, "p(1) ≈ 1");
-        let tiny = skewed.log_prob(&int(2));
+        close(
+            skewed.log_prob(&int(1)).unwrap().exp(),
+            1.0,
+            1e-12,
+            "p(1) ≈ 1",
+        );
+        let tiny = skewed.log_prob(&int(2)).unwrap();
         assert!(
             tiny > f64::NEG_INFINITY && tiny < -700.0,
             "a representable tiny probability must survive: log p = {tiny}"
@@ -2417,12 +2638,12 @@ mod tests {
         let unrepresentable =
             Builtin::categorical(&[(int(1), f64::MAX), (int(2), f64::MIN_POSITIVE)]).unwrap();
         assert_eq!(
-            unrepresentable.log_prob(&int(2)),
+            unrepresentable.log_prob(&int(2)).unwrap(),
             f64::NEG_INFINITY,
             "below 5e-324 of the largest weight the probability underflows"
         );
         close(
-            unrepresentable.log_prob(&int(1)).exp(),
+            unrepresentable.log_prob(&int(1)).unwrap().exp(),
             1.0,
             1e-12,
             "the surviving value takes the whole mass",
@@ -2435,7 +2656,7 @@ mod tests {
     fn uniform_int_covers_the_whole_i64_range() {
         let d = Builtin::uniform_int(i64::MIN, i64::MAX).unwrap();
         assert_eq!(d.support_len(), Some(1u128 << 64));
-        let log_p = d.log_prob(&int(0));
+        let log_p = d.log_prob(&int(0)).unwrap();
         close(
             log_p,
             -(64.0 * std::f64::consts::LN_2),
@@ -2445,12 +2666,12 @@ mod tests {
         assert!(d.variance().is_finite(), "variance must not overflow");
         // Both endpoints belong to the support, and draws land on both sides of
         // zero — a broken offset would collapse into one half.
-        assert!(d.log_prob(&int(i64::MIN)) > f64::NEG_INFINITY);
-        assert!(d.log_prob(&int(i64::MAX)) > f64::NEG_INFINITY);
+        assert!(d.log_prob(&int(i64::MIN)).unwrap() > f64::NEG_INFINITY);
+        assert!(d.log_prob(&int(i64::MAX)).unwrap() > f64::NEG_INFINITY);
         let mut rng = rng();
         let (mut negative, mut positive) = (0, 0);
         for _ in 0..1000 {
-            match d.sample(&mut rng) {
+            match d.sample(&mut rng).expect("drawn") {
                 Value::Int(k) if k < 0 => negative += 1,
                 Value::Int(_) => positive += 1,
                 other => panic!("expected an Int, got {other:?}"),
@@ -2464,7 +2685,7 @@ mod tests {
         let almost = Builtin::uniform_int(i64::MIN + 1, i64::MAX).unwrap();
         assert_eq!(almost.support_len(), Some((1u128 << 64) - 1));
         for _ in 0..1000 {
-            match almost.sample(&mut rng) {
+            match almost.sample(&mut rng).expect("drawn") {
                 Value::Int(k) => assert!(k > i64::MIN),
                 other => panic!("expected an Int, got {other:?}"),
             }
@@ -2483,7 +2704,7 @@ mod tests {
             let mut rng = rng();
             let mut counts = std::collections::BTreeMap::new();
             for _ in 0..n {
-                match d.sample(&mut rng) {
+                match d.sample(&mut rng).expect("drawn") {
                     Value::Int(k) => *counts.entry(k).or_insert(0u32) += 1,
                     other => panic!("expected an Int, got {other:?}"),
                 }
@@ -2497,7 +2718,7 @@ mod tests {
                 other => panic!("unexpected {}", other.name()),
             };
             for k in (mode - 60).max(0)..=(mode + 60) {
-                let want = d.log_prob(&int(k)).exp();
+                let want = d.log_prob(&int(k)).unwrap().exp();
                 if want > 0.01 {
                     let got = *counts.get(&k).unwrap_or(&0) as f64 / n as f64;
                     // The count of one outcome is binomial, so four standard
@@ -2528,7 +2749,7 @@ mod tests {
                 };
                 let k = sample_outward(unit(&mut rng), mode, 0, hi, |k| {
                     calls += 1;
-                    d.log_prob(&int(k)).exp()
+                    d.log_prob(&int(k)).unwrap().exp()
                 });
                 worst_calls = worst_calls.max(calls);
                 sum += k as f64;
@@ -2547,25 +2768,68 @@ mod tests {
         }
     }
 
-    /// Both tabular constructors reject input that would poison normalization.
+    /// Every tabular constructor rejects input that would poison normalization, and
+    /// each refusal carries its own code: the driver reports the code it is handed,
+    /// so a numeric failure stays K0514 instead of becoming "not comparable" (stage 2
+    /// spec § 3.3). From a program only the comparison can fail — the strategies guard
+    /// every weight where it is formed — so the other codes are held here (§ 3.6).
     #[test]
     fn tabular_constructors_reject_unusable_weights() {
+        type Build = fn(Vec<(Value<'static>, f64)>) -> Result<Dist<'static>, Fault>;
+        let code = |built: Result<Dist<'static>, Fault>| built.err().map(|f| f.code);
         let f: Value<'static> = Value::Builtin(kestrel_core::ir::PrimOp::Len);
-        for build in [
-            Dist::exact as fn(Vec<(Value<'static>, f64)>) -> Result<Dist<'static>, BuildError>,
-            |points| Dist::empirical(points, None),
+        for (name, build) in [
+            ("exact", Dist::exact as Build),
+            ("empirical", |points| Dist::empirical(points, None)),
+            ("chain", |points| Dist::chain(points, 1.0)),
         ] {
-            assert!(build(vec![]).is_err(), "empty");
-            assert!(build(vec![(int(1), f64::NAN)]).is_err(), "NaN weight");
-            assert!(build(vec![(int(1), f64::INFINITY)]).is_err(), "+inf weight");
-            assert!(
-                build(vec![(int(1), f64::NEG_INFINITY)]).is_err(),
-                "no mass at all"
+            assert_eq!(
+                code(build(vec![])),
+                Some(codes::BAD_PARAMETER),
+                "{name}: empty"
             );
-            assert!(build(vec![(f.clone(), 0.0)]).is_err(), "function value");
+            let nan = build(vec![(int(1), 0.0), (int(2), f64::NAN)]).err();
+            assert_eq!(
+                nan.as_ref().map(|f| f.code),
+                Some(codes::UNDEFINED),
+                "{name}: NaN weight"
+            );
+            assert_eq!(
+                nan.map(|f| f.message).as_deref(),
+                Some("вес выполнения не определён: у значения 2 вес NaN"),
+                "{name}: message"
+            );
+            assert_eq!(
+                code(build(vec![(int(1), 0.0), (int(2), f64::INFINITY)])),
+                Some(codes::BAD_PARAMETER),
+                "{name}: +inf weight"
+            );
+            assert_eq!(
+                code(build(vec![(int(1), 0.0), (f.clone(), 0.0)])),
+                Some(codes::NOT_COMPARABLE),
+                "{name}: function value"
+            );
             // A zero-weight point beside a real one is fine.
             assert!(build(vec![(int(1), 0.0), (int(2), f64::NEG_INFINITY)]).is_ok());
         }
+        // A chain has equal weights by construction, so only the weighted kinds can
+        // lose all their mass — and that is the zero likelihood of K0512.
+        for (name, build) in [
+            ("exact", Dist::exact as Build),
+            ("empirical", |points| Dist::empirical(points, None)),
+        ] {
+            assert_eq!(
+                code(build(vec![(int(1), f64::NEG_INFINITY)])),
+                Some(codes::ZERO_LIKELIHOOD),
+                "{name}: no mass at all"
+            );
+        }
+        // A function hidden inside a tuple is refused with the same code.
+        let hidden: Value<'static> = Value::Tuple(Rc::new([int(1), f.clone()]));
+        assert_eq!(
+            code(Dist::exact(vec![(hidden, 0.0)])),
+            Some(codes::NOT_COMPARABLE)
+        );
     }
 
     /// At `q = 0` the answer is the smallest value that can actually occur, not
@@ -2621,7 +2885,7 @@ mod tests {
             (1.7e308_f64 - -1.7e308_f64).is_infinite(),
             "the width really does overflow"
         );
-        let log_p = wide.log_prob(&float(0.0));
+        let log_p = wide.log_prob(&float(0.0)).unwrap();
         assert!(log_p.is_finite(), "log density is {log_p}");
         close(
             log_p,
@@ -2637,8 +2901,9 @@ mod tests {
         );
         let mut rng = rng();
         for _ in 0..1000 {
-            match wide.sample(&mut rng) {
+            match wide.sample(&mut rng).expect("drawn") {
                 Value::Float(x) => {
+                    let x = x.get();
                     assert!(x.is_finite(), "sampled {x}");
                     assert!((-1.7e308..=1.7e308).contains(&x), "sampled {x}");
                 }
@@ -2650,11 +2915,12 @@ mod tests {
         // which is what a finite log density says.
         let same_sign = Builtin::uniform(1.0e307, 1.7e308).unwrap();
         for _ in 0..1000 {
-            match same_sign.sample(&mut rng) {
+            match same_sign.sample(&mut rng).expect("drawn") {
                 Value::Float(x) => {
+                    let x = x.get();
                     assert!((1.0e307..=1.7e308).contains(&x), "sampled {x}");
                     assert!(
-                        same_sign.log_prob(&float(x)).is_finite(),
+                        same_sign.log_prob(&float(x)).unwrap().is_finite(),
                         "a draw outside its own support: {x}"
                     );
                 }
@@ -2664,7 +2930,7 @@ mod tests {
         // A half-width range keeps the straightforward path working.
         let ordinary = Builtin::uniform(-1.0, 3.0).unwrap();
         close(
-            ordinary.log_prob(&float(0.0)),
+            ordinary.log_prob(&float(0.0)).unwrap(),
             -(4.0_f64.ln()),
             1e-12,
             "log density",
@@ -2679,7 +2945,7 @@ mod tests {
         let d = Builtin::categorical(&[(int(1), 0.0), (int(2), 1.0), (int(3), 0.0)]).unwrap();
         let mut rng = rng();
         for _ in 0..2000 {
-            match d.sample(&mut rng) {
+            match d.sample(&mut rng).expect("drawn") {
                 Value::Int(2) => {}
                 other => panic!("drew {other:?}, which has no mass"),
             }
@@ -2688,7 +2954,7 @@ mod tests {
         let table =
             Dist::empirical(vec![(int(7), 0.0), (int(9), f64::NEG_INFINITY)], None).unwrap();
         for _ in 0..500 {
-            match table.sample(&mut rng) {
+            match table.sample(&mut rng).expect("drawn") {
                 Value::Int(7) => {}
                 other => panic!("drew {other:?}, which has no mass"),
             }
@@ -2839,7 +3105,7 @@ mod tests {
                     lambda.sqrt(),
                     lambda,
                     None,
-                    |k| d.log_prob(&int(k)).exp(),
+                    |k| d.log_prob(&int(k)).unwrap().exp(),
                     |k| lambda / (k + 1) as f64,
                 );
             }
@@ -2866,7 +3132,7 @@ mod tests {
                 (mean * (1.0 - p)).sqrt(),
                 n as f64,
                 Some(n),
-                |k| d.log_prob(&int(k)).exp(),
+                |k| d.log_prob(&int(k)).unwrap().exp(),
                 move |k| {
                     if k >= n {
                         0.0
@@ -2888,7 +3154,7 @@ mod tests {
             let calls = std::cell::Cell::new(0u64);
             let pmf = |k: i64| {
                 calls.set(calls.get() + 1);
-                d.log_prob(&int(k)).exp()
+                d.log_prob(&int(k)).unwrap().exp()
             };
             let envelope = Envelope::new(
                 lambda.floor() as i64,
@@ -2974,7 +3240,7 @@ mod tests {
                     continue;
                 }
                 let got = d.quantile(q).unwrap();
-                let want = brute(|k| d.log_prob(&int(k)).exp(), q, hi);
+                let want = brute(|k| d.log_prob(&int(k)).unwrap().exp(), q, hi);
                 assert!(
                     (got - want).abs() < 0.5,
                     "{}: quantile({q}) = {got}, brute force says {want}",
@@ -3193,7 +3459,7 @@ mod tests {
     fn envelope_masses_match_a_direct_sum() {
         for (n, p) in [(10i64, 0.9), (10, 0.1), (12, 0.5), (40, 0.75)] {
             let d = Builtin::binomial(n, p).unwrap();
-            let pmf = |k: i64| d.log_prob(&int(k)).exp();
+            let pmf = |k: i64| d.log_prob(&int(k)).unwrap().exp();
             let mean = n as f64 * p;
             let mode = (((n as f64 + 1.0) * p).floor() as i64).clamp(0, n);
             let ratio = move |k: i64| {
@@ -3332,7 +3598,7 @@ mod tests {
     fn envelope_tails_agree_with_an_independent_computation() {
         for (n, p) in [(20i64, 0.5), (200, 0.1), (1000, 0.5)] {
             let d = Builtin::binomial(n, p).unwrap();
-            let pmf = |k: i64| d.log_prob(&int(k)).exp();
+            let pmf = |k: i64| d.log_prob(&int(k)).unwrap().exp();
             let mean = n as f64 * p;
             let mode = (((n as f64 + 1.0) * p).floor() as i64).clamp(0, n);
             let ratio = move |k: i64| {
@@ -3404,5 +3670,416 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A density whose formula meets an infinity of each sign is K0514 naming the
+    /// distribution and the point — and an observation of it says the same, with its
+    /// own code rather than the K0512 a `NaN` weight used to become (stage 2 spec
+    /// § 3.3). The question an empirical distribution cannot answer keeps K0513.
+    #[test]
+    fn a_density_with_no_value_is_refused_by_name() {
+        let max = f64::MAX;
+        let beta = Dist::Builtin(Builtin::beta(max, max).unwrap());
+        let refusal = Undefined(
+            "`log_prob` от `Beta(1.7976931348623157e308, 1.7976931348623157e308)` в 0.5 \
+             не определено"
+                .to_string(),
+        );
+        assert_eq!(beta.log_prob(&float(0.5)), Err(refusal.clone()));
+        assert_eq!(
+            beta.observe_log_prob(&float(0.5)),
+            Err(Fault::from(refusal))
+        );
+        // Outside the support there is no formula to fail: `-inf`, as always.
+        assert_eq!(beta.log_prob(&float(1.5)), Ok(f64::NEG_INFINITY));
+
+        let gamma = Dist::Builtin(Builtin::gamma(max, max).unwrap());
+        assert!(gamma.log_prob(&float(1.0)).is_err());
+
+        let ordinary = Dist::Builtin(Builtin::beta(2.0, 3.0).unwrap());
+        assert_eq!(
+            ordinary.observe_log_prob(&float(0.5)),
+            Ok(ordinary.log_prob(&float(0.5)).unwrap())
+        );
+        let sampled = Dist::empirical(vec![(float(0.5), 0.0)], None).unwrap();
+        assert_eq!(
+            sampled.observe_log_prob(&float(0.5)).map_err(|f| f.code),
+            Err(codes::OBSERVE_EMPIRICAL_CONTINUOUS)
+        );
+        assert_eq!(sampled.observable(&int(1)), Ok(()));
+    }
+
+    /// Every constructor refuses a `NaN` parameter itself and names it (K0506 at the
+    /// call). No program can reach this any more — `0.0 / 0.0` stops at the division
+    /// (stage 2 spec § 3.6) — so the guard is held here, where `NaN` can be passed in.
+    #[test]
+    fn every_constructor_refuses_a_nan_parameter_by_name() {
+        let nan = f64::NAN;
+        let cases: Vec<(&str, Result<Builtin<'static>, BuildError>, &[&str])> = vec![
+            (
+                "Bernoulli",
+                Builtin::bernoulli(nan),
+                &["`Bernoulli`", "`p`"],
+            ),
+            (
+                "Categorical",
+                Builtin::categorical(&[(int(1), nan)]),
+                &["`Categorical`", "вес"],
+            ),
+            (
+                "Binomial",
+                Builtin::binomial(10, nan),
+                &["`Binomial`", "`p`"],
+            ),
+            ("Poisson", Builtin::poisson(nan), &["`Poisson`", "`λ`"]),
+            ("Normal μ", Builtin::normal(nan, 1.0), &["`Normal`", "`μ`"]),
+            ("Normal σ", Builtin::normal(0.0, nan), &["`Normal`", "`σ`"]),
+            (
+                "Uniform a",
+                Builtin::uniform(nan, 1.0),
+                &["`Uniform`", "`a`"],
+            ),
+            (
+                "Uniform b",
+                Builtin::uniform(0.0, nan),
+                &["`Uniform`", "`b`"],
+            ),
+            ("Beta α", Builtin::beta(nan, 1.0), &["`Beta`", "`α`"]),
+            ("Beta β", Builtin::beta(1.0, nan), &["`Beta`", "`β`"]),
+            ("Gamma k", Builtin::gamma(nan, 1.0), &["`Gamma`", "`k`"]),
+            (
+                "Gamma rate",
+                Builtin::gamma(1.0, nan),
+                &["`Gamma`", "`rate`"],
+            ),
+            (
+                "Exponential",
+                Builtin::exponential(nan),
+                &["`Exponential`", "`rate`"],
+            ),
+        ];
+        for (what, built, names) in cases {
+            let message = built.expect_err(what);
+            for name in names {
+                assert!(message.contains(name), "{what}: {message}");
+            }
+        }
+        // The tabular results refuse a `NaN` weight the same way.
+        assert!(Dist::exact(vec![(int(1), nan)]).is_err());
+        assert!(Dist::empirical(vec![(int(1), nan)], None).is_err());
+        assert!(Dist::chain(vec![(int(1), nan)], 1.0).is_err());
+    }
+
+    /// `Beta(5e-324, 5e-324)` draws two gammas that underflow to zero, and `0 / 0` is
+    /// not a value: the sampler answers K0514 naming the distribution, where it used
+    /// to hand the program a `NaN` (stage 2 spec § 3.2).
+    #[test]
+    fn a_sampler_with_no_number_refuses_by_name() {
+        let d = Builtin::beta(5e-324, 5e-324).unwrap();
+        let mut rng = rng();
+        let refused = d.sample(&mut rng).expect_err("0 / 0");
+        assert_eq!(
+            refused.0,
+            "`Beta(5e-324, 5e-324)`: сэмплирование дало неопределённое значение"
+        );
+        // Every draw of an ordinary distribution is still a value.
+        let ordinary = Builtin::beta(2.0, 3.0).unwrap();
+        for _ in 0..100 {
+            assert!(ordinary.sample(&mut rng).is_ok());
+        }
+    }
+
+    fn program() -> Program {
+        Program {
+            enums: vec![],
+            globals: vec![],
+            main: kestrel_core::ir::Expr::Ret(kestrel_core::ir::Atom::Lit(
+                kestrel_syntax::ast::Lit::Unit,
+            )),
+        }
+    }
+
+    /// A statistic with no answer is refused at the one door it passes to become a
+    /// value, and the message names the query and the distribution.
+    #[test]
+    fn a_statistic_with_no_answer_is_refused_by_name() {
+        let p = program();
+        let d = Dist::Builtin(
+            Builtin::categorical(&[(float(f64::INFINITY), 0.5), (float(f64::NEG_INFINITY), 0.5)])
+                .unwrap(),
+        );
+        assert!(d.mean().is_nan(), "the statistic itself stays a plain f64");
+        let refused = d.defined("mean", d.mean(), &p).expect_err("inf - inf");
+        assert_eq!(
+            refused.0,
+            "`mean` от `Categorical([(-inf, 0.5), (inf, 0.5)])` не определено"
+        );
+        let sampled = Dist::empirical(vec![(int(1), 0.0)], None).unwrap();
+        let refused = sampled.defined("ess", f64::NAN, &p).expect_err("NaN");
+        assert_eq!(
+            refused.0,
+            "`ess` от выборочного распределения не определено"
+        );
+        assert_eq!(sampled.defined("ess", 1.0, &p).map(NotNan::get), Ok(1.0));
+    }
+
+    /// Printing a summary computes the mean, and a mean of `inf` and `-inf` stops the
+    /// printing with K0514 instead of showing `NaN` (stage 2 spec § 3.2). The same
+    /// values in a small table print, because a table computes no statistic.
+    #[test]
+    fn printing_a_summary_with_no_mean_is_refused() {
+        let p = program();
+        let mut points: Vec<(Value<'static>, f64)> =
+            (0..30).map(|i| (float(f64::from(i)), 0.0)).collect();
+        points.push((float(f64::INFINITY), 0.0));
+        points.push((float(f64::NEG_INFINITY), 0.0));
+        let wide = Dist::empirical(points, None).unwrap();
+        let refused = print_dist(&wide, &p).expect_err("no mean");
+        assert!(refused.0.contains("`mean`"), "{}", refused.0);
+        let small = Dist::empirical(
+            vec![(float(f64::INFINITY), 0.0), (float(f64::NEG_INFINITY), 0.0)],
+            None,
+        )
+        .unwrap();
+        let text = print_dist(&small, &p).expect("a table needs no statistic");
+        assert!(text.contains("-inf") && !text.contains("NaN"), "{text}");
+    }
+
+    /// The zeros are one value in every canonical table, kept as `0.0` whichever came
+    /// first (stage 2 spec § 3.4), and `log_prob` finds that row from either zero.
+    #[test]
+    fn the_zeros_merge_into_one_row_of_zero() {
+        let p = program();
+        for items in [
+            vec![(float(-0.0), 0.5), (float(0.0), 0.5)],
+            vec![(float(0.0), 0.5), (float(-0.0), 0.5)],
+            vec![(float(-0.0), 1.0)],
+        ] {
+            let d = Dist::Builtin(Builtin::categorical(&items).unwrap());
+            assert_eq!(print_dist(&d, &p).unwrap(), "Categorical([(0.0, 1.0)])");
+            assert_eq!(d.log_prob(&float(-0.0)).unwrap(), 0.0);
+            let exact = Dist::exact(items.iter().map(|(v, _)| (v.clone(), 0.0)).collect()).unwrap();
+            let table = exact.table().unwrap().unwrap();
+            assert_eq!(table.len(), 1);
+            assert_eq!(print_value(&table[0].0, &p).unwrap(), "0.0");
+            assert_eq!(exact.log_prob(&float(-0.0)).unwrap(), 0.0);
+        }
+    }
+
+    /// A generator that replays the uniforms it is given and panics past their end, so
+    /// a sampler under test can neither take more draws than the case allows nor
+    /// reject forever. Each uniform must be a multiple of `2⁻⁵³`, the grid `unit`
+    /// produces, and comes back from `unit` bit for bit.
+    struct Script(std::collections::VecDeque<u64>);
+
+    impl Script {
+        fn of(units: &[f64]) -> Script {
+            Script(
+                units
+                    .iter()
+                    .map(|u| ((u * (1u64 << 53) as f64) as u64) << 11)
+                    .collect(),
+            )
+        }
+    }
+
+    impl rand_core::TryRng for Script {
+        type Error = std::convert::Infallible;
+
+        fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
+            unreachable!("the samplers draw only `next_u64`")
+        }
+
+        fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
+            Ok(self
+                .0
+                .pop_front()
+                .expect("the sampler drew past its script"))
+        }
+
+        fn try_fill_bytes(&mut self, _: &mut [u8]) -> Result<(), Self::Error> {
+            unreachable!("the samplers draw only `next_u64`")
+        }
+    }
+
+    fn as_int(v: &Value<'_>) -> i64 {
+        match v {
+            Value::Int(n) => *n,
+            _ => panic!("an Int was expected"),
+        }
+    }
+
+    /// The polar method takes the point strictly inside the unit circle and away from
+    /// its centre: at `s = 0` and at `s = 1` it draws again, and the answer comes from
+    /// the next pair.
+    #[test]
+    fn the_polar_method_rejects_the_centre_and_the_circle() {
+        let want = 0.5 * (-2.0 * libm::log(0.25) / 0.25).sqrt();
+        // (0.5, 0.5) is the centre, s = 0; (0.0, 0.5) is (-1, 0), s = 1.
+        for first in [[0.5, 0.5], [0.0, 0.5]] {
+            let mut rng = Script::of(&[first[0], first[1], 0.75, 0.5]);
+            assert_eq!(
+                std_normal(&mut rng).map(f64::to_bits),
+                Some(want.to_bits()),
+                "{first:?}"
+            );
+            assert!(rng.0.is_empty(), "both pairs are drawn");
+        }
+    }
+
+    /// A rejection sampler that exhausts its bound gives no number: K0514 naming the
+    /// distribution and its parameters, never a panic (stage 2 spec § 3.1 p. 6). One
+    /// round fewer and the same script still yields a draw, so the bound is exactly
+    /// `MAX_REJECTIONS` rounds.
+    #[test]
+    fn an_exhausted_rejection_sampler_is_refused_by_name() {
+        let refused = |sig: &str| {
+            Err(Undefined(format!(
+                "`{sig}`: сэмплирование не дало числа — алгоритм отверг \
+                 {MAX_REJECTIONS} кандидатов подряд"
+            )))
+        };
+        // The draw as its bits, so a refusal and a number compare in one assertion.
+        let drawn = |r: Result<Value<'_>, Undefined>| {
+            r.map(|v| match v {
+                Value::Float(x) => x.get().to_bits(),
+                _ => panic!("a Float was expected"),
+            })
+        };
+        let script = |rounds: &[(usize, &[f64])]| {
+            let units: Vec<f64> = rounds
+                .iter()
+                .flat_map(|(n, round)| round.repeat(*n))
+                .collect();
+            Script::of(&units)
+        };
+        // The polar method: (0.5, 0.5) is the centre of the circle, rejected every
+        // round; (0.75, 0.5) is accepted.
+        let centre: &[f64] = &[0.5, 0.5];
+        let normal = Builtin::normal(0.0, 1.0).unwrap();
+        let mut rng = script(&[(MAX_REJECTIONS, centre)]);
+        assert_eq!(drawn(normal.sample(&mut rng)), refused("Normal(0.0, 1.0)"));
+        assert!(rng.0.is_empty(), "every round is drawn");
+        let mut rng = script(&[(MAX_REJECTIONS - 1, centre), (1, &[0.75, 0.5])]);
+        let want = 0.5 * (-2.0 * libm::log(0.25) / 0.25).sqrt();
+        assert_eq!(drawn(normal.sample(&mut rng)), Ok(want.to_bits()));
+        assert!(rng.0.is_empty(), "the last round accepts");
+
+        // Marsaglia–Tsang: the polar point (-0.0001, 0) gives x ≈ -6.07, so
+        // `1 + c·x = 1 + x/√(9d)` is negative at every shape below 4.4 and the
+        // candidate is rejected; the point
+        // (0, 0.5) gives x = 0, v = 1, which `u = ½` accepts with the draw `d`.
+        let negative: &[f64] = &[0.49995, 0.5];
+        let gamma = Builtin::gamma(1.0, 1.0).unwrap();
+        let mut rng = script(&[(MAX_REJECTIONS, negative)]);
+        assert_eq!(drawn(gamma.sample(&mut rng)), refused("Gamma(1.0, 1.0)"));
+        assert!(rng.0.is_empty(), "every candidate is drawn");
+        let mut rng = script(&[(MAX_REJECTIONS - 1, negative), (1, &[0.5, 0.75, 0.5])]);
+        assert_eq!(
+            drawn(gamma.sample(&mut rng)),
+            Ok((1.0 - 1.0 / 3.0_f64).to_bits())
+        );
+        assert!(rng.0.is_empty(), "the last candidate is accepted");
+        // The normal inside Marsaglia–Tsang is refused the same way.
+        let mut rng = script(&[(MAX_REJECTIONS, centre)]);
+        assert_eq!(drawn(gamma.sample(&mut rng)), refused("Gamma(1.0, 1.0)"));
+        // The boost for `shape < 1` draws `Gamma(shape + 1)` first.
+        let small = Builtin::gamma(0.5, 2.0).unwrap();
+        let mut rng = script(&[(MAX_REJECTIONS, negative)]);
+        assert_eq!(drawn(small.sample(&mut rng)), refused("Gamma(0.5, 2.0)"));
+        // `Beta` draws two gammas, and either may be the one refused.
+        let beta = Builtin::beta(2.0, 3.0).unwrap();
+        let mut rng = script(&[(MAX_REJECTIONS, negative)]);
+        assert_eq!(drawn(beta.sample(&mut rng)), refused("Beta(2.0, 3.0)"));
+        let mut rng = script(&[(1, &[0.5, 0.75, 0.5]), (MAX_REJECTIONS, negative)]);
+        assert_eq!(drawn(beta.sample(&mut rng)), refused("Beta(2.0, 3.0)"));
+        assert!(rng.0.is_empty(), "the second gamma is drawn to exhaustion");
+    }
+
+    /// Marsaglia–Tsang accepts strictly below its bound: at `x = 0`, `v = 1` the bound
+    /// is `0 + d − d + 0 = 0`, so `u = 1` (`ln u = 0`) is rejected and `u = ½` is not.
+    #[test]
+    fn marsaglia_tsang_accepts_strictly_below_its_bound() {
+        assert!(!marsaglia_tsang_accepts(1.0, 0.0, 2.0, 1.0));
+        assert!(marsaglia_tsang_accepts(0.5, 0.0, 2.0, 1.0));
+        // `x²/2` raises the bound and `−d·v + d·ln v` lowers it: against ln ½ ≈ −0.69
+        // the bound is ≈ 0.46 at (x, v) = (1, 1.2) and ≈ −1.80 at (0, 3).
+        assert!(marsaglia_tsang_accepts(0.5, 1.0, 2.0, 1.2));
+        assert!(!marsaglia_tsang_accepts(0.5, 0.0, 2.0, 3.0));
+    }
+
+    /// The crossover of `count_quantile` lies strictly below `10⁻¹²`.
+    #[test]
+    fn the_log_space_walk_starts_strictly_below_the_crossover() {
+        assert!(!in_log_space(1e-12));
+        assert!(in_log_space(9.99e-13));
+        assert!(!in_log_space(0.5));
+    }
+
+    /// The envelope is the mode's height on `[left, right]`, edges included, and a
+    /// geometric tail beyond each edge. At the edges themselves the pmf is lower than at
+    /// the mode, so a tail that started one step early would be visible.
+    #[test]
+    fn the_envelope_is_flat_up_to_and_including_its_edges() {
+        let (n, p) = (40i64, 0.75);
+        let d = Builtin::binomial(n, p).unwrap();
+        let pmf = |k: i64| d.log_prob(&int(k)).unwrap().exp();
+        let ratio = move |k: i64| (n - k) as f64 * p / ((k + 1) as f64 * (1.0 - p));
+        let mode = 30;
+        let e = Envelope::new(
+            mode,
+            (n as f64 * p * (1.0 - p)).sqrt(),
+            n as f64,
+            0,
+            Some(n),
+            pmf,
+            ratio,
+        );
+        assert!(pmf(e.left) < pmf(mode) && pmf(e.right) < pmf(mode));
+        assert_eq!(e.g(e.left), pmf(mode));
+        assert_eq!(e.g(mode), pmf(mode));
+        assert_eq!(e.g(e.right), pmf(mode));
+        close(
+            e.g(e.right + 1),
+            pmf(e.right) * ratio(e.right),
+            1e-15,
+            "right tail",
+        );
+        close(
+            e.g(e.left - 1),
+            pmf(e.left) / ratio(e.left - 1),
+            1e-15,
+            "left tail",
+        );
+    }
+
+    /// A categorical draw is `u < acc`: a uniform exactly on the boundary between two
+    /// values belongs to the second.
+    #[test]
+    fn a_uniform_on_a_categorical_boundary_picks_the_next_value() {
+        let d = Builtin::categorical(&[(int(1), 1.0), (int(2), 1.0)]).unwrap();
+        assert_eq!(as_int(&d.sample(&mut Script::of(&[0.5])).unwrap()), 2);
+        assert_eq!(as_int(&d.sample(&mut Script::of(&[0.0])).unwrap()), 1);
+    }
+
+    /// A narrow `Binomial` walks outward from its mode `⌊(n + 1)p⌋`, so the smallest
+    /// uniform lands there: for `Binomial(2, 0.4)` that is `1`, the most probable count
+    /// (`⌊np⌋` would be `0`).
+    #[test]
+    fn a_narrow_binomial_walks_out_from_its_mode() {
+        let d = Builtin::binomial(2, 0.4).unwrap();
+        assert_eq!(as_int(&d.sample(&mut Script::of(&[0.0])).unwrap()), 1);
+    }
+
+    /// A sum that reaches an infinity is that infinity, not the `NaN` of its own
+    /// compensation term, and a sum of both infinities has no value.
+    #[test]
+    fn a_compensated_sum_keeps_the_ieee_infinities() {
+        let sum = |xs: &[f64]| compensated_sum(xs.iter().copied());
+        assert_eq!(sum(&[1.0, f64::INFINITY]), f64::INFINITY);
+        assert_eq!(sum(&[f64::NEG_INFINITY, 1.0]), f64::NEG_INFINITY);
+        assert_eq!(sum(&[f64::MAX, f64::MAX]), f64::INFINITY);
+        assert!(sum(&[f64::INFINITY, f64::NEG_INFINITY]).is_nan());
+        assert_eq!(sum(&[0.1, 0.2, 0.3]), 0.6);
     }
 }

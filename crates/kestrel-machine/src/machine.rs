@@ -18,7 +18,7 @@ use crate::addr::Addr;
 use crate::error::{RuntimeError, codes};
 use crate::list::List;
 use crate::prim;
-use crate::value::{Closure, Env, ModelValue, Value, ValueList, values_equal};
+use crate::value::{Closure, Env, ModelValue, NotNan, Value, ValueList, values_equal};
 
 /// What the machine is doing: evaluating an expression, or returning a value.
 #[derive(Clone)]
@@ -289,18 +289,11 @@ impl<'p> Machine<'p> {
             }
             CompKind::Observe(d, v, site) => {
                 let dist = self.atom(d);
+                // `±∞` is just a value outside the support and is left to
+                // `log_prob`. `NaN` needs no check here, nor anywhere inside a
+                // tuple or an `Option`: a `Float` value cannot be `NaN` (stage 2
+                // spec § 3.2).
                 let value = self.atom(v);
-                // § 4.9: `NaN` in an observation is an error, while `±∞` is just
-                // a value outside the support and leaves that to `log_prob`.
-                if let Value::Float(x) = &value {
-                    if x.is_nan() {
-                        return Some(Step::Error(RuntimeError::new(
-                            codes::BAD_PARAMETER,
-                            "`observe` получил `NaN` вместо наблюдения",
-                            c.span,
-                        )));
-                    }
-                }
                 let (addr, next) = self.addr.choice(*site);
                 self.addr = next;
                 Some(Step::Observe {
@@ -312,12 +305,13 @@ impl<'p> Machine<'p> {
             }
             CompKind::Factor(w) => {
                 let log_w = match self.atom(w) {
-                    Value::Float(x) => x,
+                    Value::Float(x) => x.get(),
                     _ => unreachable!("`factor` takes a Float"),
                 };
-                // § 4.9: `NaN` and `+∞` are errors; `-∞` is how a program rejects
-                // a trace, and `condition(false)` relies on it.
-                if log_w.is_nan() || log_w == f64::INFINITY {
+                // § 4.9: `+∞` is an error; `-∞` is how a program rejects a trace,
+                // and `condition(false)` relies on it. `NaN` cannot reach here: a
+                // `Float` value is never `NaN` (stage 2 spec § 3.2).
+                if log_w == f64::INFINITY {
                     return Some(Step::Error(RuntimeError::new(
                         codes::BAD_PARAMETER,
                         format!("`factor` получил недопустимый вес {log_w}"),
@@ -450,7 +444,9 @@ impl<'p> Machine<'p> {
 fn literal<'p>(l: &Lit) -> Value<'p> {
     match l {
         Lit::Int(n) => Value::Int(*n),
-        Lit::Float(x) => Value::Float(*x),
+        // A literal is a decimal the lexer read (`1e999` is `inf`) or a constant
+        // lowering put in (`pi`, the `-inf` of `condition`): never `NaN`.
+        Lit::Float(x) => Value::Float(NotNan::new(*x).expect("a literal is never NaN")),
         Lit::Bool(b) => Value::Bool(*b),
         Lit::Str(s) => Value::str(s),
         Lit::Unit => Value::Unit,

@@ -3,6 +3,10 @@
 //! this file, and the shared contracts — limits, error codes, seeds — covering
 //! all five.
 
+// Reference values may use the std `f64` methods: the libm rule of stage 2 spec § 5
+// (clippy.toml) binds the code under test, and an independent oracle is a feature.
+#![allow(clippy::disallowed_methods)]
+
 mod common;
 
 use common::{close, err, numbers, out, run_with};
@@ -418,6 +422,18 @@ let d = infer(Forward(50), m())
 print(d.mean)
 ");
     close(numbers(&forward)[0], 2.5, 0.6, "the prior mean of 1..4");
+    // The same for an `observe` that can never hold: `Forward` computes its density
+    // (an undefined one is K0514 under every strategy) and then discards it.
+    let observed = out("\
+model m() -> Int {
+    let k = sample(UniformInt(1, 4))
+    observe(UniformInt(1, 4), 10)
+    k
+}
+let d = infer(Forward(50), m())
+print(d.mean)
+");
+    close(numbers(&observed)[0], 2.5, 0.6, "the prior mean of 1..4");
 }
 
 /// `Value::contains_float` walks into tuples, constructors and lists — this is the

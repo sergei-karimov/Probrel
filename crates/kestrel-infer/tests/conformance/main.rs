@@ -22,9 +22,14 @@
 //! - `points` — плотность и квантиль в точках, которых матрица не спрашивает;
 //! - `boundaries` — классы границ параметров десяти конструкторов;
 //! - `lists` — граничные классы списковых функций и `Option` (этап 1);
+//! - `numbers` — числа без `NaN`: арифметика, переводы в `Int`, статистики (этап 2);
 //! - `strategies` — классы поведения модели × пять стратегий;
 //! - `witnesses` — программа-свидетель на каждый код ошибки;
 //! - `codes` — что каждый код объявлен через макрос-регистр.
+
+// Reference values may use the std `f64` methods: the libm rule of stage 2 spec § 5
+// (clippy.toml) binds the code under test, and an independent oracle is a feature.
+#![allow(clippy::disallowed_methods)]
 
 #[macro_use]
 mod support;
@@ -33,6 +38,7 @@ mod boundaries;
 mod codes;
 mod lists;
 mod matrix;
+mod numbers;
 mod points;
 mod strategies;
 mod witnesses;

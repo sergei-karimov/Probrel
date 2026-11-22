@@ -10,6 +10,8 @@ kestrel-syntax.workspace = true
 # Only the `RngCore` trait: the machine never creates a generator, the inference
 # driver passes one in.
 rand_core.workspace = true
+# `exp`, `ln`, `pow` through `libm`, never the platform math library.
+libm.workspace = true
 
 [dev-dependencies]
 # Only the tests compile programs from source; the machine itself never

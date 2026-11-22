@@ -1,0 +1,61 @@
+// Логит-регрессия этапа 2: признаки складываются в логит-пространстве,
+// вероятность возвращает `sigmoid`, апостериорные веса сетки нормирует `logsumexp`.
+
+// Обновление оценки: априорная вероятность 0.2 и три вклада признаков.
+let prior = 0.2
+let contributions = [1.2, -0.4, 0.9]
+let score = fold(contributions, logit(prior), |acc, c| acc + c)
+print(score)
+print(sigmoid(score))
+print(logit(sigmoid(score)))
+
+// Края области: вероятности 0 и 1 — бесконечные логиты, не ошибка.
+print(logit(0.0))
+print(sigmoid(logit(1.0)))
+
+// Данные: признак x и наблюдённый исход y.
+let data = [(-2.0, false), (-1.0, false), (0.0, true), (0.5, false), (1.0, true), (2.0, true)]
+
+fn log_lik(points: List<(Float, Bool)>, slope: Float) -> Float {
+    fold(points, 0.0, |acc, d| {
+        let (x, y) = d
+        let p = sigmoid(slope * x)
+        acc + if y { log(p) } else { log1p(-p) }
+    })
+}
+
+// Сетка наклонов с равномерным априорным: веса нормирует `logsumexp`.
+let slopes = [0.0, 0.5, 1.0, 2.0, 4.0]
+let lls = map(slopes, |s| log_lik(data, s))
+let log_z = logsumexp(lls)
+print(map(lls, |l| exp(l - log_z)))
+print(log_z)
+
+// Тот же вопрос через `infer`: точный перебор той же сетки. Таблица совпадает
+// с весами выше, а log Z без априорного множителя 0.2 — с `logsumexp` правдоподобий.
+model regression(grid: List<Float>, points: List<(Float, Bool)>) -> Float {
+    let slope = sample(Categorical(map(grid, |s| (s, 0.2))))
+    for d in points {
+        let (x, y) = d
+        observe(Bernoulli(sigmoid(slope * x)), y)
+    }
+    slope
+}
+
+let exact = infer(Enumerate, regression(slopes, data))
+print(exact.table)
+print(exact.log_evidence - log(0.2))
+
+// Непрерывный наклон: взвешенная выборка (seed по умолчанию — 0).
+model continuous(points: List<(Float, Bool)>) -> Float {
+    let slope = sample(Normal(0.0, 3.0))
+    for d in points {
+        let (x, y) = d
+        observe(Bernoulli(sigmoid(slope * x)), y)
+    }
+    slope
+}
+
+let sampled = infer(Importance(4000), continuous(data))
+print(sampled.mean)
+print(sigmoid(sampled.mean * 1.5))   // прогноз для x = 1.5
