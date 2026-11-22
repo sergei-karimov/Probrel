@@ -77,6 +77,21 @@ regex и сообщения об ошибках разбора JSON/CSV.
 4. Генерация implementation plan из проверенного кода → `docs/superpowers/plans/`.
 5. Replay плана на чистый клон; результат должен совпасть побайтно.
 6. Выполнение по задачам, review каждой задачи в Codex, review всей ветки.
+   Перед PR — обязательный **локальный** прогон мутационного гейта по диффу
+   ветки: в CI его нет, потому что крупный дифф не помещается в предел раннера
+   (`docs/superpowers/specs/2026-11-22-kestrel-mutation-gate-local-design.md`).
+   ```sh
+   git diff main...HEAD -- crates/*/src > /tmp/branch.diff
+   cargo mutants --in-diff /tmp/branch.diff --jobs 1 --timeout 90 \
+     --test-package <каждый изменённый крейт> \
+     --file <каждый файл набора гейта>
+   ./scripts/mutation-gate.sh docs/mutation-baseline.txt mutants.out
+   ```
+   Набор `--file` — шесть файлов ядра (`docs/conformance.md`, «Мутационный гейт»)
+   плюс файлы, на которые гейт расширил этот этап (общий критерий ниже). Если
+   скрипт заподозрил перегрузку машины — перепроверить `cargo mutants --iterate`
+   тем же режимом. Итог (поймано / пропущено / таймауты / нежизнеспособные) —
+   в описание PR.
 7. Merge в `main`, обновление этой дорожной карты (§ 6).
 
 ### Общий критерий готовности этапа
