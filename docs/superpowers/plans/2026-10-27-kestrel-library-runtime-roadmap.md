@@ -83,12 +83,19 @@ regex и сообщения об ошибках разбора JSON/CSV.
    ```sh
    git diff main...HEAD -- crates/*/src > /tmp/branch.diff
    cargo mutants --in-diff /tmp/branch.diff --jobs 1 --timeout 90 \
-     --test-package <каждый изменённый крейт> \
-     --file <каждый файл набора гейта>
+     --test-package kestrel-machine --test-package kestrel-infer \
+     --file crates/kestrel-machine/src/dist.rs \
+     --file crates/kestrel-machine/src/num.rs \
+     --file crates/kestrel-machine/src/prim.rs \
+     --file crates/kestrel-infer/src/driver.rs \
+     --file crates/kestrel-infer/src/mh.rs \
+     --file crates/kestrel-infer/src/smc.rs
    ./scripts/mutation-gate.sh docs/mutation-baseline.txt mutants.out
    ```
-   Набор `--file` — шесть файлов ядра (`docs/conformance.md`, «Мутационный гейт»)
-   плюс файлы, на которые гейт расширил этот этап (общий критерий ниже). Если
+   Это шесть файлов ядра (`docs/conformance.md`, «Мутационный гейт»). Если этап
+   расширил гейт на другие файлы (общий критерий ниже), к команде добавляются их
+   `--file` и `--test-package` крейтов, чьи тесты эти файлы судят, — ни один из двух
+   пакетов выше при этом не убирается. Если
    скрипт заподозрил перегрузку машины — перепроверить `cargo mutants --iterate`
    тем же режимом. Итог (поймано / пропущено / таймауты / нежизнеспособные) —
    в описание PR.
