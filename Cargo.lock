@@ -210,73 +210,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682"
 
 [[package]]
-name = "kestrel-cli"
-version = "0.2.0"
-dependencies = [
- "clap",
- "kestrel-core",
- "kestrel-infer",
- "kestrel-machine",
- "kestrel-syntax",
- "kestrel-types",
- "serde_json",
-]
-
-[[package]]
-name = "kestrel-core"
-version = "0.2.0"
-dependencies = [
- "insta",
- "kestrel-syntax",
- "kestrel-types",
-]
-
-[[package]]
-name = "kestrel-infer"
-version = "0.2.0"
-dependencies = [
- "insta",
- "kestrel-core",
- "kestrel-machine",
- "kestrel-syntax",
- "kestrel-types",
- "libm",
- "rand_chacha",
- "rand_core",
- "siphasher",
-]
-
-[[package]]
-name = "kestrel-machine"
-version = "0.2.0"
-dependencies = [
- "insta",
- "kestrel-core",
- "kestrel-syntax",
- "kestrel-types",
- "libm",
- "rand_chacha",
- "rand_core",
-]
-
-[[package]]
-name = "kestrel-syntax"
-version = "0.2.0"
-dependencies = [
- "ariadne",
- "insta",
- "logos",
-]
-
-[[package]]
-name = "kestrel-types"
-version = "0.2.0"
-dependencies = [
- "insta",
- "kestrel-syntax",
-]
-
-[[package]]
 name = "libc"
 version = "0.2.189"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -351,6 +284,73 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "85eae3c4ed2f50dcfe72643da4befc30deadb458a9b590d720cde2f2b1e97da9"
 dependencies = [
  "zerocopy",
+]
+
+[[package]]
+name = "probrel-cli"
+version = "0.2.0"
+dependencies = [
+ "clap",
+ "probrel-core",
+ "probrel-infer",
+ "probrel-machine",
+ "probrel-syntax",
+ "probrel-types",
+ "serde_json",
+]
+
+[[package]]
+name = "probrel-core"
+version = "0.2.0"
+dependencies = [
+ "insta",
+ "probrel-syntax",
+ "probrel-types",
+]
+
+[[package]]
+name = "probrel-infer"
+version = "0.2.0"
+dependencies = [
+ "insta",
+ "libm",
+ "probrel-core",
+ "probrel-machine",
+ "probrel-syntax",
+ "probrel-types",
+ "rand_chacha",
+ "rand_core",
+ "siphasher",
+]
+
+[[package]]
+name = "probrel-machine"
+version = "0.2.0"
+dependencies = [
+ "insta",
+ "libm",
+ "probrel-core",
+ "probrel-syntax",
+ "probrel-types",
+ "rand_chacha",
+ "rand_core",
+]
+
+[[package]]
+name = "probrel-syntax"
+version = "0.2.0"
+dependencies = [
+ "ariadne",
+ "insta",
+ "logos",
+]
+
+[[package]]
+name = "probrel-types"
+version = "0.2.0"
+dependencies = [
+ "insta",
+ "probrel-syntax",
 ]
 
 [[package]]

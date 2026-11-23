@@ -1,0 +1,19 @@
+[package]
+name = "probrel-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "probrel"
+path = "src/main.rs"
+
+[dependencies]
+probrel-syntax.workspace = true
+probrel-types.workspace = true
+probrel-core.workspace = true
+probrel-machine.workspace = true
+probrel-infer.workspace = true
+serde_json.workspace = true
+clap.workspace = true

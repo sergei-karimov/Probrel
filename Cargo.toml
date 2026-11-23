@@ -9,11 +9,11 @@ rust-version = "1.85"
 license = "Apache-2.0"
 
 [workspace.dependencies]
-kestrel-syntax = { path = "crates/kestrel-syntax" }
-kestrel-types = { path = "crates/kestrel-types" }
-kestrel-core = { path = "crates/kestrel-core" }
-kestrel-machine = { path = "crates/kestrel-machine" }
-kestrel-infer = { path = "crates/kestrel-infer" }
+probrel-syntax = { path = "crates/probrel-syntax" }
+probrel-types = { path = "crates/probrel-types" }
+probrel-core = { path = "crates/probrel-core" }
+probrel-machine = { path = "crates/probrel-machine" }
+probrel-infer = { path = "crates/probrel-infer" }
 logos = "0.16"
 ariadne = "0.6"
 clap = { version = "4.6", features = ["derive"] }

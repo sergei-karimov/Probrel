@@ -1,0 +1,23 @@
+[package]
+name = "probrel-machine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+probrel-core.workspace = true
+probrel-syntax.workspace = true
+# Only the `RngCore` trait: the machine never creates a generator, the inference
+# driver passes one in.
+rand_core.workspace = true
+# `exp`, `ln`, `pow` through `libm`, never the platform math library.
+libm.workspace = true
+
+[dev-dependencies]
+# Only the tests compile programs from source; the machine itself never
+# depends on the type checker.
+probrel-types.workspace = true
+insta.workspace = true
+# Tests need a concrete generator; the crate itself only takes `&mut dyn RngCore`.
+rand_chacha.workspace = true
