@@ -16,7 +16,7 @@ fn render_shows_code_message_and_note() {
     .with_note("удалите символ");
     let out = d.render("main.ksr", src, false);
     assert!(
-        out.contains("[K0001] Error: неожиданный символ `@`"),
+        out.contains("[P0001] Error: неожиданный символ `@`"),
         "{out}"
     );
     assert!(out.contains("main.ksr:1:9"), "{out}");

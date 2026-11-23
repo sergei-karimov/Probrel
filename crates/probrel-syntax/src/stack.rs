@@ -1,5 +1,5 @@
 /// Stack given to threads running the recursive compiler passes: comfortably
-/// more than the AST depth bound (K0012) needs in a debug build, and more than
+/// more than the AST depth bound (P0012) needs in a debug build, and more than
 /// the ~2 MiB a test-harness thread gets by default.
 const BIG_STACK_SIZE: usize = 16 * 1024 * 1024;
 

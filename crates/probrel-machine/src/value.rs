@@ -35,7 +35,7 @@ impl NotNan {
         if x.is_nan() { None } else { Some(NotNan(x)) }
     }
 
-    /// The number, or K0514 with the message `what` builds — called only on refusal,
+    /// The number, or P0514 with the message `what` builds — called only on refusal,
     /// so a message that formats arguments costs nothing on the ordinary path.
     pub fn or_undefined(x: f64, what: impl FnOnce() -> String) -> Result<NotNan, Undefined> {
         NotNan::new(x).ok_or_else(|| Undefined(what()))
@@ -119,7 +119,7 @@ impl<'p> Value<'p> {
         Value::Str(Rc::from(s.as_ref()))
     }
 
-    /// A `Float` value, or K0514 with the message `what` builds when `x` is `NaN`.
+    /// A `Float` value, or P0514 with the message `what` builds when `x` is `NaN`.
     pub fn float(x: f64, what: impl FnOnce() -> String) -> Result<Value<'p>, Undefined> {
         NotNan::or_undefined(x, what).map(Value::Float)
     }
@@ -142,7 +142,7 @@ impl<'p> Value<'p> {
     }
 
     /// Whether comparing this value is meaningful (`eq`, `ne`): functions,
-    /// models and distributions are not comparable and raise K0503.
+    /// models and distributions are not comparable and raise P0503.
     ///
     /// The check goes all the way down. A table of one entry never compares
     /// anything, so a tuple or list that hides a function would otherwise be
@@ -214,7 +214,7 @@ impl fmt::Debug for Value<'_> {
 /// that enumerate the same support in a different order print the same table,
 /// and `log_prob` can binary-search it.
 ///
-/// `None` means the values cannot be ordered, which the caller turns into K0503
+/// `None` means the values cannot be ordered, which the caller turns into P0503
 /// — the same rule `values_equal` follows, because a table has to compare its
 /// entries to aggregate them.
 pub fn compare_values(a: &Value<'_>, b: &Value<'_>) -> Option<Ordering> {
@@ -309,7 +309,7 @@ fn compare_refs(xs: &[&Value<'_>], ys: &[&Value<'_>]) -> Option<Ordering> {
 }
 
 /// Structural equality. `None` means the values cannot be compared, which the
-/// caller turns into K0503.
+/// caller turns into P0503.
 pub fn values_equal(a: &Value<'_>, b: &Value<'_>) -> Option<bool> {
     if !a.comparable() || !b.comparable() {
         return None;
@@ -362,7 +362,7 @@ fn slices_equal(xs: &[Value<'_>], ys: &[Value<'_>]) -> Option<bool> {
 /// The printed form used by `print`, `to_string` and the golden files.
 ///
 /// Printing a distribution computes its statistics — a mean, quantiles, an ESS — and
-/// one of those may have no answer (K0514, § 3.2). A value without a distribution
+/// one of those may have no answer (P0514, § 3.2). A value without a distribution
 /// inside always prints.
 pub fn print_value(v: &Value<'_>, p: &Program) -> Result<String, Undefined> {
     let mut out = String::new();

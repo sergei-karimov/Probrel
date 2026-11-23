@@ -45,19 +45,19 @@ fn model_call_annotated_as_a_model_value_is_made() {
 
 #[test]
 fn effects_outside_a_model_are_rejected() {
-    insta::assert_snapshot!(diags("fn g() -> Int { sample(Normal(0.0, 1.0)) }"), @"K0301 `sample` допустим только внутри `model` @16..22");
-    insta::assert_snapshot!(diags("observe(Normal(0.0, 1.0), 1.0)"), @"K0301 `observe` допустим только внутри `model` @0..7");
+    insta::assert_snapshot!(diags("fn g() -> Int { sample(Normal(0.0, 1.0)) }"), @"P0301 `sample` допустим только внутри `model` @16..22");
+    insta::assert_snapshot!(diags("observe(Normal(0.0, 1.0), 1.0)"), @"P0301 `observe` допустим только внутри `model` @0..7");
 }
 
 #[test]
 fn lambdas_inside_models_are_pure() {
-    insta::assert_snapshot!(diags("model m() -> Int {\n    let f = || sample(UniformInt(1, 6))\n    f()\n}"), @"K0301 `sample` допустим только внутри `model` @34..40");
+    insta::assert_snapshot!(diags("model m() -> Int {\n    let f = || sample(UniformInt(1, 6))\n    f()\n}"), @"P0301 `sample` допустим только внутри `model` @34..40");
 }
 
 #[test]
 fn models_and_effects_are_not_values() {
     insta::assert_snapshot!(diags("model who() -> Int { 1 }\nlet w = who\nlet s = sample"), @r"
-    K0106 модель `who` можно только вызвать, но не использовать как значение @33..36
-    K0106 `sample` можно только вызвать, но не использовать как значение @45..51
+    P0106 модель `who` можно только вызвать, но не использовать как значение @33..36
+    P0106 `sample` можно только вызвать, но не использовать как значение @45..51
     ");
 }

@@ -326,7 +326,7 @@ fn cases(k: Kind) -> [Case; 2] {
 }
 
 /// Whether a distribution's values are numbers. `Bernoulli` is the one that is not,
-/// and the numeric queries on it are a **type** error (K0205) rather than a runtime
+/// and the numeric queries on it are a **type** error (P0205) rather than a runtime
 /// one — the query's signature asks for `Dist<N>` with `N` numeric (§ 4.11).
 fn is_numeric(k: Kind) -> bool {
     !matches!(k, Kind::Bernoulli)
@@ -351,19 +351,19 @@ fn expected_builtin(q: Query, k: Kind, case: &Case, arg: &str) -> Expect {
         // Densities apply to every kind.
         Query::Prob | Query::LogProb => value_or_any(q, k, case, arg),
         // Moments need numbers.
-        Query::Mean | Query::Variance if !is_numeric(k) => Expect::Code("K0205"),
+        Query::Mean | Query::Variance if !is_numeric(k) => Expect::Code("P0205"),
         Query::Mean | Query::Variance => value_or_any(q, k, case, arg),
         // A quantile needs numbers *and* an inverse CDF.
-        Query::Quantile if !is_numeric(k) => Expect::Code("K0205"),
-        Query::Quantile if !has_quantile(k) => Expect::Code("K0510"),
+        Query::Quantile if !is_numeric(k) => Expect::Code("P0205"),
+        Query::Quantile if !has_quantile(k) => Expect::Code("P0510"),
         Query::Quantile => value_or_any(q, k, case, arg),
         // A table needs a finite support, and one small enough to build.
-        Query::Table if !finite_support(k) => Expect::Code("K0510"),
-        Query::Table if case.at_limit && wide_support(k) => Expect::Code("K0508"),
+        Query::Table if !finite_support(k) => Expect::Code("P0510"),
+        Query::Table if case.at_limit && wide_support(k) => Expect::Code("P0508"),
         Query::Table => value_or_any(q, k, case, arg),
         // `samples`, `log_evidence` and `ess` belong to the results of inference, and
         // a built-in distribution is not one — at any size.
-        Query::Samples | Query::LogEvidence | Query::Ess => Expect::Code("K0510"),
+        Query::Samples | Query::LogEvidence | Query::Ess => Expect::Code("P0510"),
     }
 }
 
@@ -461,13 +461,13 @@ fn every_query_on_every_builtin_at_both_sizes() {
     // 220 клеток делятся так, и числа **измерены**, а не предсказаны — предсказание
     // было 51 и оказалось неверным дважды:
     //   96 клеток с кодом, и раскладка их тоже измерена — по коду и запросу:
-    //      K0510 «запрос не применим»: `samples` 20, `log_evidence` 20, `ess` 20 (у
+    //      P0510 «запрос не применим»: `samples` 20, `log_evidence` 20, `ess` 20 (у
     //        всех двадцати представителей), квантиль 12 (`Beta` и `Gamma`, по три
     //        вероятности в каждой из двух форм), таблица 12 (бесконечный носитель);
-    //      K0205 «запрос не к тому типу»: у `Bernoulli` среднее 2, дисперсия 2,
+    //      P0205 «запрос не к тому типу»: у `Bernoulli` среднее 2, дисперсия 2,
     //        квантиль 6 — `Bernoulli` даёт `Bool`, и это ошибка проверки типов, а не
-    //        неприменимость запроса; разница между K0205 и K0510 здесь и видна;
-    //      K0508 «таблица слишком велика»: 2 (таблица на пределе);
+    //        неприменимость запроса; разница между P0205 и P0510 здесь и видна;
+    //      P0508 «таблица слишком велика»: 2 (таблица на пределе);
     //   44 клетки с закрытой формой (`analytic`), из них 17 — квантиль;
     //   80 клеток проверяют только то, что ответ — число, и 14 из них — квантиль на
     //      пределе: у `Binomial(10⁸, ½)` он считается численно, и «эталон» для него

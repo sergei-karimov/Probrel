@@ -12,7 +12,7 @@ use crate::hir::*;
 use crate::prelude::{NONE_TAG, OPTION_ENUM, SOME_TAG};
 use crate::ty::{EnumId, Ty};
 
-/// All pattern diagnostics of a program: K0401, K0402 (warning), K0403.
+/// All pattern diagnostics of a program: P0401, P0402 (warning), P0403.
 pub(crate) fn check(p: &Program) -> Vec<Diagnostic> {
     let mut cx = Cx {
         enums: &p.enums,

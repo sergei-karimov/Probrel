@@ -136,10 +136,10 @@ impl<'p> Driver<'p, '_, '_> {
 /// One step of the weights: each particle's barrier weight `log_alpha` joins its
 /// normalized `log_w`, and the results are normalized again in place. Returns the
 /// step's total — its contribution to the evidence — which is `-inf` when every
-/// particle was rejected; the caller reports that as K0512, before anything reads
+/// particle was rejected; the caller reports that as P0512, before anything reads
 /// the weights this leaves behind.
 ///
-/// K0514 where a weight stops being a number: `-inf + inf` when a rejected particle
+/// P0514 where a weight stops being a number: `-inf + inf` when a rejected particle
 /// meets a barrier of `inf`, `inf - inf` when the total is `inf`. Resampling and the
 /// evidence read only what passed here, so a `NaN` can reach neither (stage 2 spec
 /// § 3.3). No distribution is known to return a density of `inf`, so programs do not
@@ -244,7 +244,7 @@ mod tests {
 
     /// One step of the weights: barrier weights join the normalized ones, which are
     /// normalized again, and the total is the step's evidence. A weight that stops
-    /// being a number is K0514 at the step — resampling never sees it (stage 2 spec
+    /// being a number is P0514 at the step — resampling never sees it (stage 2 spec
     /// § 3.3). Programs cannot reach the refusals: they need a density of `inf`.
     #[test]
     fn reweighing_normalizes_and_refuses_an_undefined_weight() {
@@ -255,7 +255,7 @@ mod tests {
         assert_eq!(log_w[0], 0.0);
         assert_eq!(log_w[1], f64::NEG_INFINITY);
 
-        // Everything rejected: the total says so and the caller reports K0512.
+        // Everything rejected: the total says so and the caller reports P0512.
         let mut log_w = vec![half, half];
         let all = [f64::NEG_INFINITY, f64::NEG_INFINITY];
         assert_eq!(reweigh(&mut log_w, &all), Ok(f64::NEG_INFINITY));

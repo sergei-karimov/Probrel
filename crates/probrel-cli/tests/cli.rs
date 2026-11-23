@@ -39,7 +39,7 @@ fn check_reports_syntax_errors_with_code_and_excerpt() {
     assert_eq!(out.status.code(), Some(1));
     let stderr = String::from_utf8(out.stderr).unwrap();
     assert!(
-        stderr.contains("[K0010] Error: ожидалось: образец, найдено: `=`"),
+        stderr.contains("[P0010] Error: ожидалось: образец, найдено: `=`"),
         "{stderr}"
     );
     assert!(stderr.contains("bad.ksr:2:5"), "{stderr}");
@@ -79,7 +79,7 @@ fn check_reports_too_deep_nesting_instead_of_crashing() {
     let out = probrel(&["check", path.to_str().unwrap()]);
     assert_eq!(out.status.code(), Some(1));
     let stderr = String::from_utf8(out.stderr).unwrap();
-    assert!(stderr.contains("K0012"), "{stderr}");
+    assert!(stderr.contains("P0012"), "{stderr}");
 }
 
 #[test]
@@ -89,7 +89,7 @@ fn dump_ast_reports_too_long_operator_chain_instead_of_crashing() {
     let out = probrel(&["dump", path.to_str().unwrap(), "--stage", "ast"]);
     assert_eq!(out.status.code(), Some(1));
     let stderr = String::from_utf8(out.stderr).unwrap();
-    assert!(stderr.contains("K0012"), "{stderr}");
+    assert!(stderr.contains("P0012"), "{stderr}");
 }
 
 #[test]
@@ -99,7 +99,7 @@ fn dump_ast_reports_too_long_call_chain_instead_of_crashing() {
     let out = probrel(&["dump", path.to_str().unwrap(), "--stage", "ast"]);
     assert_eq!(out.status.code(), Some(1));
     let stderr = String::from_utf8(out.stderr).unwrap();
-    assert!(stderr.contains("K0012"), "{stderr}");
+    assert!(stderr.contains("P0012"), "{stderr}");
 }
 
 #[test]
@@ -109,7 +109,7 @@ fn dump_ast_reports_too_long_method_chain_instead_of_crashing() {
     let out = probrel(&["dump", path.to_str().unwrap(), "--stage", "ast"]);
     assert_eq!(out.status.code(), Some(1));
     let stderr = String::from_utf8(out.stderr).unwrap();
-    assert!(stderr.contains("K0012"), "{stderr}");
+    assert!(stderr.contains("P0012"), "{stderr}");
 }
 
 #[test]
@@ -150,7 +150,7 @@ fn check_reports_type_errors_with_their_reason() {
     assert_eq!(out.status.code(), Some(1));
     let stderr = String::from_utf8(out.stderr).unwrap();
     assert!(
-        stderr.contains("[K0201] Error: несовпадение типов: ожидался `Int`, найден `Bool`"),
+        stderr.contains("[P0201] Error: несовпадение типов: ожидался `Int`, найден `Bool`"),
         "{stderr}"
     );
     assert!(stderr.contains("так объявлен тип"), "{stderr}");
@@ -162,8 +162,8 @@ fn check_skips_type_checking_when_parsing_failed() {
     let out = probrel(&["check", path.to_str().unwrap()]);
     assert_eq!(out.status.code(), Some(1));
     let stderr = String::from_utf8(out.stderr).unwrap();
-    assert!(stderr.contains("K0010"), "{stderr}");
-    assert!(!stderr.contains("K0201"), "{stderr}");
+    assert!(stderr.contains("P0010"), "{stderr}");
+    assert!(!stderr.contains("P0201"), "{stderr}");
 }
 
 #[test]
@@ -175,7 +175,7 @@ fn warnings_alone_keep_exit_code_zero() {
     let out = probrel(&["check", path.to_str().unwrap()]);
     assert_eq!(out.status.code(), Some(0));
     let stderr = String::from_utf8(out.stderr).unwrap();
-    assert!(stderr.contains("[K0402] Warning"), "{stderr}");
+    assert!(stderr.contains("[P0402] Warning"), "{stderr}");
 }
 
 #[test]
@@ -188,7 +188,7 @@ fn dump_hir_prints_on_warnings_only() {
     assert_eq!(out.status.code(), Some(0));
     assert!(!out.stdout.is_empty());
     let stderr = String::from_utf8(out.stderr).unwrap();
-    assert!(stderr.contains("K0402"), "{stderr}");
+    assert!(stderr.contains("P0402"), "{stderr}");
 }
 
 #[test]
@@ -326,7 +326,7 @@ fn run_reports_compile_errors_and_exits_one() {
     let out = probrel(&["run", path.to_str().unwrap()]);
     assert_eq!(out.status.code(), Some(1));
     assert!(out.stdout.is_empty());
-    assert!(String::from_utf8(out.stderr).unwrap().contains("K0201"));
+    assert!(String::from_utf8(out.stderr).unwrap().contains("P0201"));
 }
 
 #[test]
@@ -338,7 +338,7 @@ fn run_reports_runtime_errors_and_exits_two() {
     assert_eq!(String::from_utf8(out.stdout).unwrap(), "1\n");
     let stderr = String::from_utf8(out.stderr).unwrap();
     assert!(
-        stderr.contains("[K0501] Error: деление на ноль"),
+        stderr.contains("[P0501] Error: деление на ноль"),
         "{stderr}"
     );
     assert!(stderr.contains("2 / 0"), "{stderr}");
@@ -353,7 +353,7 @@ fn run_warns_and_still_runs() {
     let out = probrel(&["run", path.to_str().unwrap()]);
     assert_eq!(out.status.code(), Some(0));
     assert_eq!(String::from_utf8(out.stdout).unwrap(), "1\n");
-    assert!(String::from_utf8(out.stderr).unwrap().contains("K0402"));
+    assert!(String::from_utf8(out.stderr).unwrap().contains("P0402"));
 }
 
 #[test]
@@ -366,7 +366,7 @@ fn run_respects_the_fuel_limit() {
     assert_eq!(out.status.code(), Some(2));
     let stderr = String::from_utf8(out.stderr).unwrap();
     assert!(
-        stderr.contains("[K0504] Error: превышен лимит шагов"),
+        stderr.contains("[P0504] Error: превышен лимит шагов"),
         "{stderr}"
     );
     // The same program finishes with the default limit.
@@ -450,7 +450,7 @@ fn run_respects_the_path_budget() {
     let tight = probrel(&["run", file, "--max-paths", "10"]);
     assert_eq!(tight.status.code(), Some(2));
     let stderr = String::from_utf8(tight.stderr).unwrap();
-    assert!(stderr.contains("[K0508]"), "{stderr}");
+    assert!(stderr.contains("[P0508]"), "{stderr}");
     // The default budget is ample. The mean of two dice is 7; the printed value
     // carries the rounding of summing thirty-six weighted terms, so it is
     // compared as a number rather than as text.

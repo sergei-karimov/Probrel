@@ -206,7 +206,7 @@ impl Checker {
         })
     }
 
-    /// The parameter and result types of a callee, or K0203. `None`
+    /// The parameter and result types of a callee, or P0203. `None`
     /// parameters mean "unknown after an earlier error".
     fn callee_type(&mut self, callee: &hir::Expr, n_args: usize) -> R<(Option<Vec<Ty>>, Ty)> {
         match self.u.resolve(&callee.ty) {
@@ -231,7 +231,7 @@ impl Checker {
     }
 
     /// Checks arguments left to right against the parameter types (spec
-    /// § 6.2), after checking their number (K0202).
+    /// § 6.2), after checking their number (P0202).
     fn check_args(
         &mut self,
         args: &[&ast::Expr],

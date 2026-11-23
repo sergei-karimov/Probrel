@@ -58,10 +58,10 @@ fn spans_are_byte_offsets() {
 #[test]
 fn lexical_errors_are_reported_with_codes() {
     let cases = [
-        ("let x = @", "K0001"),
-        ("/* open", "K0002"),
-        ("99999999999999999999", "K0003"),
-        (r#""\q""#, "K0004"),
+        ("let x = @", "P0001"),
+        ("/* open", "P0002"),
+        ("99999999999999999999", "P0003"),
+        (r#""\q""#, "P0004"),
     ];
     for (src, code) in cases {
         let (_, diags) = lex(src);

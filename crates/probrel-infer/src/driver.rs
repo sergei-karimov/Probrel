@@ -158,8 +158,8 @@ impl<'p> Driver<'p, '_, '_> {
         } else {
             points.into_iter().map(|(v, _)| (v, 0.0)).collect()
         };
-        // A refusal keeps its own code: values that cannot be compared are K0503, an
-        // undefined weight K0514 (stage 2 spec § 3.3).
+        // A refusal keeps its own code: values that cannot be compared are P0503, an
+        // undefined weight P0514 (stage 2 spec § 3.3).
         Dist::empirical(points, log_z)
             .map(Rc::new)
             .map_err(|fault| fault.at(span))
@@ -187,7 +187,7 @@ impl<'p> Driver<'p, '_, '_> {
                 Step::OutOfFuel(m) => return Err(out_of_fuel(m.span())),
                 Step::Sample { dist, addr, k } => {
                     let d = dist_of(&dist);
-                    // A sampler at extreme parameters may give no number: K0514 at
+                    // A sampler at extreme parameters may give no number: P0514 at
                     // the `sample`, stopping the whole `infer` (stage 2 spec § 3.1 p. 6).
                     let span = k.span();
                     let fresh = |rng: &mut ChaCha20Rng| d.sample(rng).map_err(|e| e.at(span));
@@ -228,7 +228,7 @@ impl<'p> Driver<'p, '_, '_> {
                     // answer as though the observation were not there.
                     let span = k.span();
                     d.observable(&value).map_err(|f| f.at(span))?;
-                    // A density with no value is K0514 here, at the `observe` — not a
+                    // A density with no value is P0514 here, at the `observe` — not a
                     // weight that would later read as zero likelihood (§ 3.3). Every
                     // strategy computes it, `Forward` included: whether a model is
                     // numerically valid must not depend on the strategy. A density
@@ -332,7 +332,7 @@ impl<'p> Driver<'p, '_, '_> {
             self.limits.fuel,
         )];
         let mut done: Vec<(Value<'p>, f64)> = Vec::new();
-        // Branches the walk cut off, for the K0512 message. Counted where a
+        // Branches the walk cut off, for the P0512 message. Counted where a
         // branch dies, so the number matches what was actually rejected.
         let mut pruned = 0usize;
         while let Some((machine, log_w, mut fuel)) = stack.pop() {
@@ -453,7 +453,7 @@ impl<'p> Driver<'p, '_, '_> {
     ) -> Result<Rc<Dist<'p>>, RuntimeError> {
         // Compared before incrementing, and saturating below: `depth + 1` would
         // overflow for a depth near `u32::MAX`, panicking in debug and wrapping
-        // past the limit in release — the one way K0509 could be bypassed.
+        // past the limit in release — the one way P0509 could be bypassed.
         if depth >= self.limits.max_depth {
             return Err(RuntimeError::new(
                 codes::TOO_DEEP,
@@ -492,7 +492,7 @@ fn out_of_fuel(span: Span) -> RuntimeError {
     )
 }
 
-/// K0512: the program is fine, but nothing survived conditioning. § 8 asks the
+/// P0512: the program is fine, but nothing survived conditioning. § 8 asks the
 /// message to name the strategy and how much it tried.
 fn zero_likelihood(span: Span, detail: String) -> RuntimeError {
     RuntimeError::new(

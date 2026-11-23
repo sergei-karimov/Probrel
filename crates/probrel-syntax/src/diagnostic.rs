@@ -7,20 +7,20 @@ use crate::Span;
 pub mod codes {
     crate::codes! {
         /// A character that starts no token.
-        UNEXPECTED_CHAR = "K0001";
+        UNEXPECTED_CHAR = "P0001";
         /// A block comment that the file ends inside of.
-        UNTERMINATED_COMMENT = "K0002";
+        UNTERMINATED_COMMENT = "P0002";
         /// An integer literal too large for `Int`.
-        INT_OVERFLOW = "K0003";
+        INT_OVERFLOW = "P0003";
         /// An escape sequence a string literal does not define.
-        BAD_ESCAPE = "K0004";
+        BAD_ESCAPE = "P0004";
         /// Something else was expected here; the message says what.
-        EXPECTED = "K0010";
+        EXPECTED = "P0010";
         /// `(e)` with one element is not a tuple, and writing it as one is a mistake
         /// worth naming rather than silently reading as a parenthesised expression.
-        ONE_TUPLE = "K0011";
+        ONE_TUPLE = "P0011";
         /// The program nests deeper than the parser's bound.
-        TOO_DEEP = "K0012";
+        TOO_DEEP = "P0012";
     }
 }
 

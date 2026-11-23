@@ -349,7 +349,7 @@ print(d.mean)
 
 /// Every place that prunes a branch counts it. There are three — a support value of zero
 /// probability, an impossible observation, and a failed condition — and the count in the
-/// K0512 message is the only thing that reads them. A test that exercises one site leaves
+/// P0512 message is the only thing that reads them. A test that exercises one site leaves
 /// the counters at the other two mutable: both `pruned += 1` there could become `*=` and
 /// the suite stayed green.
 #[test]
@@ -375,9 +375,9 @@ print(d.mean)
 }
 
 /// A posterior that conditions everything away does not exist, and that is
-/// K0512 — not a failure of the program's own arithmetic.
+/// P0512 — not a failure of the program's own arithmetic.
 #[test]
-fn everything_rejected_is_k0512() {
+fn everything_rejected_is_p0512() {
     let exact = err("\
 model m() -> Int {
     let k = sample(UniformInt(1, 4))
@@ -423,7 +423,7 @@ print(d.mean)
 ");
     close(numbers(&forward)[0], 2.5, 0.6, "the prior mean of 1..4");
     // The same for an `observe` that can never hold: `Forward` computes its density
-    // (an undefined one is K0514 under every strategy) and then discards it.
+    // (an undefined one is P0514 under every strategy) and then discards it.
     let observed = out("\
 model m() -> Int {
     let k = sample(UniformInt(1, 4))
@@ -695,13 +695,13 @@ fn one_model_agrees_across_all_five_strategies() {
 /// The materialization limit on `samples`, in the one place it can be reached.
 ///
 /// `samples` does not apply to a built-in distribution at any size (that answer is
-/// K0510, asserted in `probrel-machine`'s error tests), so the limit can only bite
+/// P0510, asserted in `probrel-machine`'s error tests), so the limit can only bite
 /// on an `Empirical` — and an `Empirical` needs inference, which is why this test
 /// lives here. A million and one points is one over the limit, and the message says
 /// "too many points" rather than "too wide a support": an `Empirical` has no
 /// support to be wide.
 #[test]
-fn a_million_and_one_samples_is_k0508() {
+fn a_million_and_one_samples_is_p0508() {
     let over = err("\
 model m() -> Int {
     sample(UniformInt(1, 3))

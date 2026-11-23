@@ -513,7 +513,7 @@ pub fn run<'p>(mut machine: Machine<'p>, fuel: &mut u64, out: &mut dyn Write) ->
 }
 
 /// Runs a whole program with no inference driver: every probabilistic stop is
-/// reported as K0505. This is the machine on its own, which is what the machine's
+/// reported as P0505. This is the machine on its own, which is what the machine's
 /// own tests exercise; the driver that answers those stops lives in
 /// `probrel-infer`, and `probrel run` goes through it
 /// (`probrel_infer::run_program`).

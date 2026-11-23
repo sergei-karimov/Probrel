@@ -75,7 +75,7 @@ fn if_and_match_are_valid_binary_operands() {
 fn a_bare_lambda_is_not_a_valid_binary_operand() {
     let r = parse("1 + |x| x");
     let codes: Vec<&str> = r.diagnostics.iter().map(|d| d.code).collect();
-    assert_eq!(codes, vec!["K0010"], "{:#?}", r.diagnostics);
+    assert_eq!(codes, vec!["P0010"], "{:#?}", r.diagnostics);
 }
 
 #[test]

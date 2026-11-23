@@ -20,10 +20,10 @@ fn parse_type_reads_one_whole_type() {
 #[test]
 fn parse_type_rejects_trailing_input_and_broken_types() {
     let trailing = parse_type("Int Bool").expect_err("two types");
-    assert_eq!(trailing[0].code, "K0010");
+    assert_eq!(trailing[0].code, "P0010");
     assert!(trailing[0].message.contains("конец типа"), "{trailing:?}");
     let broken = parse_type("List<").expect_err("unfinished type");
-    assert_eq!(broken[0].code, "K0010");
+    assert_eq!(broken[0].code, "P0010");
 }
 
 #[test]
@@ -72,19 +72,19 @@ fn constructor_and_type_names_carry_their_own_spans() {
 #[test]
 fn diagnostics_default_to_errors_and_warnings_render_as_warnings() {
     let src = "let x = 1\n";
-    let error = Diagnostic::new("K0201", "плохо", Span::new(4, 5));
+    let error = Diagnostic::new("P0201", "плохо", Span::new(4, 5));
     assert_eq!(error.severity, Severity::Error);
     assert!(error.is_error());
-    let warning = Diagnostic::warning("K0402", "ветка недостижима", Span::new(4, 5));
+    let warning = Diagnostic::warning("P0402", "ветка недостижима", Span::new(4, 5));
     assert!(!warning.is_error());
     let out = warning.render("m.ksr", src, false);
-    assert!(out.contains("[K0402] Warning: ветка недостижима"), "{out}");
+    assert!(out.contains("[P0402] Warning: ветка недостижима"), "{out}");
 }
 
 #[test]
 fn secondary_labels_are_rendered_with_their_messages() {
     let src = "fn f(x: Float) -> Float { 1 }\n";
-    let d = Diagnostic::new("K0201", "ожидался `Float`, найден `Int`", Span::new(26, 27))
+    let d = Diagnostic::new("P0201", "ожидался `Float`, найден `Int`", Span::new(26, 27))
         .with_label(Span::new(18, 23), "так объявлен тип результата");
     let out = d.render("m.ksr", src, false);
     assert!(out.contains("ожидался `Float`, найден `Int`"), "{out}");

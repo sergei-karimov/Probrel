@@ -88,7 +88,7 @@ impl<'p> Trace<'p> {
     /// observations. The two halves are kept apart because the acceptance ratio
     /// needs the prior alone for `q_fwd` and `q_rev`.
     ///
-    /// K0514 when the product has no value — a prior of `inf` against a likelihood
+    /// P0514 when the product has no value — a prior of `inf` against a likelihood
     /// of `-inf`. Checked here, where both halves meet, because a `NaN` in either
     /// sum reaches this point too: `MH` would otherwise read it as neither finite
     /// nor `-inf` and quietly skip the trace (stage 2 spec § 3.3).

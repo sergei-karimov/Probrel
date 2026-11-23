@@ -578,7 +578,7 @@ impl<'a> Lowerer<'a> {
                 self.wrap(out, body)
             }
             hir::Stmt::Let { pat, value } => {
-                // An irrefutable pattern (plan 2 reports K0403 otherwise):
+                // An irrefutable pattern (plan 2 reports P0403 otherwise):
                 // one `match` arm destructures it.
                 let mut out = Binds::new();
                 let v = self.ref_of(value, &mut out);

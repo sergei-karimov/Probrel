@@ -27,7 +27,7 @@ pub fn eval<'p>(
     use PrimOp::*;
     let err = |message: &str, code: &'static str| RuntimeError::new(code, message, span);
     let overflow = || err("переполнение Int", codes::ARITHMETIC);
-    // A `Float` result, or K0514 with the message `what` builds (stage 2 spec § 3.1).
+    // A `Float` result, or P0514 with the message `what` builds (stage 2 spec § 3.1).
     let defined = |x: f64, what: &dyn Fn() -> String| -> Res<'p> {
         Value::float(x, what).map_err(|e| e.at(span))
     };
@@ -432,7 +432,7 @@ pub fn eval<'p>(
             .cloned()
             .ok_or_else(|| err("`last` от пустого списка", codes::LIST)),
         // Elements are compared one by one, left to right, exactly like a
-        // chain of `==`: K0503 only when an incomparable value is reached.
+        // chain of `==`: P0503 only when an incomparable value is reached.
         Contains | IndexOf | Lookup => {
             let not_comparable = || {
                 err(
@@ -472,7 +472,7 @@ pub fn eval<'p>(
             Ok(Value::str(joined))
         }
         // Printing a distribution computes its statistics, which may have no
-        // answer (§ 3.2): then nothing is printed and the program stops with K0514.
+        // answer (§ 3.2): then nothing is printed and the program stops with P0514.
         ToString => Ok(Value::str(
             print_value(&args[0], program).map_err(|e| e.at(span))?,
         )),
@@ -511,7 +511,7 @@ pub fn eval<'p>(
         Exponential => dist(Builtin::exponential(float_of(&args[0])), span),
 
         // --- queries ---------------------------------------------------------
-        // A density with no value is K0514 naming the distribution and the point
+        // A density with no value is P0514 naming the distribution and the point
         // (stage 2 spec § 3.3).
         Prob => {
             let d = dist_of(&args[0]);
@@ -589,7 +589,7 @@ pub fn eval<'p>(
     }
 }
 
-/// Wraps a freshly built distribution, turning an invalid parameter into K0506
+/// Wraps a freshly built distribution, turning an invalid parameter into P0506
 /// with the span of the constructor call.
 fn dist<'p>(built: Result<Builtin<'p>, BuildError>, span: Span) -> Res<'p> {
     match built {
@@ -612,7 +612,7 @@ fn dist<'p>(built: Result<Builtin<'p>, BuildError>, span: Span) -> Res<'p> {
 /// expands its support in the driver, which checks `support_len()` first.
 const MAX_TABLE: u128 = 1_000_000;
 
-/// K0508 for a query whose support is too large to materialize. The code is the
+/// P0508 for a query whose support is too large to materialize. The code is the
 /// same one `Enumerate` uses when it exceeds its path budget: both mean "more than
 /// we will build", and the message says which limit was hit.
 fn too_big_to_build(query: &str, d: &Dist<'_>, span: Span) -> Result<(), RuntimeError> {
@@ -643,7 +643,7 @@ fn too_big_to_build(query: &str, d: &Dist<'_>, span: Span) -> Result<(), Runtime
     ))
 }
 
-/// K0510 names both the query and the kind of distribution it was asked of.
+/// P0510 names both the query and the kind of distribution it was asked of.
 fn not_applicable(query: &str, d: &Dist<'_>, span: Span) -> RuntimeError {
     RuntimeError::new(
         codes::NOT_APPLICABLE,
@@ -664,7 +664,7 @@ fn categorical_items<'p>(v: &Value<'p>) -> Vec<(Value<'p>, f64)> {
 }
 
 /// Value–number pairs as the `List<(T, Float)>` the language sees; a weight with no
-/// answer is K0514 naming the query.
+/// answer is P0514 naming the query.
 fn pairs<'p>(
     points: Vec<(Value<'p>, f64)>,
     d: &Dist<'p>,
@@ -682,7 +682,7 @@ fn pairs<'p>(
     Ok(Value::List(items.into_iter().collect()))
 }
 
-/// The answer of a query as a `Float` value, or K0514 naming the query and the
+/// The answer of a query as a `Float` value, or P0514 naming the query and the
 /// distribution.
 fn statistic<'p>(d: &Dist<'p>, query: &str, x: f64, program: &Program, span: Span) -> Res<'p> {
     d.defined(query, x, program)
@@ -690,7 +690,7 @@ fn statistic<'p>(d: &Dist<'p>, query: &str, x: f64, program: &Program, span: Spa
         .map_err(|e: Undefined| e.at(span))
 }
 
-/// The K0514 message of `clamp` whose bounds cross.
+/// The P0514 message of `clamp` whose bounds cross.
 fn clamp_crossed(x: impl fmt::Debug, lo: impl fmt::Debug, hi: impl fmt::Debug) -> String {
     format!("`clamp({x:?}, {lo:?}, {hi:?})` не определено: нижняя граница больше верхней")
 }
@@ -917,10 +917,10 @@ mod tests {
         assert_eq!(String::from_utf8(sink).expect("UTF-8"), "Call(3)\n");
     }
 
-    /// Constructors now build distributions, and a bad parameter is K0506 with
+    /// Constructors now build distributions, and a bad parameter is P0506 with
     /// the span of the call.
     #[test]
-    fn constructors_build_distributions_or_report_k0506() {
+    fn constructors_build_distributions_or_report_p0506() {
         // σ = 0.1 puts the density at the mean above one, which is exactly the
         // case that proves `log_prob` may be positive: it is a log density, not a
         // log probability.
@@ -961,10 +961,10 @@ mod tests {
         }
     }
 
-    /// A query that does not apply to this kind of distribution is K0510, and
+    /// A query that does not apply to this kind of distribution is P0510, and
     /// the message names both the query and the kind.
     #[test]
-    fn inapplicable_queries_report_k0510() {
+    fn inapplicable_queries_report_p0510() {
         let normal = call(PrimOp::Normal, &[fl(0.0), fl(1.0)]).expect("valid");
         for query in [PrimOp::LogEvidence, PrimOp::Ess, PrimOp::Samples] {
             let error = call(query, std::slice::from_ref(&normal)).expect_err("not applicable");
@@ -1055,7 +1055,7 @@ mod tests {
             }
             // The queries that read the table without copying it still work.
             // (`ess` is for sampled distributions only, so it is asked of the
-            // empirical one alone — that is K0510 by design, not by size.)
+            // empirical one alone — that is P0510 by design, not by size.)
             let readers: &[PrimOp] = if name == "empirical" {
                 &[PrimOp::Mean, PrimOp::Ess]
             } else {

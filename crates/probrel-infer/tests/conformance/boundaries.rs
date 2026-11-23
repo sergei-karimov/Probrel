@@ -8,9 +8,9 @@
 //!
 //! **`NaN` never reaches a constructor.** Since stage 2 a program cannot hold `NaN`
 //! (stage 2 spec § 3, § 3.6): the `0.0 / 0.0` a row writes stops the program at the
-//! division with K0514, before the distribution sees it. The row stays — it is the
+//! division with P0514, before the distribution sees it. The row stays — it is the
 //! class a model meets by accident — and expects that. The constructors still refuse
-//! `NaN` themselves (K0506), and that guard is held by Rust tests in
+//! `NaN` themselves (P0506), and that guard is held by Rust tests in
 //! `probrel-machine/src/dist.rs`, which can pass `NaN` directly.
 //! § 3.2 says so out loud, because calling this an exhaustive enumeration would be a
 //! lie, and a table of classes with a named class per row is worth more than a claim.
@@ -36,7 +36,7 @@ use crate::support::Kind;
 enum Outcome {
     /// The parameters are inside the domain, so the program runs.
     Accepted,
-    /// The parameters are outside it. The code is K0506 unless something earlier —
+    /// The parameters are outside it. The code is P0506 unless something earlier —
     /// the parser, the type checker — objects first, and the message must contain each
     /// of `names`: the distribution, and the word for the parameter at fault.
     Refused {
@@ -53,11 +53,11 @@ struct Boundary {
     outcome: Outcome,
 }
 
-/// K0506: the constructor refused its parameters at run time.
-const REFUSED: &str = "K0506";
+/// P0506: the constructor refused its parameters at run time.
+const REFUSED: &str = "P0506";
 
-/// K0514: the argument has no value — `0.0 / 0.0` fails where it is computed.
-const UNDEFINED: &str = "K0514";
+/// P0514: the argument has no value — `0.0 / 0.0` fails where it is computed.
+const UNDEFINED: &str = "P0514";
 
 fn ok(class: &'static str, args: &'static str) -> Boundary {
     Boundary {

@@ -347,7 +347,7 @@ for (x, _) in chain.samples {{
 /// Conditioning everything away leaves no posterior, and the message says which
 /// strategy tried how hard.
 #[test]
-fn a_chain_that_cannot_start_is_k0512() {
+fn a_chain_that_cannot_start_is_p0512() {
     let error = err("\
 model impossible() -> Int {
     let k = sample(UniformInt(1, 4))

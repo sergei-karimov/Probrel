@@ -2,7 +2,7 @@ use probrel_syntax::parse;
 
 // F2: deeply nested input must not overflow the stack. The parser bounds
 // AST depth (recursion through `expr`, `block`, `pattern`, `type_expr`, plus
-// operator chains) at 1024 levels and reports exactly one K0012 instead of
+// operator chains) at 1024 levels and reports exactly one P0012 instead of
 // crashing (spec § 8).
 
 #[test]
@@ -10,7 +10,7 @@ fn ten_thousand_nested_braces_report_one_diagnostic_and_do_not_panic() {
     let src = format!("{}{}", "{".repeat(10_000), "}".repeat(10_000));
     let r = parse(&src);
     let codes: Vec<&str> = r.diagnostics.iter().map(|d| d.code).collect();
-    assert_eq!(codes, vec!["K0012"], "{:#?}", r.diagnostics);
+    assert_eq!(codes, vec!["P0012"], "{:#?}", r.diagnostics);
 }
 
 #[test]
@@ -18,7 +18,7 @@ fn ten_thousand_nested_parens_report_one_diagnostic_and_do_not_panic() {
     let src = format!("let x = {}1{}", "(".repeat(10_000), ")".repeat(10_000));
     let r = parse(&src);
     let codes: Vec<&str> = r.diagnostics.iter().map(|d| d.code).collect();
-    assert_eq!(codes, vec!["K0012"], "{:#?}", r.diagnostics);
+    assert_eq!(codes, vec!["P0012"], "{:#?}", r.diagnostics);
 }
 
 #[test]
@@ -36,7 +36,7 @@ fn hundred_thousand_unary_minuses_report_one_diagnostic_and_do_not_panic() {
     let src = format!("let x = {}1", "-".repeat(100_000));
     let r = parse(&src);
     let codes: Vec<&str> = r.diagnostics.iter().map(|d| d.code).collect();
-    assert_eq!(codes, vec!["K0012"], "{:#?}", r.diagnostics);
+    assert_eq!(codes, vec!["P0012"], "{:#?}", r.diagnostics);
 }
 
 #[test]
@@ -44,7 +44,7 @@ fn ten_thousand_else_ifs_report_one_diagnostic_and_do_not_panic() {
     let src = format!("if a {{ 1 }}{}", " else if a { 1 }".repeat(10_000));
     let r = parse(&src);
     let codes: Vec<&str> = r.diagnostics.iter().map(|d| d.code).collect();
-    assert_eq!(codes, vec!["K0012"], "{:#?}", r.diagnostics);
+    assert_eq!(codes, vec!["P0012"], "{:#?}", r.diagnostics);
 }
 
 #[test]
@@ -63,7 +63,7 @@ fn fifty_thousand_term_chain_reports_one_diagnostic_and_does_not_panic() {
     let src = format!("let x = 1{}", " + 1".repeat(50_000));
     let r = parse(&src);
     let codes: Vec<&str> = r.diagnostics.iter().map(|d| d.code).collect();
-    assert_eq!(codes, vec!["K0012"], "{:#?}", r.diagnostics);
+    assert_eq!(codes, vec!["P0012"], "{:#?}", r.diagnostics);
 }
 
 #[test]
@@ -71,7 +71,7 @@ fn fifty_thousand_call_chain_reports_one_diagnostic_and_does_not_panic() {
     let src = format!("let x = f{}", "()".repeat(50_000));
     let r = parse(&src);
     let codes: Vec<&str> = r.diagnostics.iter().map(|d| d.code).collect();
-    assert_eq!(codes, vec!["K0012"], "{:#?}", r.diagnostics);
+    assert_eq!(codes, vec!["P0012"], "{:#?}", r.diagnostics);
 }
 
 #[test]
@@ -79,7 +79,7 @@ fn fifty_thousand_method_chain_reports_one_diagnostic_and_does_not_panic() {
     let src = format!("let x = xs{}", ".f(1).g".repeat(25_000));
     let r = parse(&src);
     let codes: Vec<&str> = r.diagnostics.iter().map(|d| d.code).collect();
-    assert_eq!(codes, vec!["K0012"], "{:#?}", r.diagnostics);
+    assert_eq!(codes, vec!["P0012"], "{:#?}", r.diagnostics);
 }
 
 #[test]

@@ -93,11 +93,11 @@ fn basic_expressions() {
 #[test]
 fn one_element_tuples_are_rejected() {
     insta::assert_snapshot!(errors("let x = (1,)"), @r"
-    K0011 кортежей из одного элемента нет @8..12
+    P0011 кортежей из одного элемента нет @8..12
     ---
     ");
     insta::assert_snapshot!(errors("let t: (Int,) = x"), @r"
-    K0011 кортежей из одного элемента нет @7..13
+    P0011 кортежей из одного элемента нет @7..13
     ---
     ");
 }
@@ -105,8 +105,8 @@ fn one_element_tuples_are_rejected() {
 #[test]
 fn recovery_reports_several_errors_and_keeps_good_statements() {
     insta::assert_snapshot!(errors("let = 5\nlet y = 2\nfn f() -> Int {\n    let a = )\n    a\n}\nlet z = 3"), @r"
-    K0010 ожидалось: образец, найдено: `=` @4..5
-    K0010 ожидалось: выражение, найдено: `)` @46..47
+    P0010 ожидалось: образец, найдено: `=` @4..5
+    P0010 ожидалось: выражение, найдено: `)` @46..47
     ---
     (let y 2)
     (fn f () -> Int (block a))
@@ -117,7 +117,7 @@ fn recovery_reports_several_errors_and_keeps_good_statements() {
 #[test]
 fn statements_need_a_newline_between_them() {
     insta::assert_snapshot!(errors("let x = 1 let y = 2"), @r"
-    K0010 ожидалось: перевод строки, найдено: `let` @10..13
+    P0010 ожидалось: перевод строки, найдено: `let` @10..13
     ---
     (let x 1)
     ");
@@ -126,11 +126,11 @@ fn statements_need_a_newline_between_them() {
 #[test]
 fn structural_errors() {
     insta::assert_snapshot!(errors("enum E { A B }"), @r"
-    K0010 ожидалось: `,` или `}`, найдено: идентификатор `B` @11..12
+    P0010 ожидалось: `,` или `}`, найдено: идентификатор `B` @11..12
     ---
     ");
     insta::assert_snapshot!(errors("fn f(x: Int) -> Int {\n    x"), @r"
-    K0010 ожидалось: `}`, найдено: конец файла @27..27
+    P0010 ожидалось: `}`, найдено: конец файла @27..27
     ---
     ");
 }

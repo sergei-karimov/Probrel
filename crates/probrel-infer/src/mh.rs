@@ -54,7 +54,7 @@ impl<'p> Driver<'p, '_, '_> {
         }
         // Equal weights, and an effective sample size that says what the chain is
         // worth rather than how many points it holds (§ 4.4).
-        // The autocorrelation of a chain that holds an infinity is `inf - inf`: K0514
+        // The autocorrelation of a chain that holds an infinity is `inf - inf`: P0514
         // here, where it arises, rather than a `NaN` kept inside the result (stage 2
         // spec § 3.3).
         let ess = defined(chain_ess_of(&points), || {
@@ -197,7 +197,7 @@ fn accepts(log_alpha: f64, draw: impl FnOnce() -> f64) -> bool {
     log_alpha >= 0.0 || libm::log(draw()) < log_alpha
 }
 
-/// The log acceptance ratio `log γ(x') − log γ(x) + log q_rev − log q_fwd`, or K0514
+/// The log acceptance ratio `log γ(x') − log γ(x) + log q_rev − log q_fwd`, or P0514
 /// when it has no value.
 ///
 /// Every comparison with a `NaN` is false, so an undefined ratio would reject the
@@ -235,7 +235,7 @@ fn as_number(v: &Value<'_>) -> Option<f64> {
 }
 
 /// The smallest or largest number a chain holds (`pick` is `f64::min` or
-/// `f64::max`), for the K0514 message of an undefined ESS.
+/// `f64::max`), for the P0514 message of an undefined ESS.
 fn extreme(points: &[(Value<'_>, f64)], pick: fn(f64, f64) -> f64) -> String {
     points
         .iter()
@@ -341,7 +341,7 @@ mod tests {
         assert!(!accepts(libm::log(0.5), || 0.75));
     }
 
-    /// The acceptance ratio is the arithmetic of § 7.1, and an undefined one is K0514
+    /// The acceptance ratio is the arithmetic of § 7.1, and an undefined one is P0514
     /// naming every term — never a `NaN` that rejects the proposal because every
     /// comparison with it is false (stage 2 spec § 3.3). Programs cannot reach the
     /// refusal: it needs a density of `inf`.
@@ -364,7 +364,7 @@ mod tests {
     }
 
     /// The weight of a trace meets its prior and its likelihood: `inf` against `-inf`
-    /// is K0514, which `MH` would otherwise take for "not finite" and skip in silence.
+    /// is P0514, which `MH` would otherwise take for "not finite" and skip in silence.
     #[test]
     fn an_undefined_trace_weight_is_refused() {
         let mut trace = Trace::new();
@@ -386,7 +386,7 @@ mod tests {
     }
 
     /// `as_number` reads every numeric state and nothing else. The `Bool` arm cannot be
-    /// seen through `chain_ess_of` (see the test below), and the K0514 message of an
+    /// seen through `chain_ess_of` (see the test below), and the P0514 message of an
     /// undefined ESS reads the same helper, so the arms are pinned here directly.
     #[test]
     fn chain_states_read_as_numbers() {

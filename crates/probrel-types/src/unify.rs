@@ -15,11 +15,11 @@ enum VarState {
 /// printing the two original types it tried to unify.
 #[derive(Clone, Debug, PartialEq)]
 pub enum UnifyError {
-    /// Different type constructors somewhere inside (K0201).
+    /// Different type constructors somewhere inside (P0201).
     Mismatch,
-    /// A variable would contain itself (K0204).
+    /// A variable would contain itself (P0204).
     Occurs,
-    /// A `Num` variable met a non-numeric type (K0205); the offending type.
+    /// A `Num` variable met a non-numeric type (P0205); the offending type.
     NotNum(Ty),
     /// Two function types with different parameter counts.
     Arity { left: usize, right: usize },

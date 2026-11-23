@@ -20,7 +20,7 @@ pub struct ParseResult {
 /// Lexes and parses a whole source file. Lexer and parser diagnostics are
 /// returned together, in source order of discovery.
 ///
-/// Runs through `with_big_stack`: the nesting bound (K0012, `MAX_NESTING`)
+/// Runs through `with_big_stack`: the nesting bound (P0012, `MAX_NESTING`)
 /// keeps recursion finite, but that many real stack frames of recursive
 /// descent must not depend on the caller's own stack budget.
 pub fn parse(src: &str) -> ParseResult {
@@ -60,7 +60,7 @@ type PResult<T> = Result<T, ()>;
 
 /// Bound on AST depth (spec § 8): nested calls to `expr`, `block`,
 /// `pattern`, `type_expr`, unary and `else if` self-recursion, plus one level
-/// per operator of a left-associative chain. Past it we report K0012 instead
+/// per operator of a left-associative chain. Past it we report P0012 instead
 /// of building a tree too deep to parse, print or check recursively. High
 /// enough for a thousand-term sum; parsing that deep fits `with_big_stack`'s stack.
 const MAX_NESTING: usize = 1024;
@@ -93,7 +93,7 @@ struct Parser {
     /// Count of currently active `expr`/`block`/`pattern`/`type_expr` calls;
     /// see `guard_nesting`.
     depth: usize,
-    /// Set once K0012 has been reported, so a deep cascade of unwinding
+    /// Set once P0012 has been reported, so a deep cascade of unwinding
     /// `Err`s never produces more than one diagnostic.
     too_deep_reported: bool,
     record_literals: bool,
@@ -189,7 +189,7 @@ impl Parser {
 
     /// Wraps a call to one of the four recursive entry points (`expr`,
     /// `block`, `pattern`, `type_expr`) with a shared nesting bound, so that
-    /// pathologically deep input reports one K0012 and unwinds instead of
+    /// pathologically deep input reports one P0012 and unwinds instead of
     /// overflowing the stack. The counter is restored on every return path,
     /// including the early `Err` below, because it never uses `?` itself.
     fn guard_nesting<T>(&mut self, f: impl FnOnce(&mut Self) -> PResult<T>) -> PResult<T> {
@@ -199,7 +199,7 @@ impl Parser {
         result
     }
 
-    /// Adds one level of AST depth, reporting K0012 (once) past the bound.
+    /// Adds one level of AST depth, reporting P0012 (once) past the bound.
     /// The caller restores `depth` to its saved value when the level ends.
     fn enter_level(&mut self) -> PResult<()> {
         self.depth += 1;

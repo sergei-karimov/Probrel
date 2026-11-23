@@ -21,8 +21,8 @@ fn errors(src: &str) -> String {
 #[test]
 fn lexer_error_does_not_swallow_next_line() {
     insta::assert_snapshot!(errors("let s = \"привет\" + ☃\nlet x = )"), @r"
-    K0001 неожиданный символ `☃` @25..28
-    K0010 ожидалось: выражение, найдено: `)` @37..38
+    P0001 неожиданный символ `☃` @25..28
+    P0010 ожидалось: выражение, найдено: `)` @37..38
     ---
     ");
 }
@@ -30,7 +30,7 @@ fn lexer_error_does_not_swallow_next_line() {
 #[test]
 fn int_overflow_does_not_cascade() {
     insta::assert_snapshot!(errors("let a = 99999999999999999999\nlet b = 2"), @r"
-    K0003 целое число `99999999999999999999` не помещается в Int (i64) @8..28
+    P0003 целое число `99999999999999999999` не помещается в Int (i64) @8..28
     ---
     (let b 2)
     ");
@@ -39,7 +39,7 @@ fn int_overflow_does_not_cascade() {
 #[test]
 fn bad_escape_does_not_cascade() {
     insta::assert_snapshot!(errors("let s = \"\\q\"\nlet b = 2"), @r#"
-    K0004 некорректная escape-последовательность; допустимы \n \t \" \\ @8..12
+    P0004 некорректная escape-последовательность; допустимы \n \t \" \\ @8..12
     ---
     (let b 2)
     "#);
@@ -56,7 +56,7 @@ fn recovery_does_not_sync_on_matchs_own_brace() {
             "fn f(r: Role) -> Float {\n    match r {\n        Victim => 3.0\n        Other => )\n        Last => 1.0\n    }\n    2.0\n}\nlet z = 1"
         ),
         @r"
-    K0010 ожидалось: выражение, найдено: `)` @78..79
+    P0010 ожидалось: выражение, найдено: `)` @78..79
     ---
     (fn f ((r Role)) -> Float (block 2.0))
     (let z 1)
@@ -69,7 +69,7 @@ fn recovery_does_not_sync_on_matchs_brace_inside_a_call_argument() {
     insta::assert_snapshot!(
         errors("let y = f(|x| match x { A => ) })\nlet z = 1"),
         @r"
-    K0010 ожидалось: выражение, найдено: `)` @29..30
+    P0010 ожидалось: выражение, найдено: `)` @29..30
     ---
     (let z 1)
     "
@@ -94,7 +94,7 @@ fn unterminated_string_does_not_cascade() {
 #[test]
 fn missing_paren_inside_block_does_not_swallow_rest_of_file() {
     insta::assert_snapshot!(errors("fn g() -> Int {\n    let y = f(1, 2\n}\nlet z = 1"), @r"
-    K0010 ожидалось: `,` или `)`, найдено: `}` @35..36
+    P0010 ожидалось: `,` или `)`, найдено: `}` @35..36
     ---
     (fn g () -> Int (block))
     (let z 1)
@@ -104,7 +104,7 @@ fn missing_paren_inside_block_does_not_swallow_rest_of_file() {
 #[test]
 fn missing_bracket_inside_block_does_not_swallow_rest_of_file() {
     insta::assert_snapshot!(errors("fn g() -> Int {\n    let y = [1, 2\n}\nlet z = 1"), @r"
-    K0010 ожидалось: `,` или `]`, найдено: `}` @34..35
+    P0010 ожидалось: `,` или `]`, найдено: `}` @34..35
     ---
     (fn g () -> Int (block))
     (let z 1)
@@ -114,7 +114,7 @@ fn missing_bracket_inside_block_does_not_swallow_rest_of_file() {
 #[test]
 fn lexer_error_inside_open_paren_does_not_swallow_rest_of_file() {
     insta::assert_snapshot!(errors("fn g() -> Int {\n    let y = f(1 ☃\n}\nlet z = 1"), @r"
-    K0001 неожиданный символ `☃` @32..35
+    P0001 неожиданный символ `☃` @32..35
     ---
     (fn g () -> Int (block))
     (let z 1)
@@ -124,7 +124,7 @@ fn lexer_error_inside_open_paren_does_not_swallow_rest_of_file() {
 #[test]
 fn stray_paren_inside_braces_is_skipped_not_matched_across_them() {
     insta::assert_snapshot!(errors("fn f(x: Role) -> Int {\n    let y = g(|v| match v { A => ) })\n    2\n}\nlet z = 1"), @r"
-    K0010 ожидалось: выражение, найдено: `)` @56..57
+    P0010 ожидалось: выражение, найдено: `)` @56..57
     ---
     (fn f ((x Role)) -> Int (block 2))
     (let z 1)

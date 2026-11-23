@@ -4,7 +4,7 @@
 
 /// A primitive operation. `cons` has no name in the language: only the
 /// synthetic `map`/`filter`/`fold` of § 4.3 use it, and user code that writes
-/// `cons` gets K0101 from the type checker.
+/// `cons` gets P0101 from the type checker.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PrimOp {
     // Int arithmetic and order.
@@ -91,7 +91,7 @@ pub enum PrimOp {
     Concat,
     ToString,
     Print,
-    // Distributions and their queries: plan 4 (K0505 until then).
+    // Distributions and their queries: plan 4 (P0505 until then).
     Bernoulli,
     Categorical,
     UniformInt,

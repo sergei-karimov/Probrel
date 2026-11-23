@@ -64,7 +64,7 @@ pub(crate) struct Checker {
     pub builtin_ids: HashMap<&'static str, BuiltinId>,
     pub locals: Vec<LocalInfo>,
     pub scopes: Vec<HashMap<String, LocalId>>,
-    /// Names bound by top-level `let`s, for K0105 inside bodies.
+    /// Names bound by top-level `let`s, for P0105 inside bodies.
     pub top_level_lets: HashSet<String>,
     /// Checking a `fn`/`model` body (top-level `let`s are invisible).
     pub in_body: bool,
@@ -104,7 +104,7 @@ impl Checker {
     }
 
     /// Unifies the `expected` type with the type `found` at `span`, turning
-    /// a failure into K0201 / K0204 / K0205 with `reason` as a label.
+    /// a failure into P0201 / P0204 / P0205 with `reason` as a label.
     pub fn unify_at(&mut self, expected: &Ty, found: &Ty, span: Span, reason: &Reason) -> R<()> {
         let Err(err) = self.u.unify(expected, found) else {
             return Ok(());
@@ -175,7 +175,7 @@ impl Checker {
         self.builtin_ids.get(name).map(|id| Res::Builtin(*id))
     }
 
-    /// K0105 for a top-level `let` used inside a body, K0101 otherwise, with
+    /// P0105 for a top-level `let` used inside a body, P0101 otherwise, with
     /// the closest visible name as a hint.
     pub fn unknown_name(&mut self, name: &str, span: Span) -> Reported {
         if self.in_body && self.top_level_lets.contains(name) {

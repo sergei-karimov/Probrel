@@ -101,7 +101,7 @@ fn w_limits(
 /// recorded gap has no `contains` for the same reason it has no program: there is no
 /// message to check.
 const GAPS: &[(&str, &str)] = &[(
-    "K0505",
+    "P0505",
     "«вероятностная конструкция без драйвера вывода» недостижима из программы: \
      через `probrel run` драйвер есть всегда, а машина без него запускается только \
      из тестов самой машины — свидетель живёт в `probrel-machine/tests/errors.rs`",
@@ -111,64 +111,64 @@ fn witnesses() -> Vec<Witness> {
     let deep = format!("let x = 1{}\n", " + 1".repeat(50_000));
     vec![
         // --- Syntax, K00xx ---
-        w("K0001", "let x = §\n", &["`§`"]),
+        w("P0001", "let x = §\n", &["`§`"]),
         w(
-            "K0002",
+            "P0002",
             "/* не закрыт\nlet x = 1\n",
             // Static message (`lexer.rs`): fixed text, no program content quoted.
             &["комментарий"],
         ),
         w(
-            "K0003",
+            "P0003",
             "let x = 99999999999999999999999\n",
             &["`99999999999999999999999`"],
         ),
         w(
-            "K0004",
+            "P0004",
             "let s = \"\\q\"\n",
             // Static message: it lists the escapes that *are* valid, never the one
             // the program wrote (`\q` never appears in the text).
             &["escape-последовательность"],
         ),
         w(
-            "K0010",
+            "P0010",
             "let x =\n",
             // Dynamic: "выражение" is what this call site expects, "конец файла" is
             // `TokenKind::Eof::describe()` — both follow from the program's shape.
             &["выражение", "конец файла"],
         ),
         w(
-            "K0011",
+            "P0011",
             "let x = (1,)\n",
             // Static message (`expr.rs`): fixed text regardless of the element.
             &["кортеж"],
         ),
         w(
-            "K0012",
+            "P0012",
             deep,
             // Static message: names the fixed nesting bound, not this program's depth.
             &["вложенность"],
         ),
         // --- Checking, K01xx–K04xx ---
-        w("K0101", "print(nope)\n", &["`nope`"]),
+        w("P0101", "print(nope)\n", &["`nope`"]),
         w(
-            "K0102",
+            "P0102",
             "fn f() -> Int {\n    1\n}\nfn f() -> Int {\n    2\n}\nprint(1)\n",
             &["`f`"],
         ),
         w(
-            "K0103",
+            "P0103",
             "fn f(x: Nope) -> Int {\n    1\n}\nprint(1)\n",
             &["`Nope`"],
         ),
         w(
-            "K0104",
+            "P0104",
             "fn f(x: List) -> Int {\n    1\n}\nprint(1)\n",
             // `List` takes 1 argument; the program gives it none.
             &["`List`", "передано 0"],
         ),
         w(
-            "K0105",
+            "P0105",
             "let a = 1\nfn f() -> Int {\n    a\n}\nprint(1)\n",
             &["`a`"],
         ),
@@ -177,49 +177,49 @@ fn witnesses() -> Vec<Witness> {
         // otherwise and produced no diagnostic at all, which is how the table earns
         // its keep: it makes you learn what a code means instead of what you assumed.
         w(
-            "K0106",
+            "P0106",
             "model m() -> Int {\n    1\n}\nlet x = m\nprint(1)\n",
             &["модель `m`"],
         ),
         w(
-            "K0107",
+            "P0107",
             "record Company { revenue: Float }\nlet c = Company { revenue: 1.0 }\nlet x = c.revenu\n",
             &["`revenu`", "поле"],
         ),
         w(
-            "K0108",
+            "P0108",
             "record Company { country: String, revenue: Float }\nlet c = Company { country: \"EE\" }\n",
             &["`revenue`", "поле"],
         ),
         w(
-            "K0109",
+            "P0109",
             "record Company { country: String, country: String }\nprint(1)\n",
             &["`country`", "дважды"],
         ),
         w(
-            "K0110",
+            "P0110",
             "record Company { revenue: Float }\nlet c = Company(1.0)\n",
             &["`Company`", "позиционного"],
         ),
         w(
-            "K0201",
+            "P0201",
             "let x: Int = true\nprint(1)\n",
             &["`Int`", "`Bool`"],
         ),
         w(
-            "K0202",
+            "P0202",
             "fn f(a: Int) -> Int {\n    a\n}\nprint(f(1, 2))\n",
             // `f` takes 1 argument (from its definition); the call passes 2.
             &["ожидалось 1", "передано 2"],
         ),
         w(
-            "K0203",
+            "P0203",
             "let x = 1\nprint(x(2))\n",
             // `x` is `Int` (from the literal `1`), and that is what gets called.
             &["`Int`"],
         ),
         w(
-            "K0204",
+            "P0204",
             "let f = |x| x(x)\nprint(1)\n",
             // Static in spirit: the type variables named in the message are fresh
             // internal names, not anything the program wrote, so the check names the
@@ -227,58 +227,58 @@ fn witnesses() -> Vec<Witness> {
             &["бесконечный"],
         ),
         w(
-            "K0205",
+            "P0205",
             "print(Bernoulli(0.3).mean)\n",
             // `mean` needs `Dist<N: Num>`; `Bernoulli` builds a `Dist<Bool>`, and
             // `Bool` is not `Num` — the culprit type follows from that signature.
             &["`Bool`"],
         ),
         w(
-            "K0206",
+            "P0206",
             "fn f(company: Int) -> Int { company }\nprint(f(revenue: 1))\n",
             &["`revenue`", "такого параметра"],
         ),
-        w("K0301", "print(sample(Bernoulli(0.5)))\n", &["`sample`"]),
+        w("P0301", "print(sample(Bernoulli(0.5)))\n", &["`sample`"]),
         w(
-            "K0401",
+            "P0401",
             "enum E { A, B }\nlet x = match A {\n    A => 1\n}\nprint(x)\n",
             // The match covers `A`; `B` is the enum's only other variant.
             &["`B`"],
         ),
         w(
-            "K0402",
+            "P0402",
             "enum E { A, B }\nlet x = match A {\n    A => 1\n    A => 2\n    B => 3\n}\nprint(x)\n",
             // Static message (`exhaustive.rs`): fixed text, no arm is named.
             &["ветка"],
         ),
         w(
-            "K0403",
+            "P0403",
             "enum E { A, B }\nlet A = A\nprint(1)\n",
-            // Same exhaustiveness check as K0401, over the pattern's type: `B` is the
+            // Same exhaustiveness check as P0401, over the pattern's type: `B` is the
             // variant the irrefutable `let` does not cover.
             &["`B`"],
         ),
         // --- Runtime, K05xx ---
         w(
-            "K0501",
+            "P0501",
             "print(1 / 0)\n",
             // One of three fixed strings, picked by which arithmetic op failed; `/`
             // with a zero divisor selects "деление на ноль".
             &["деление"],
         ),
         w(
-            "K0502",
+            "P0502",
             "let xs: List<Int> = []\nprint(head(xs))\n",
             &["`head`"],
         ),
         w(
-            "K0503",
+            "P0503",
             "let a = Normal(0.0, 1.0)\nlet b = Normal(0.0, 1.0)\nprint(a == b)\n",
             // Static message: fixed text, no type is named.
             &["сравнивать"],
         ),
         w_limits(
-            "K0504",
+            "P0504",
             "fn countdown(n: Int) -> Int {\n    if n == 0 {\n        0\n    } else {\n        countdown(n - 1)\n    }\n}\nprint(countdown(1000))\n",
             Limits {
                 fuel: 100,
@@ -288,22 +288,22 @@ fn witnesses() -> Vec<Witness> {
             &["лимит шагов"],
         ),
         w(
-            "K0506",
+            "P0506",
             "print(Normal(0.0, -1.0).mean)\n",
             &["`Normal`", "`σ`"],
         ),
         w(
-            "K0507",
+            "P0507",
             "model m() -> Int {\n    sample(Poisson(2.0))\n}\nlet d = infer(Enumerate, m())\nprint(d.mean)\n",
             &["`Enumerate`", "`Poisson`"],
         ),
         w(
-            "K0508",
+            "P0508",
             "print(len(Binomial(100000000, 0.5).table))\n",
             &["`table`", "`Binomial`"],
         ),
         w_limits(
-            "K0509",
+            "P0509",
             "model inner() -> Int {\n    sample(UniformInt(1, 2))\n}\nmodel outer(depth: Int) -> Int {\n    if depth == 0 {\n        sample(UniformInt(1, 2))\n    } else {\n        sample(infer(Forward(1), outer(depth - 1)))\n    }\n}\nlet d = infer(Forward(1), outer(5))\nprint(d.mean)\n",
             Limits {
                 max_depth: 2,
@@ -314,7 +314,7 @@ fn witnesses() -> Vec<Witness> {
             &["глубже 2 уровней"],
         ),
         w(
-            "K0510",
+            "P0510",
             "print(Beta(2.0, 3.0).quantile(0.5))\n",
             // `Beta` is a `Dist::Builtin`, hence "встроенного" (§ `Dist::kind`).
             &["`quantile`", "встроенного"],
@@ -324,21 +324,21 @@ fn witnesses() -> Vec<Witness> {
         // frame asked for a witness — the code was added because this table demanded
         // one, which is the mechanism working as designed.
         w(
-            "K0513",
+            "P0513",
             "model inner() -> Float {\n    sample(Normal(0.0, 1.0))\n}\nmodel m() -> Int {\n    let d = infer(Forward(4), inner())\n    observe(d, 0.5)\n    1\n}\nlet r = infer(Forward(2), m())\nprint(r.mean)\n",
             // Static message: names the topic (a distribution of samples, a
             // continuous observation), not anything this program contributes.
             &["эмпирическом", "непрерывном"],
         ),
         w(
-            "K0512",
+            "P0512",
             "model m() -> Int {\n    let x = sample(UniformInt(1, 2))\n    condition(false)\n    x\n}\nlet d = infer(Importance(10), m())\nprint(d.mean)\n",
             // `Importance(10)` is 10 executions, named in the message.
             &["`Importance`", "10 выполнениях"],
         ),
         // A computation with no admissible number (stage 2 spec § 3.5): the message
         // names the operation and the argument the program gave it.
-        w("K0514", "print(log(-1.0))\n", &["`log`", "-1.0"]),
+        w("P0514", "print(log(-1.0))\n", &["`log`", "-1.0"]),
     ]
 }
 

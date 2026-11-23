@@ -67,7 +67,7 @@ fn stirling_lgamma(x: f64) -> f64 {
         + inv / 12.0 * (1.0 - inv2 / 30.0 + inv2 * inv2 / 105.0)
 }
 
-/// `x`, or K0514 with the message `what` builds when `x` is `NaN` — the guard the
+/// `x`, or P0514 with the message `what` builds when `x` is `NaN` — the guard the
 /// machine and the strategies put where an internal number could stop being one
 /// (stage 2 spec § 3.3). `what` names the operation, and runs only on refusal.
 pub fn defined(x: f64, what: impl FnOnce() -> String) -> Result<f64, Undefined> {
@@ -78,7 +78,7 @@ pub fn defined(x: f64, what: impl FnOnce() -> String) -> Result<f64, Undefined> 
     }
 }
 
-/// `a + b` of two log weights, or K0514 naming `what` when the sum has no value:
+/// `a + b` of two log weights, or P0514 naming `what` when the sum has no value:
 /// `inf + -inf`, a certainty met by an impossibility.
 pub fn add_log_weights(a: f64, b: f64, what: &str) -> Result<f64, Undefined> {
     defined(a + b, || format!("{what}: `{a:?} + {b:?}` не определено"))

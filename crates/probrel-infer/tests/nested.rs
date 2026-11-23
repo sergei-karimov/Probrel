@@ -149,9 +149,9 @@ print(d.ess)
 /// The depth limit is a comparison, not an addition. No program can nest deep
 /// enough to overflow a `u32`, but the public `infer` takes the depth from its
 /// caller, and `depth + 1` panicked there in debug and wrapped past the limit in
-/// release — the one way K0509 could be bypassed.
+/// release — the one way P0509 could be bypassed.
 #[test]
-fn an_absurd_depth_is_k0509_rather_than_an_overflow() {
+fn an_absurd_depth_is_p0509_rather_than_an_overflow() {
     let src = "\
 model chain(k: Int) -> Int {
     if k == 0 {
@@ -192,7 +192,7 @@ print(d.mean)
     assert_eq!(error.code, codes::TOO_DEEP);
 }
 
-/// Nesting is bounded: sixteen levels are allowed, the seventeenth is K0509.
+/// Nesting is bounded: sixteen levels are allowed, the seventeenth is P0509.
 #[test]
 fn nesting_is_limited_in_depth() {
     let deep = "\

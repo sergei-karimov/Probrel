@@ -267,7 +267,7 @@ print(d.ess)
 /// Conditioning everything away leaves nothing to normalize, and the message says
 /// which strategy died on which step.
 #[test]
-fn particles_that_all_die_are_k0512() {
+fn particles_that_all_die_are_p0512() {
     let error = err("\
 model impossible() -> Int {
     let k = sample(UniformInt(1, 4))

@@ -208,17 +208,17 @@ enum Expect {
 }
 
 /// `Enumerate` met a `sample` whose support is not finite.
-const NO_SUPPORT: &str = "K0507";
+const NO_SUPPORT: &str = "P0507";
 /// Every execution was rejected, so there is nothing to answer from.
-const NO_EVIDENCE: &str = "K0512";
+const NO_EVIDENCE: &str = "P0512";
 /// A nested `infer` deeper than the limit.
-const TOO_DEEP: &str = "K0509";
+const TOO_DEEP: &str = "P0509";
 /// Fuel ran out.
-const NO_FUEL: &str = "K0504";
+const NO_FUEL: &str = "P0504";
 /// `Enumerate` needs more paths than `--max-paths` allows.
-const TOO_MANY_PATHS: &str = "K0508";
+const TOO_MANY_PATHS: &str = "P0508";
 /// `observe` against a distribution of samples, at a continuous value.
-const NO_DENSITY: &str = "K0513";
+const NO_DENSITY: &str = "P0513";
 
 /// The expectation of one cell, derived from § 7 (what each strategy does) and § 8
 /// (which limit stops which thing) — not from a run.

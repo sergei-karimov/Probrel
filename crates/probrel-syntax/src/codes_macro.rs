@@ -15,12 +15,12 @@
 /// ```ignore
 /// codes! {
 ///     /// `Enumerate` met a `sample` without a finite support.
-///     NO_SUPPORT = "K0507";
+///     NO_SUPPORT = "P0507";
 /// }
 /// ```
 ///
-/// generates `pub const NO_SUPPORT: &str = "K0507";` and adds the pair
-/// `("K0507", "NO_SUPPORT")` to this module's `ALL`.
+/// generates `pub const NO_SUPPORT: &str = "P0507";` and adds the pair
+/// `("P0507", "NO_SUPPORT")` to this module's `ALL`.
 #[macro_export]
 macro_rules! codes {
     (

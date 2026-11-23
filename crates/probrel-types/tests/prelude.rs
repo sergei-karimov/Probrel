@@ -126,7 +126,7 @@ fn unknown_types_are_reported_at_the_name() {
     let d = lower_type(&ty("List<Rolee>"), &scope).unwrap_err();
     assert_eq!(
         (d.code, d.message.as_str(), d.span),
-        ("K0103", "неизвестный тип `Rolee`", Span::new(5, 10))
+        ("P0103", "неизвестный тип `Rolee`", Span::new(5, 10))
     );
 }
 
@@ -141,13 +141,13 @@ fn wrong_type_argument_counts_are_reported() {
     let d = lower_type(&ty("List<Int, Int>"), &scope).unwrap_err();
     assert_eq!(
         (d.code, d.message.as_str()),
-        ("K0104", "тип `List` принимает 1 аргумент, передано 2")
+        ("P0104", "тип `List` принимает 1 аргумент, передано 2")
     );
     let d = lower_type(&ty("Int<Bool>"), &scope).unwrap_err();
     assert_eq!(
         (d.code, d.message.as_str()),
-        ("K0104", "тип `Int` не принимает аргументов")
+        ("P0104", "тип `Int` не принимает аргументов")
     );
     let d = lower_type(&ty("Strategy<Int>"), &scope).unwrap_err();
-    assert_eq!(d.code, "K0104");
+    assert_eq!(d.code, "P0104");
 }

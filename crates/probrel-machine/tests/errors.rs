@@ -6,7 +6,7 @@ use common::{err, out, run_with_fuel};
 use probrel_machine::{Machine, Step, Value, codes, run};
 
 #[test]
-fn division_by_zero_and_overflow_are_k0501() {
+fn division_by_zero_and_overflow_are_p0501() {
     assert_eq!(err("print(1 / 0)\n").code, codes::ARITHMETIC);
     assert_eq!(err("print(1 % 0)\n").code, codes::ARITHMETIC);
     let overflow = err("let big = 9223372036854775807\nprint(big + 1)\n");
@@ -27,7 +27,7 @@ fn division_by_zero_and_overflow_are_k0501() {
 }
 
 #[test]
-fn empty_lists_and_bad_indices_are_k0502() {
+fn empty_lists_and_bad_indices_are_p0502() {
     let empty = "let xs: List<Int> = []\n";
     let head = err(&format!("{empty}print(head(xs))\n"));
     assert_eq!(head.code, codes::LIST);
@@ -42,7 +42,7 @@ fn empty_lists_and_bad_indices_are_k0502() {
 /// Types say nothing about comparability, so functions and models reach the
 /// machine and fail there.
 #[test]
-fn comparing_functions_and_models_is_k0503() {
+fn comparing_functions_and_models_is_p0503() {
     let functions = err("let f = |x: Int| x\nlet g = |x: Int| x\nprint(f == g)\n");
     assert_eq!(functions.code, codes::NOT_COMPARABLE);
     assert_eq!(functions.message, "значения этого вида нельзя сравнивать");
@@ -69,7 +69,7 @@ fn an_error_carries_the_span_of_its_operation() {
 }
 
 #[test]
-fn the_step_limit_is_k0504() {
+fn the_step_limit_is_p0504() {
     let src = "fn countdown(n: Int) -> Int { if n == 0 { 0 } else { countdown(n - 1) } }\nprint(countdown(1000))\n";
     let (_, error) = run_with_fuel(src, 100);
     let error = error.expect("100 steps are not enough");
@@ -84,7 +84,7 @@ fn the_step_limit_is_k0504() {
 /// Distributions are ordinary values: they are built, printed and queried like
 /// anything else. Inference is not the machine's job — the driver lives in
 /// `probrel-infer` — so running a program through the machine alone, as this
-/// crate's tests do, still answers K0505 at an `infer`.
+/// crate's tests do, still answers P0505 at an `infer`.
 #[test]
 fn distributions_are_values_and_the_machine_alone_does_not_infer() {
     // Building and printing a distribution succeeds.
@@ -95,7 +95,7 @@ fn distributions_are_values_and_the_machine_alone_does_not_infer() {
         "2.9166666666666665\n"
     );
     assert_eq!(out("print(Bernoulli(0.25).prob(true))\n"), "0.25\n");
-    // A query that does not apply to a built-in distribution is K0510.
+    // A query that does not apply to a built-in distribution is P0510.
     let evidence = err("print(Normal(0.0, 1.0).log_evidence)\n");
     assert_eq!(evidence.code, codes::NOT_APPLICABLE);
     assert!(
@@ -103,7 +103,7 @@ fn distributions_are_values_and_the_machine_alone_does_not_infer() {
         "{}",
         evidence.message
     );
-    // An invalid parameter is K0506 at the constructor's span.
+    // An invalid parameter is P0506 at the constructor's span.
     let bad = err("print(Normal(0.0, 0.0))\n");
     assert_eq!(bad.code, codes::BAD_PARAMETER);
     assert!(bad.message.contains("σ"), "{}", bad.message);
@@ -122,7 +122,7 @@ fn distributions_are_values_and_the_machine_alone_does_not_infer() {
 /// inference driver exists, `infer` stops the program before its model runs.
 ///
 /// A `NaN` observation no longer reaches `observe`: the `0.0 / 0.0` that would make
-/// it stops the model at the division with K0514 (stage 2 spec § 3.6).
+/// it stops the model at the division with P0514 (stage 2 spec § 3.6).
 #[test]
 fn observe_and_factor_reject_nan_and_positive_infinity() {
     fn error_inside_model(src: &str) -> probrel_machine::RuntimeError {
@@ -195,7 +195,7 @@ fn step_name(step: &Step<'_>) -> &'static str {
 /// with the same code `Enumerate` uses for the same reason. The quantile on
 /// the very same distribution still answers, because it builds nothing.
 #[test]
-fn a_table_too_large_to_build_is_k0508() {
+fn a_table_too_large_to_build_is_p0508() {
     let wide = err("print(len(Binomial(100000000, 0.5).table))\n");
     assert_eq!(wide.code, codes::TOO_MANY_PATHS);
     assert!(
@@ -203,12 +203,12 @@ fn a_table_too_large_to_build_is_k0508() {
         "{}",
         wide.message
     );
-    // `samples` used to be here, asserting K0508 on a built-in — and that assertion
+    // `samples` used to be here, asserting P0508 on a built-in — and that assertion
     // was itself the defect: the query does not apply to a built-in at any size, so
     // the size was never the reason. The applicable case is an `Empirical` with too
     // many points, which needs inference and therefore lives in `probrel-infer`'s
     // tests; what belongs here is that the wide built-in says so plainly, which
-    // `samples_on_a_builtin_is_k0510_whatever_its_size` below asserts.
+    // `samples_on_a_builtin_is_p0510_whatever_its_size` below asserts.
     let wide_table_message = err("print(len(Binomial(100000000, 0.5).table))\n");
     assert!(
         wide_table_message.message.contains("носитель"),
@@ -228,16 +228,16 @@ fn a_table_too_large_to_build_is_k0508() {
 }
 
 /// `samples` is not defined on a built-in distribution **at any size**, so the
-/// answer must be K0510 whether the support is wide or narrow.
+/// answer must be P0510 whether the support is wide or narrow.
 ///
-/// Before this test the materialization guard ran first and reported K0508 — "the
+/// Before this test the materialization guard ran first and reported P0508 — "the
 /// table is too large, the limit is a million" — for a query that would never have
 /// worked, at any size. The reader was told to shrink a distribution instead of
 /// being told the query does not apply. Found by walking the matrix of queries
 /// against kinds of distribution, which is the only way this pair of cells was ever
 /// going to be compared.
 #[test]
-fn samples_on_a_builtin_is_k0510_whatever_its_size() {
+fn samples_on_a_builtin_is_p0510_whatever_its_size() {
     let wide = err("print(len(Binomial(100000000, 0.5).samples))\n");
     assert_eq!(wide.code, codes::NOT_APPLICABLE, "{}", wide.message);
     let narrow = err("print(len(Binomial(10, 0.5).samples))\n");
@@ -246,7 +246,7 @@ fn samples_on_a_builtin_is_k0510_whatever_its_size() {
     // have its diagnosis decided by a number that is beside the point.
     assert_eq!(wide.code, narrow.code);
     // `table` is the other half of the pair and genuinely does apply to a built-in,
-    // so there the size is the whole point and K0508 is right.
+    // so there the size is the whole point and P0508 is right.
     let table = err("print(len(Binomial(100000000, 0.5).table))\n");
     assert_eq!(table.code, codes::TOO_MANY_PATHS, "{}", table.message);
 }
@@ -267,10 +267,10 @@ fn a_quantile_at_zero_is_positive_zero() {
 }
 
 /// A distribution is a value, but not a comparable one: a table of distributions
-/// has no meaning, and the program that asks for one gets K0503 at the comparison
+/// has no meaning, and the program that asks for one gets P0503 at the comparison
 /// rather than a silent answer.
 #[test]
-fn comparing_two_distributions_is_k0503() {
+fn comparing_two_distributions_is_p0503() {
     let error = err("let a = Normal(0.0, 1.0)\nlet b = Normal(0.0, 1.0)\nprint(a == b)\n");
     assert_eq!(error.code, codes::NOT_COMPARABLE);
     // The same holds inside a structure, where the check has to look deeper.

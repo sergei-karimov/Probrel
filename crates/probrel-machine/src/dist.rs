@@ -6,7 +6,7 @@
 //! - **parameters are valid** — they are checked once, when the constructor runs.
 //!   Valid parameters do not make every computation defined, though: at extreme
 //!   ones a sampler or a statistic may have no admissible answer, and then it is
-//!   K0514 rather than a `NaN` (stage 2 spec § 3.3). So `sample` and `log_prob`
+//!   P0514 rather than a `NaN` (stage 2 spec § 3.3). So `sample` and `log_prob`
 //!   either give a number or [`Undefined`], and a statistic that becomes a program
 //!   value passes through [`Dist::defined`];
 //! - **weights are normalized** — `Exact` holds `log p` summing to one and
@@ -67,7 +67,7 @@ pub enum Dist<'p> {
     },
 }
 
-/// Why a distribution could not be built. The caller turns it into K0506 with
+/// Why a distribution could not be built. The caller turns it into P0506 with
 /// the span of the constructor call.
 pub type BuildError = String;
 
@@ -395,7 +395,7 @@ fn below(rng: &mut dyn Rng, n: u64) -> u64 {
 /// so a thousand rejections in a row has probability below `0.22¹⁰⁰⁰ ≈ 10⁻⁶⁶⁰`: reaching
 /// the bound means the sampler gives no number at these parameters, not that it was
 /// unlucky. It returns `None` instead of spinning forever, and [`Builtin::sample`]
-/// turns that into K0514 naming the distribution (stage 2 spec § 3.1 p. 6).
+/// turns that into P0514 naming the distribution (stage 2 spec § 3.1 p. 6).
 const MAX_REJECTIONS: usize = 1000;
 
 /// Standard normal by the polar Box–Muller method: no tables, and only
@@ -884,7 +884,7 @@ fn ln_or_neg_inf(x: f64) -> f64 {
 }
 
 impl<'p> Builtin<'p> {
-    /// The log density (continuous) or log probability (discrete) of `v`, or K0514
+    /// The log density (continuous) or log probability (discrete) of `v`, or P0514
     /// naming the distribution and the value when the formula has no answer there.
     /// A value outside the support — including `±∞` — gives `-inf` (§ 4.9).
     ///
@@ -995,7 +995,7 @@ impl<'p> Builtin<'p> {
         }
     }
 
-    /// A draw, or K0514 when the algorithm gives no number at these parameters:
+    /// A draw, or P0514 when the algorithm gives no number at these parameters:
     /// `Beta(5e-324, 5e-324)` draws two gammas that both underflow to zero, and
     /// `0 / 0` is not a value (stage 2 spec § 3.3). Only the continuous samplers
     /// compute a `Float`; the others pick an `Int`, a `Bool` or a table entry.
@@ -1100,7 +1100,7 @@ impl<'p> Builtin<'p> {
         })
     }
 
-    /// A drawn number as a value, or K0514 naming the distribution and its parameters.
+    /// A drawn number as a value, or P0514 naming the distribution and its parameters.
     fn drawn(&self, x: f64) -> Result<Value<'p>, Undefined> {
         Value::float(x, || {
             format!(
@@ -1110,7 +1110,7 @@ impl<'p> Builtin<'p> {
         })
     }
 
-    /// K0514 for a rejection sampler that exhausted `MAX_REJECTIONS`, naming the
+    /// P0514 for a rejection sampler that exhausted `MAX_REJECTIONS`, naming the
     /// distribution and its parameters.
     fn exhausted(&self) -> Undefined {
         Undefined(format!(
@@ -1241,7 +1241,7 @@ impl<'p> Builtin<'p> {
                 //
                 // Unreachable from a Probrel program: `quantile` is not defined
                 // on `Dist<Bool>` (the type checker rejects the call with
-                // K0205), and `infer` over a `Bool` model does not come back
+                // P0205), and `infer` over a `Bool` model does not come back
                 // here either — `Enumerate` returns an `Exact` and the sampling
                 // strategies an `Empirical`, and both answer through
                 // `weighted_quantile`.
@@ -1409,7 +1409,7 @@ impl<'p> Dist<'p> {
     }
 
     /// The distribution's own name, for diagnostics that must identify it —
-    /// K0507 names the distribution whose support could not be enumerated (§ 8).
+    /// P0507 names the distribution whose support could not be enumerated (§ 8).
     pub fn name(&self) -> &'static str {
         match self {
             Dist::Builtin(b) => b.name(),
@@ -1419,7 +1419,7 @@ impl<'p> Dist<'p> {
     }
 
     /// How the distribution is named in diagnostics (§ 8), in the genitive case
-    /// the K0510 message needs: «не определён для встроенного распределения».
+    /// the P0510 message needs: «не определён для встроенного распределения».
     pub fn kind(&self) -> &'static str {
         match self {
             Dist::Builtin(_) => "встроенного",
@@ -1462,7 +1462,7 @@ impl<'p> Dist<'p> {
     }
 
     /// `x`, the answer of the query `query` about this distribution, as a program
-    /// value — or K0514 naming the query and the distribution (stage 2 spec § 3.2).
+    /// value — or P0514 naming the query and the distribution (stage 2 spec § 3.2).
     /// `Categorical([(inf, 0.5), (-inf, 0.5)]).mean` is `inf - inf`, and it is here,
     /// not in each statistic, that such an answer is refused: everything that hands a
     /// statistic to the program — the query itself and the printing of a
@@ -1525,7 +1525,7 @@ impl<'p> Dist<'p> {
     }
 
     /// `None` where v0.1 has no algorithm (`Beta`, `Gamma`) — the caller reports
-    /// K0510 (§ 6).
+    /// P0510 (§ 6).
     pub fn quantile(&self, q: f64) -> Option<f64> {
         match self {
             Dist::Builtin(b) => b.quantile(q),
@@ -1535,12 +1535,12 @@ impl<'p> Dist<'p> {
     }
 
     /// Whether this distribution can answer an **observation** of `value` at all
-    /// (§ 7.2): K0513 when it cannot.
+    /// (§ 7.2): P0513 when it cannot.
     ///
     /// A distribution of samples has no density: its points are atoms, and a continuous
     /// value almost never lands on one. Answering `-inf` would be arithmetically true and
     /// practically a trap — the model can never be satisfied, and what the user hears is
-    /// «the posterior is undefined» (K0512) under a weighted strategy and *nothing at
+    /// «the posterior is undefined» (P0512) under a weighted strategy and *nothing at
     /// all* under `Forward`, which ignores observations. § 7.2 has promised a dedicated
     /// error since v0.1; it was never built, and no test asked for it through five plans.
     pub fn observable(&self, value: &Value<'p>) -> Result<(), Fault> {
@@ -1555,9 +1555,9 @@ impl<'p> Dist<'p> {
         Ok(())
     }
 
-    /// The log-density of an observation, or why there is none: K0513 from
-    /// [`Dist::observable`], K0514 for a density with no value (stage 2 spec § 3.3) —
-    /// never K0512, which a `NaN` weight used to turn into.
+    /// The log-density of an observation, or why there is none: P0513 from
+    /// [`Dist::observable`], P0514 for a density with no value (stage 2 spec § 3.3) —
+    /// never P0512, which a `NaN` weight used to turn into.
     pub fn observe_log_prob(&self, value: &Value<'p>) -> Result<f64, Fault> {
         self.observable(value)?;
         Ok(self.log_prob(value)?)
@@ -1651,7 +1651,7 @@ impl<'p> Dist<'p> {
 /// Each refusal has its own code. The strategies guard every weight where it is
 /// formed, so from a program only the comparison can fail here; the others are
 /// checked by the tests of this module (stage 2 spec § 3.6). An empty table would
-/// come from a strategy that ran zero times — a bad strategy parameter, K0506.
+/// come from a strategy that ran zero times — a bad strategy parameter, P0506.
 fn check_weights(points: &[(Value<'_>, f64)]) -> Result<(), Fault> {
     if points.is_empty() {
         return Err(Fault::new(
@@ -1683,7 +1683,7 @@ fn check_weights(points: &[(Value<'_>, f64)]) -> Result<(), Fault> {
     Ok(())
 }
 
-/// K0512 when the weights, already summed in log space, leave nothing: every
+/// P0512 when the weights, already summed in log space, leave nothing: every
 /// execution was rejected, so there is no posterior to normalize.
 fn some_weight(log_total: f64) -> Result<(), Fault> {
     if log_total > f64::NEG_INFINITY {
@@ -1792,11 +1792,11 @@ fn total_weight(points: &[(Value<'_>, f64)]) -> f64 {
 }
 
 /// Divides by the total weight when there is one to divide by. A total of zero means
-/// every point was rejected, and the caller reports K0512 before reaching here; not
+/// every point was rejected, and the caller reports P0512 before reaching here; not
 /// dividing keeps the answer a zero rather than turning it into `NaN`.
 ///
 /// Precondition: in practice `total` is always a finite positive number, because a
-/// `Dist` whose total weight is zero is exactly the all-rejected posterior that K0512
+/// `Dist` whose total weight is zero is exactly the all-rejected posterior that P0512
 /// refuses to build — a query never reaches a `total_weight` of zero through the public
 /// interface. The `total > 0.0 && total.is_finite()` guard is not decoration for a case
 /// that happens; it is what makes the fallback well-defined *if* that invariant is ever
@@ -1903,7 +1903,7 @@ fn weighted_quantile(points: &[(Value<'_>, f64)], q: f64) -> f64 {
 ///
 /// Every branch is deterministic, so golden tests are stable.
 ///
-/// A summary computes statistics, and printing one with no answer is K0514, as asking
+/// A summary computes statistics, and printing one with no answer is P0514, as asking
 /// for it would be (stage 2 spec § 3.2) — never a `NaN` on the screen.
 pub fn print_dist(d: &Dist<'_>, program: &Program) -> Result<String, Undefined> {
     const MAX_ROWS: usize = 20;
@@ -2770,7 +2770,7 @@ mod tests {
 
     /// Every tabular constructor rejects input that would poison normalization, and
     /// each refusal carries its own code: the driver reports the code it is handed,
-    /// so a numeric failure stays K0514 instead of becoming "not comparable" (stage 2
+    /// so a numeric failure stays P0514 instead of becoming "not comparable" (stage 2
     /// spec § 3.3). From a program only the comparison can fail — the strategies guard
     /// every weight where it is formed — so the other codes are held here (§ 3.6).
     #[test]
@@ -2813,7 +2813,7 @@ mod tests {
             assert!(build(vec![(int(1), 0.0), (int(2), f64::NEG_INFINITY)]).is_ok());
         }
         // A chain has equal weights by construction, so only the weighted kinds can
-        // lose all their mass — and that is the zero likelihood of K0512.
+        // lose all their mass — and that is the zero likelihood of P0512.
         for (name, build) in [
             ("exact", Dist::exact as Build),
             ("empirical", |points| Dist::empirical(points, None)),
@@ -3672,10 +3672,10 @@ mod tests {
         }
     }
 
-    /// A density whose formula meets an infinity of each sign is K0514 naming the
+    /// A density whose formula meets an infinity of each sign is P0514 naming the
     /// distribution and the point — and an observation of it says the same, with its
-    /// own code rather than the K0512 a `NaN` weight used to become (stage 2 spec
-    /// § 3.3). The question an empirical distribution cannot answer keeps K0513.
+    /// own code rather than the P0512 a `NaN` weight used to become (stage 2 spec
+    /// § 3.3). The question an empirical distribution cannot answer keeps P0513.
     #[test]
     fn a_density_with_no_value_is_refused_by_name() {
         let max = f64::MAX;
@@ -3709,7 +3709,7 @@ mod tests {
         assert_eq!(sampled.observable(&int(1)), Ok(()));
     }
 
-    /// Every constructor refuses a `NaN` parameter itself and names it (K0506 at the
+    /// Every constructor refuses a `NaN` parameter itself and names it (P0506 at the
     /// call). No program can reach this any more — `0.0 / 0.0` stops at the division
     /// (stage 2 spec § 3.6) — so the guard is held here, where `NaN` can be passed in.
     #[test]
@@ -3771,7 +3771,7 @@ mod tests {
     }
 
     /// `Beta(5e-324, 5e-324)` draws two gammas that underflow to zero, and `0 / 0` is
-    /// not a value: the sampler answers K0514 naming the distribution, where it used
+    /// not a value: the sampler answers P0514 naming the distribution, where it used
     /// to hand the program a `NaN` (stage 2 spec § 3.2).
     #[test]
     fn a_sampler_with_no_number_refuses_by_name() {
@@ -3824,7 +3824,7 @@ mod tests {
     }
 
     /// Printing a summary computes the mean, and a mean of `inf` and `-inf` stops the
-    /// printing with K0514 instead of showing `NaN` (stage 2 spec § 3.2). The same
+    /// printing with P0514 instead of showing `NaN` (stage 2 spec § 3.2). The same
     /// values in a small table print, because a table computes no statistic.
     #[test]
     fn printing_a_summary_with_no_mean_is_refused() {
@@ -3927,7 +3927,7 @@ mod tests {
         }
     }
 
-    /// A rejection sampler that exhausts its bound gives no number: K0514 naming the
+    /// A rejection sampler that exhausts its bound gives no number: P0514 naming the
     /// distribution and its parameters, never a panic (stage 2 spec § 3.1 p. 6). One
     /// round fewer and the same script still yields a draw, so the bound is exactly
     /// `MAX_REJECTIONS` rounds.
