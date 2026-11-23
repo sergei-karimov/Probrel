@@ -364,4 +364,5 @@ inline (`insta::assert_snapshot!(value, @"...")`). Golden-программы л�
 
 ## Лицензия
 
-Пока не выбрана.
+Проект распространяется по лицензии [Apache License 2.0](LICENSE)
+(`Apache-2.0`).

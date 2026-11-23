@@ -3,6 +3,7 @@ name = "kestrel-machine"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 
 [dependencies]
 kestrel-core.workspace = true

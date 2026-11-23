@@ -32,6 +32,10 @@ jobs:
       - name: Toolchain из rust-toolchain.toml
         run: rustup toolchain install --no-self-update && rustc --version
       - uses: Swatinem/rust-cache@v2
+      - name: Лицензии зависимостей
+        uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check licenses
       - name: Формат
         run: cargo fmt --all -- --check
       - name: Линтер
