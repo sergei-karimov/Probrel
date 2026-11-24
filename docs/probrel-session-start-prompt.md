@@ -1,11 +1,11 @@
-# Стартовый промпт для продолжения работы над Kestrel
+# Стартовый промпт для продолжения работы над Probrel
 
-Ты продолжаешь работу над языком программирования Kestrel в репозитории
+Ты продолжаешь работу над языком программирования Probrel в репозитории
 `/Users/sergei/source/repos/Kestrel`.
 
 ## Цель проекта
 
-Kestrel — специализированный язык для воспроизводимых вероятностных моделей.
+Probrel — специализированный язык для воспроизводимых вероятностных моделей.
 Он должен принимать признаки от внешних сервисов, обновлять вероятностное
 состояние события и выдавать прогноз.
 
@@ -16,7 +16,7 @@ Kestrel — специализированный язык для воспрои�
         ↓
 внешние ML-сервисы извлечения признаков
         ↓ JSON через RabbitMQ
-Kestrel probabilistic model
+Probrel probabilistic model
         ↓
 вероятность события + объяснение
         ↓
@@ -24,22 +24,22 @@ DB / API / очередь
 ```
 
 Распознавание объектов и обучение нейросетей остаются во внешних
-Python/Rust/ML-сервисах. Kestrel получает типизированные признаки и выполняет
+Python/Rust/ML-сервисах. Probrel получает типизированные признаки и выполняет
 вероятностный вывод.
 
 ## Архитектура
 
 ```text
-Pure Kestrel Core
+Pure Probrel Core
     типы, функции, вероятностный вывод
 
-Kestrel Standard Library
+Probrel Standard Library
     JSON, CSV, XML, коллекции, преобразования
 
-Kestrel Runtime
+Probrel Runtime
     IO, async, timers, retries, checkpoints
 
-Kestrel DB API
+Probrel DB API
     общий интерфейс Connection/Transaction/Query/CRUD
 
 Host Connectors
@@ -90,7 +90,7 @@ JSONL fixture
     → RabbitMQ
     → consumer adapter
     → typed features
-    → Kestrel probability update
+    → Probrel probability update
     → JSONL result
 ```
 
@@ -112,7 +112,7 @@ docs/superpowers/plans/2026-10-18-kestrel-feature-stream.md
 1. контракт сообщений и JSONL fixture;
 2. Python mock publisher;
 3. consumer с дедупликацией, порядком и retry;
-4. Kestrel-модель и end-to-end orchestration.
+4. Probrel-модель и end-to-end orchestration.
 
 Пользователь выбрал Native execution: реализуй план последовательно, с
 тестами после каждой задачи и финальным review.
@@ -128,7 +128,7 @@ docs/superpowers/plans/2026-10-18-kestrel-feature-stream.md
 5. после изменений запускай целевые тесты, затем полный workspace QA;
 6. перед утверждением результата используй `git diff --check`, tests и clippy.
 
-Для Python RabbitMQ слоя не добавляй зависимости в Pure Kestrel Core.
+Для Python RabbitMQ слоя не добавляй зависимости в Pure Probrel Core.
 Используй отдельный requirements-файл и Docker Compose для локального брокера.
 
 ## Ближайшее действие
@@ -152,8 +152,8 @@ cd /Users/sergei/source/repos/Kestrel
 git status --short
 cargo test --workspace -q
 cargo clippy --workspace --all-targets -- -D warnings
-cargo run -q -p kestrel-cli -- run examples/cyber_loss.ksr --seed 7
-python3 scripts/cyber_loss_gate.py --binary target/debug/kestrel --input /tmp/company.json
+cargo run -q -p probrel-cli -- run examples/cyber_loss.probrel --seed 7
+python3 scripts/cyber_loss_gate.py --binary target/debug/probrel --input /tmp/company.json
 ```
 
 Не начинай с настоящего видео, LLM, Kafka или PostgreSQL. Сначала нужен

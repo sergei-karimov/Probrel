@@ -2,7 +2,7 @@
 """Independent Monte Carlo oracle for examples/cyber_loss.probrel.
 
 It intentionally uses Python's RNG and standard-library distributions rather than
-calling Kestrel or reproducing its implementation details.  The comparison target
+calling Probrel or reproducing its implementation details.  The comparison target
 is the model's moments and quantiles, not identical per-seed samples.
 """
 

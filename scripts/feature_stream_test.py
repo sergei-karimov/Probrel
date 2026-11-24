@@ -3,6 +3,9 @@ import pathlib
 import tempfile
 import unittest
 
+import feature_consumer
+import run_feature_stream
+
 from feature_stream_schema import encode_event, validate_event
 from feature_mock_publisher import publish_events
 from feature_consumer import (
@@ -11,7 +14,7 @@ from feature_consumer import (
     accept_event,
     is_retryable,
     load_state,
-    invoke_kestrel,
+    invoke_probrel,
     process_event,
     process_with_retries,
     route_to_dead_letter,
@@ -42,6 +45,14 @@ def valid_event():
 
 
 class FeatureStreamSchemaTest(unittest.TestCase):
+    def test_probrel_host_surface_is_exposed_without_legacy_aliases(self):
+        legacy_product = "kes" + "trel"
+        self.assertTrue(callable(getattr(feature_consumer, "invoke_probrel", None)))
+        self.assertFalse(hasattr(feature_consumer, "invoke_" + legacy_product))
+        self.assertTrue(callable(getattr(run_feature_stream, "resolve_probrel", None)))
+        self.assertFalse(hasattr(run_feature_stream, "resolve_" + legacy_product))
+        self.assertEqual(feature_consumer.MODEL_NAME, "probrel-demo-v1")
+
     def test_valid_event_is_accepted_without_mutation(self):
         raw = valid_event()
         self.assertEqual(validate_event(raw), raw)
@@ -231,10 +242,12 @@ class FeatureStreamSchemaTest(unittest.TestCase):
         self.assertEqual(channel.published[0]["exchange"], "feature-errors")
         self.assertEqual(channel.published[0]["routing_key"], "feature.events.dead")
         self.assertEqual(channel.published[0]["body"], b"broken-json")
-        self.assertEqual(channel.published[0]["properties"].headers["x-kestrel-category"], "invalid_json")
+        headers = channel.published[0]["properties"].headers
+        self.assertIn("x-probrel-category", headers)
+        self.assertEqual(headers["x-probrel-category"], "invalid_json")
         self.assertEqual(channel.acked, [17])
 
-    def test_kestrel_invocation_passes_native_json_input(self):
+    def test_probrel_invocation_passes_native_json_input(self):
         source = """record FeatureInput { score: Float }
 let input = FeatureInput { // native-input: input
     score: 0.0
@@ -244,10 +257,10 @@ print(input.score)
         with tempfile.TemporaryDirectory() as directory:
             program = pathlib.Path(directory) / "input.probrel"
             program.write_text(source)
-            probability = invoke_kestrel(
+            probability = invoke_probrel(
                 program,
                 {"score": 0.73},
-                kestrel_bin=str(ROOT / "target/debug/kestrel"),
+                probrel_bin=str(ROOT / "target/debug/probrel"),
             )
 
         self.assertAlmostEqual(probability, 0.73)
@@ -379,7 +392,7 @@ print(input.score)
                 ROOT / "examples/feature_stream.jsonl",
                 ROOT / "examples/feature_update.probrel",
                 first,
-                kestrel_bin=str(ROOT / "target/debug/kestrel"),
+                probrel_bin=str(ROOT / "target/debug/probrel"),
                 seed=7,
             )
             first_bytes = first.read_bytes()
@@ -387,7 +400,7 @@ print(input.score)
                 ROOT / "examples/feature_stream.jsonl",
                 ROOT / "examples/feature_update.probrel",
                 second,
-                kestrel_bin=str(ROOT / "target/debug/kestrel"),
+                probrel_bin=str(ROOT / "target/debug/probrel"),
                 seed=7,
             )
             second_bytes = second.read_bytes()

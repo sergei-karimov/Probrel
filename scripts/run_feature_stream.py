@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the deterministic feature stream demo through RabbitMQ and Kestrel."""
+"""Run the deterministic feature stream demo through RabbitMQ and Probrel."""
 
 from __future__ import annotations
 
@@ -22,30 +22,30 @@ DEFAULT_OUTPUT = ROOT / "tests/feature_stream.actual.jsonl"
 COMPOSE_FILE = ROOT / "docker-compose.feature-stream.yml"
 
 
-def resolve_kestrel(binary: str | None = None) -> str:
+def resolve_probrel(binary: str | None = None) -> str:
     if binary:
         return binary
-    local_binary = ROOT / "target/debug/kestrel"
+    local_binary = ROOT / "target/debug/probrel"
     if local_binary.is_file():
         return str(local_binary)
-    found = shutil.which("kestrel")
+    found = shutil.which("probrel")
     if found:
         return found
-    raise RuntimeError("kestrel executable not found; build it with cargo build -p kestrel-cli")
+    raise RuntimeError("probrel executable not found; build it with cargo build -p probrel-cli")
 
 
 def process_fixture_locally(
     fixture: str | pathlib.Path,
     program: str | pathlib.Path,
     output: str | pathlib.Path,
-    kestrel_bin: str = "kestrel",
+    probrel_bin: str = "probrel",
     seed: int = 0,
 ) -> int:
     events = load_fixture(fixture)
     output_path = pathlib.Path(output)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text("", encoding="utf-8")
-    from feature_consumer import FeatureState, invoke_kestrel
+    from feature_consumer import FeatureState, invoke_probrel
 
     state = FeatureState()
     accepted = 0
@@ -55,7 +55,7 @@ def process_fixture_locally(
             event,
             program,
             output_path,
-            runner=lambda path, data: invoke_kestrel(path, data, kestrel_bin, seed),
+            runner=lambda path, data: invoke_probrel(path, data, probrel_bin, seed),
         )
         if result.status == "accepted":
             accepted += 1
@@ -112,7 +112,7 @@ def run_rabbitmq_flow(
     output: str | pathlib.Path = DEFAULT_OUTPUT,
     seed: int = 0,
     url: str = "amqp://guest:guest@localhost:5672/%2F",
-    kestrel_bin: str | None = None,
+    probrel_bin: str | None = None,
 ) -> pathlib.Path:
     docker = shutil.which("docker")
     if docker is None:
@@ -148,7 +148,7 @@ def run_rabbitmq_flow(
     channel.queue_purge(queue="feature-events")
     connection.close()
 
-    binary = resolve_kestrel(kestrel_bin)
+    binary = resolve_probrel(probrel_bin)
     consumer = subprocess.Popen(
         [
             sys.executable,
@@ -161,7 +161,7 @@ def run_rabbitmq_flow(
             str(program),
             "--output",
             str(output_path),
-            "--kestrel-bin",
+            "--probrel-bin",
             binary,
             "--seed",
             str(seed),
@@ -212,7 +212,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--program", type=pathlib.Path, default=DEFAULT_PROGRAM)
     parser.add_argument("--output", type=pathlib.Path, default=DEFAULT_OUTPUT)
     parser.add_argument("--url", default="amqp://guest:guest@localhost:5672/%2F")
-    parser.add_argument("--kestrel-bin")
+    parser.add_argument("--probrel-bin")
     parser.add_argument("--offline", action="store_true", help="run fixture directly without RabbitMQ")
     args = parser.parse_args(argv)
     try:
@@ -221,7 +221,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.fixture,
                 args.program,
                 args.output,
-                resolve_kestrel(args.kestrel_bin),
+                resolve_probrel(args.probrel_bin),
                 args.seed,
             )
             result = args.output.resolve()
@@ -233,7 +233,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.output,
                 args.seed,
                 args.url,
-                args.kestrel_bin,
+                args.probrel_bin,
             )
             print(f"feature stream results: {result}")
         return 0

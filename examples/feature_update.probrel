@@ -25,7 +25,7 @@ fn update_probability(input: FeatureInput) -> Prediction {
         entity_id: input.entity_id,
         sequence: input.sequence,
         probability: probability,
-        model_name: "kestrel-demo-v1",
+        model_name: "probrel-demo-v1",
         feature_producer: input.feature_producer
     }
 }
