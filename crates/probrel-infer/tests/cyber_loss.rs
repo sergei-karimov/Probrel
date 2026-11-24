@@ -8,7 +8,7 @@ use common::{numbers, out_seeded};
 
 #[test]
 fn cyber_loss_components_have_a_total_and_nonnegative_parts() {
-    let src = include_str!("../../../examples/cyber_loss.ksr");
+    let src = include_str!("../../../examples/cyber_loss.probrel");
     let values = numbers(&out_seeded(src, 17));
     assert!(
         values.len() >= 8,
@@ -26,7 +26,7 @@ fn cyber_loss_components_have_a_total_and_nonnegative_parts() {
 
 #[test]
 fn cyber_loss_queries_are_reproducible_and_ordered() {
-    let src = include_str!("../../../examples/cyber_loss.ksr");
+    let src = include_str!("../../../examples/cyber_loss.probrel");
     let first = out_seeded(src, 1234);
     let second = out_seeded(src, 1234);
     assert_eq!(first, second);
@@ -39,7 +39,7 @@ fn cyber_loss_queries_are_reproducible_and_ordered() {
 
 #[test]
 fn cyber_loss_mean_matches_the_independent_oracle_on_judgement_seeds() {
-    let src = include_str!("../../../examples/cyber_loss.ksr");
+    let src = include_str!("../../../examples/cyber_loss.probrel");
     let seeds = [101_u64, 202, 303];
     let means: Vec<f64> = seeds
         .iter()
@@ -57,7 +57,7 @@ fn cyber_loss_mean_matches_the_independent_oracle_on_judgement_seeds() {
 
 #[test]
 fn cyber_loss_frequency_uses_country_and_industry_segments() {
-    let base = include_str!("../../../examples/cyber_loss.ksr");
+    let base = include_str!("../../../examples/cyber_loss.probrel");
     let src = format!(
         "{base}\nlet other = Company {{ country: \"US\", industry: 9999, revenue: 25.0, employees: 180, personal_records: 12000, protection_score: 0.7 }}\nprint(frequency(company: company, coefficients: coefficients))\nprint(frequency(company: other, coefficients: coefficients))\n"
     );
@@ -68,7 +68,7 @@ fn cyber_loss_frequency_uses_country_and_industry_segments() {
 
 #[test]
 fn cyber_loss_severity_rate_responds_to_company_size() {
-    let base = include_str!("../../../examples/cyber_loss.ksr");
+    let base = include_str!("../../../examples/cyber_loss.probrel");
     let src = format!(
         "{base}\nlet large = Company {{ country: \"EE\", industry: 6201, revenue: 250.0, employees: 1800, personal_records: 12000, protection_score: 0.7 }}\nprint(severity_rate(company: company, base_rate: 0.001))\nprint(severity_rate(company: large, base_rate: 0.001))\n"
     );

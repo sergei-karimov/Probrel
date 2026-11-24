@@ -174,8 +174,8 @@ class FeatureStreamSchemaTest(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory:
             output = pathlib.Path(directory) / "results.jsonl"
-            first = process_event(state, event, "model.ksr", output, runner=runner)
-            duplicate = process_event(state, event, "model.ksr", output, runner=runner)
+            first = process_event(state, event, "model.probrel", output, runner=runner)
+            duplicate = process_event(state, event, "model.probrel", output, runner=runner)
             records = [json.loads(line) for line in output.read_text().splitlines()]
 
         self.assertEqual(first.status, "accepted")
@@ -195,7 +195,7 @@ class FeatureStreamSchemaTest(unittest.TestCase):
                 process_event(
                     state,
                     event,
-                    "model.ksr",
+                    "model.probrel",
                     output,
                     runner=lambda _program, _data: (_ for _ in ()).throw(
                         RetryableProcessingError("temporary failure")
@@ -212,7 +212,7 @@ class FeatureStreamSchemaTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             output = pathlib.Path(directory) / "missing" / "results.jsonl"
             with self.assertRaises(RetryableProcessingError):
-                process_event(state, event, "model.ksr", output, runner=lambda _p, _d: 0.7)
+                process_event(state, event, "model.probrel", output, runner=lambda _p, _d: 0.7)
 
         self.assertEqual(state.last_sequence, {})
 
@@ -242,7 +242,7 @@ let input = FeatureInput { // native-input: input
 print(input.score)
 """
         with tempfile.TemporaryDirectory() as directory:
-            program = pathlib.Path(directory) / "input.ksr"
+            program = pathlib.Path(directory) / "input.probrel"
             program.write_text(source)
             probability = invoke_kestrel(
                 program,
@@ -257,16 +257,16 @@ print(input.score)
             output = pathlib.Path(directory) / "results.jsonl"
             first = valid_event()
             state = FeatureState()
-            process_event(state, first, "model.ksr", output, runner=lambda _p, _d: 0.26)
+            process_event(state, first, "model.probrel", output, runner=lambda _p, _d: 0.26)
 
             restored = load_state(output)
-            duplicate = process_event(restored, first, "model.ksr", output, runner=lambda _p, _d: 0.99)
+            duplicate = process_event(restored, first, "model.probrel", output, runner=lambda _p, _d: 0.99)
             second = {**first, "event_id": "evt-002", "sequence": 2}
             seen_prior = []
             accepted = process_event(
                 restored,
                 second,
-                "model.ksr",
+                "model.probrel",
                 output,
                 runner=lambda _p, data: seen_prior.append(data["prior_probability"]) or 0.4,
             )
@@ -278,7 +278,7 @@ print(input.score)
     def test_result_ledger_restores_job_wide_event_ids(self):
         with tempfile.TemporaryDirectory() as directory:
             output = pathlib.Path(directory) / "results.jsonl"
-            process_event(FeatureState(), valid_event(), "model.ksr", output, runner=lambda _p, _d: 0.26)
+            process_event(FeatureState(), valid_event(), "model.probrel", output, runner=lambda _p, _d: 0.26)
             restored = load_state(output)
             duplicate = accept_event(
                 restored,
@@ -304,7 +304,7 @@ print(input.score)
             accepted_first = process_with_retries(
                 state,
                 first,
-                "model.ksr",
+                "model.probrel",
                 output,
                 runner=runner,
                 max_retries=2,
@@ -314,7 +314,7 @@ print(input.score)
             accepted_second = process_with_retries(
                 state,
                 second,
-                "model.ksr",
+                "model.probrel",
                 output,
                 runner=runner,
                 max_retries=2,
@@ -342,7 +342,7 @@ print(input.score)
                 process_with_retries(
                     state,
                     valid_event(),
-                    "model.ksr",
+                    "model.probrel",
                     output,
                     runner=always_fails,
                     max_retries=2,
@@ -377,7 +377,7 @@ print(input.score)
             second = pathlib.Path(directory) / "second.jsonl"
             process_fixture_locally(
                 ROOT / "examples/feature_stream.jsonl",
-                ROOT / "examples/feature_update.ksr",
+                ROOT / "examples/feature_update.probrel",
                 first,
                 kestrel_bin=str(ROOT / "target/debug/kestrel"),
                 seed=7,
@@ -385,7 +385,7 @@ print(input.score)
             first_bytes = first.read_bytes()
             process_fixture_locally(
                 ROOT / "examples/feature_stream.jsonl",
-                ROOT / "examples/feature_update.ksr",
+                ROOT / "examples/feature_update.probrel",
                 second,
                 kestrel_bin=str(ROOT / "target/debug/kestrel"),
                 seed=7,

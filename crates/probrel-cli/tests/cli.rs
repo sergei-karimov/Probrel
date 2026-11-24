@@ -16,10 +16,70 @@ fn source_file(name: &str, src: &str) -> PathBuf {
     path
 }
 
+const LEGACY_EXTENSION_MESSAGE: &str = "probrel: расширение `.ksr` принадлежит прежнему имени Kestrel; переименуйте файл в `.probrel`\n";
+
+#[test]
+fn source_extension_accepts_probrel() {
+    let path = source_file("valid.probrel", "let x = 1\n");
+    let out = probrel(&["check", path.to_str().unwrap()]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn source_extension_rejects_legacy_ksr_with_the_migration_message() {
+    let path = source_file("legacy.ksr", "let x = 1\n");
+    let out = probrel(&["check", path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(64));
+    assert_eq!(
+        String::from_utf8(out.stderr).unwrap(),
+        LEGACY_EXTENSION_MESSAGE
+    );
+}
+
+#[test]
+fn source_extension_rejects_noncanonical_names() {
+    for name in ["source.txt", "source.PROBREL", "source"] {
+        let path = source_file(name, "let x = 1\n");
+        let out = probrel(&["check", path.to_str().unwrap()]);
+        assert_eq!(out.status.code(), Some(64), "{name}");
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert!(stderr.contains("`.probrel`"), "{name}: {stderr}");
+        assert!(!stderr.contains("не удалось прочитать"), "{name}: {stderr}");
+    }
+}
+
+#[test]
+fn source_extension_reports_legacy_before_a_missing_file() {
+    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("missing.ksr");
+    let _ = std::fs::remove_file(&path);
+    let out = probrel(&["check", path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(64));
+    assert_eq!(
+        String::from_utf8(out.stderr).unwrap(),
+        LEGACY_EXTENSION_MESSAGE
+    );
+}
+
+#[test]
+fn source_extension_keeps_the_read_error_for_missing_probrel() {
+    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("missing.probrel");
+    let _ = std::fs::remove_file(&path);
+    let out = probrel(&["check", path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(64));
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(stderr.contains("не удалось прочитать"), "{stderr}");
+    assert!(stderr.contains("missing.probrel"), "{stderr}");
+}
+
 #[test]
 fn check_accepts_valid_program() {
     let path = source_file(
-        "ok.ksr",
+        "ok.probrel",
         "enum Role { Victim, Perpetrator }\nlet x = 1 + 2\n",
     );
     let out = probrel(&["check", path.to_str().unwrap()]);
@@ -34,7 +94,7 @@ fn check_accepts_valid_program() {
 
 #[test]
 fn check_reports_syntax_errors_with_code_and_excerpt() {
-    let path = source_file("bad.ksr", "let x = 1\nlet = 2\n");
+    let path = source_file("bad.probrel", "let x = 1\nlet = 2\n");
     let out = probrel(&["check", path.to_str().unwrap()]);
     assert_eq!(out.status.code(), Some(1));
     let stderr = String::from_utf8(out.stderr).unwrap();
@@ -42,7 +102,7 @@ fn check_reports_syntax_errors_with_code_and_excerpt() {
         stderr.contains("[P0010] Error: ожидалось: образец, найдено: `=`"),
         "{stderr}"
     );
-    assert!(stderr.contains("bad.ksr:2:5"), "{stderr}");
+    assert!(stderr.contains("bad.probrel:2:5"), "{stderr}");
     assert!(stderr.contains("let = 2"), "{stderr}");
     assert!(
         !stderr.contains('\u{1b}'),
@@ -52,7 +112,7 @@ fn check_reports_syntax_errors_with_code_and_excerpt() {
 
 #[test]
 fn dump_tokens() {
-    let path = source_file("tokens.ksr", "let x =\n  1\n");
+    let path = source_file("tokens.probrel", "let x =\n  1\n");
     let out = probrel(&["dump", path.to_str().unwrap(), "--stage", "tokens"]);
     assert_eq!(out.status.code(), Some(0));
     assert_eq!(
@@ -63,7 +123,7 @@ fn dump_tokens() {
 
 #[test]
 fn dump_ast() {
-    let path = source_file("ast.ksr", "let y = f(1) * 2\n");
+    let path = source_file("ast.probrel", "let y = f(1) * 2\n");
     let out = probrel(&["dump", path.to_str().unwrap(), "--stage", "ast"]);
     assert_eq!(out.status.code(), Some(0));
     assert_eq!(
@@ -75,7 +135,7 @@ fn dump_ast() {
 #[test]
 fn check_reports_too_deep_nesting_instead_of_crashing() {
     let src = format!("{}{}", "{".repeat(10_000), "}".repeat(10_000));
-    let path = source_file("too_deep.ksr", &src);
+    let path = source_file("too_deep.probrel", &src);
     let out = probrel(&["check", path.to_str().unwrap()]);
     assert_eq!(out.status.code(), Some(1));
     let stderr = String::from_utf8(out.stderr).unwrap();
@@ -85,7 +145,7 @@ fn check_reports_too_deep_nesting_instead_of_crashing() {
 #[test]
 fn dump_ast_reports_too_long_operator_chain_instead_of_crashing() {
     let src = format!("let x = 1{}\n", " + 1".repeat(50_000));
-    let path = source_file("long_chain.ksr", &src);
+    let path = source_file("long_chain.probrel", &src);
     let out = probrel(&["dump", path.to_str().unwrap(), "--stage", "ast"]);
     assert_eq!(out.status.code(), Some(1));
     let stderr = String::from_utf8(out.stderr).unwrap();
@@ -95,7 +155,7 @@ fn dump_ast_reports_too_long_operator_chain_instead_of_crashing() {
 #[test]
 fn dump_ast_reports_too_long_call_chain_instead_of_crashing() {
     let src = format!("let x = f{}\n", "()".repeat(50_000));
-    let path = source_file("long_call_chain.ksr", &src);
+    let path = source_file("long_call_chain.probrel", &src);
     let out = probrel(&["dump", path.to_str().unwrap(), "--stage", "ast"]);
     assert_eq!(out.status.code(), Some(1));
     let stderr = String::from_utf8(out.stderr).unwrap();
@@ -105,7 +165,7 @@ fn dump_ast_reports_too_long_call_chain_instead_of_crashing() {
 #[test]
 fn dump_ast_reports_too_long_method_chain_instead_of_crashing() {
     let src = format!("let x = xs{}\n", ".f(1).g".repeat(25_000));
-    let path = source_file("long_method_chain.ksr", &src);
+    let path = source_file("long_method_chain.probrel", &src);
     let out = probrel(&["dump", path.to_str().unwrap(), "--stage", "ast"]);
     assert_eq!(out.status.code(), Some(1));
     let stderr = String::from_utf8(out.stderr).unwrap();
@@ -115,7 +175,7 @@ fn dump_ast_reports_too_long_method_chain_instead_of_crashing() {
 #[test]
 fn dump_ast_prints_a_thousand_term_chain() {
     let src = format!("let x = 1{}\n", " + 1".repeat(999));
-    let path = source_file("thousand_chain.ksr", &src);
+    let path = source_file("thousand_chain.probrel", &src);
     let out = probrel(&["dump", path.to_str().unwrap(), "--stage", "ast"]);
     assert_eq!(
         out.status.code(),
@@ -129,11 +189,15 @@ fn dump_ast_prints_a_thousand_term_chain() {
 fn usage_errors_exit_64() {
     assert_eq!(probrel(&["frobnicate"]).status.code(), Some(64));
     assert_eq!(
-        probrel(&["dump", "x.ksr", "--stage", "nope"]).status.code(),
+        probrel(&["dump", "x.probrel", "--stage", "nope"])
+            .status
+            .code(),
         Some(64)
     );
     assert_eq!(
-        probrel(&["check", "/definitely/missing.ksr"]).status.code(),
+        probrel(&["check", "/definitely/missing.probrel"])
+            .status
+            .code(),
         Some(64)
     );
 }
@@ -145,7 +209,7 @@ fn help_exits_zero() {
 
 #[test]
 fn check_reports_type_errors_with_their_reason() {
-    let path = source_file("type_error.ksr", "let x: Int = true\n");
+    let path = source_file("type_error.probrel", "let x: Int = true\n");
     let out = probrel(&["check", path.to_str().unwrap()]);
     assert_eq!(out.status.code(), Some(1));
     let stderr = String::from_utf8(out.stderr).unwrap();
@@ -158,7 +222,7 @@ fn check_reports_type_errors_with_their_reason() {
 
 #[test]
 fn check_skips_type_checking_when_parsing_failed() {
-    let path = source_file("parse_then_type.ksr", "let = 1\nlet y: Int = true\n");
+    let path = source_file("parse_then_type.probrel", "let = 1\nlet y: Int = true\n");
     let out = probrel(&["check", path.to_str().unwrap()]);
     assert_eq!(out.status.code(), Some(1));
     let stderr = String::from_utf8(out.stderr).unwrap();
@@ -169,7 +233,7 @@ fn check_skips_type_checking_when_parsing_failed() {
 #[test]
 fn warnings_alone_keep_exit_code_zero() {
     let path = source_file(
-        "warning.ksr",
+        "warning.probrel",
         "enum R { A, B }\nlet x = A\nlet n = match x { _ => 1, A => 2 }\n",
     );
     let out = probrel(&["check", path.to_str().unwrap()]);
@@ -181,7 +245,7 @@ fn warnings_alone_keep_exit_code_zero() {
 #[test]
 fn dump_hir_prints_on_warnings_only() {
     let path = source_file(
-        "warning.ksr",
+        "warning.probrel",
         "enum R { A, B }\nlet x = A\nlet n = match x { _ => 1, A => 2 }\n",
     );
     let out = probrel(&["dump", path.to_str().unwrap(), "--stage", "hir"]);
@@ -193,7 +257,7 @@ fn dump_hir_prints_on_warnings_only() {
 
 #[test]
 fn dump_hir_prints_types() {
-    let path = source_file("hir.ksr", "let y = [1, 2].map(|x| x + 1)\n");
+    let path = source_file("hir.probrel", "let y = [1, 2].map(|x| x + 1)\n");
     let out = probrel(&["dump", path.to_str().unwrap(), "--stage", "hir"]);
     assert_eq!(out.status.code(), Some(0));
     assert_eq!(
@@ -204,7 +268,7 @@ fn dump_hir_prints_types() {
 
 #[test]
 fn dump_hir_prints_nothing_on_type_errors() {
-    let path = source_file("hir_error.ksr", "let x: Int = true\n");
+    let path = source_file("hir_error.probrel", "let x: Int = true\n");
     let out = probrel(&["dump", path.to_str().unwrap(), "--stage", "hir"]);
     assert_eq!(out.status.code(), Some(1));
     assert!(out.stdout.is_empty());
@@ -216,7 +280,7 @@ fn every_example_type_checks_cleanly() {
     let mut checked = 0;
     for entry in std::fs::read_dir(&dir).expect("examples directory") {
         let path = entry.unwrap().path();
-        if path.extension().is_some_and(|e| e == "ksr") {
+        if path.extension().is_some_and(|e| e == "probrel") {
             let out = probrel(&["check", path.to_str().unwrap()]);
             let stderr = String::from_utf8_lossy(&out.stderr);
             assert_eq!(out.status.code(), Some(0), "{}: {stderr}", path.display());
@@ -233,7 +297,7 @@ fn every_example_type_checks_cleanly() {
 #[test]
 fn run_prints_to_stdout_and_exits_zero() {
     let path = source_file(
-        "run_ok.ksr",
+        "run_ok.probrel",
         "let x = 2\nprint(x * 21)\nprint(\"готово\")\n",
     );
     let out = probrel(&["run", path.to_str().unwrap()]);
@@ -251,7 +315,8 @@ fn run_prints_to_stdout_and_exits_zero() {
 fn run_accepts_native_company_json() {
     let dir = std::env::temp_dir();
     let path = dir.join(format!("probrel-company-{}.json", std::process::id()));
-    let program = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/cyber_loss.ksr");
+    let program =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/cyber_loss.probrel");
     std::fs::write(
         &path,
         r#"{"country":"US","industry":9999,"revenue":25.0,"employees":180,"personal_records":12000,"protection_score":0.7}"#,
@@ -279,7 +344,8 @@ fn run_accepts_native_company_json() {
 fn run_rejects_native_company_json_with_a_missing_field() {
     let dir = std::env::temp_dir();
     let path = dir.join(format!("probrel-company-bad-{}.json", std::process::id()));
-    let program = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/cyber_loss.ksr");
+    let program =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/cyber_loss.probrel");
     std::fs::write(&path, r#"{"country":"US","industry":9999,"revenue":25.0,"employees":180,"personal_records":12000}"#).unwrap();
     let out = probrel(&[
         "run",
@@ -295,7 +361,7 @@ fn run_rejects_native_company_json_with_a_missing_field() {
 #[test]
 fn run_accepts_native_input_for_an_arbitrary_record_marker() {
     let dir = std::env::temp_dir();
-    let program = dir.join(format!("probrel-native-{}.ksr", std::process::id()));
+    let program = dir.join(format!("probrel-native-{}.probrel", std::process::id()));
     let input = dir.join(format!("probrel-native-{}.json", std::process::id()));
     std::fs::write(
         &program,
@@ -322,7 +388,7 @@ fn run_accepts_native_input_for_an_arbitrary_record_marker() {
 
 #[test]
 fn run_reports_compile_errors_and_exits_one() {
-    let path = source_file("run_bad.ksr", "let x: Int = true\n");
+    let path = source_file("run_bad.probrel", "let x: Int = true\n");
     let out = probrel(&["run", path.to_str().unwrap()]);
     assert_eq!(out.status.code(), Some(1));
     assert!(out.stdout.is_empty());
@@ -331,7 +397,7 @@ fn run_reports_compile_errors_and_exits_one() {
 
 #[test]
 fn run_reports_runtime_errors_and_exits_two() {
-    let path = source_file("run_fail.ksr", "print(1)\nprint(2 / 0)\n");
+    let path = source_file("run_fail.probrel", "print(1)\nprint(2 / 0)\n");
     let out = probrel(&["run", path.to_str().unwrap()]);
     assert_eq!(out.status.code(), Some(2));
     // The output produced before the error is kept.
@@ -347,7 +413,7 @@ fn run_reports_runtime_errors_and_exits_two() {
 #[test]
 fn run_warns_and_still_runs() {
     let path = source_file(
-        "run_warning.ksr",
+        "run_warning.probrel",
         "enum R { A, B }\nlet x = A\nlet n = match x { _ => 1, A => 2 }\nprint(n)\n",
     );
     let out = probrel(&["run", path.to_str().unwrap()]);
@@ -359,7 +425,7 @@ fn run_warns_and_still_runs() {
 #[test]
 fn run_respects_the_fuel_limit() {
     let path = source_file(
-        "run_fuel.ksr",
+        "run_fuel.probrel",
         "fn countdown(n: Int) -> Int { if n == 0 { 0 } else { countdown(n - 1) } }\nprint(countdown(10000))\n",
     );
     let out = probrel(&["run", path.to_str().unwrap(), "--fuel", "100"]);
@@ -378,11 +444,15 @@ fn run_respects_the_fuel_limit() {
 #[test]
 fn run_rejects_a_bad_fuel_value_and_a_missing_file() {
     assert_eq!(
-        probrel(&["run", "x.ksr", "--fuel", "много"]).status.code(),
+        probrel(&["run", "x.probrel", "--fuel", "много"])
+            .status
+            .code(),
         Some(64)
     );
     assert_eq!(
-        probrel(&["run", "/definitely/missing.ksr"]).status.code(),
+        probrel(&["run", "/definitely/missing.probrel"])
+            .status
+            .code(),
         Some(64)
     );
 }
@@ -390,7 +460,7 @@ fn run_rejects_a_bad_fuel_value_and_a_missing_file() {
 #[test]
 fn dump_core_prints_the_synthetic_functions_and_main() {
     let path = source_file(
-        "core.ksr",
+        "core.probrel",
         "fn twice(n: Int) -> Int { n * 2 }\nprint(twice(4))\n",
     );
     let out = probrel(&["dump", path.to_str().unwrap(), "--stage", "core"]);
@@ -411,7 +481,7 @@ fn dump_core_prints_the_synthetic_functions_and_main() {
 
 #[test]
 fn dump_core_prints_nothing_on_type_errors() {
-    let path = source_file("core_bad.ksr", "let x: Int = true\n");
+    let path = source_file("core_bad.probrel", "let x: Int = true\n");
     let out = probrel(&["dump", path.to_str().unwrap(), "--stage", "core"]);
     assert_eq!(out.status.code(), Some(1));
     assert!(out.stdout.is_empty());
@@ -420,7 +490,7 @@ fn dump_core_prints_nothing_on_type_errors() {
 #[test]
 fn run_is_reproducible_and_seed_changes_the_answer() {
     let path = source_file(
-        "seeded.ksr",
+        "seeded.probrel",
         "model noisy() -> Float {\n    sample(Normal(0.0, 1.0))\n}\nprint(infer(Importance(500), noisy()).mean)\n",
     );
     let file = path.to_str().unwrap();
@@ -443,7 +513,7 @@ fn run_is_reproducible_and_seed_changes_the_answer() {
 #[test]
 fn run_respects_the_path_budget() {
     let path = source_file(
-        "paths.ksr",
+        "paths.probrel",
         "model dice() -> Int {\n    let a = sample(UniformInt(1, 6))\n    let b = sample(UniformInt(1, 6))\n    a + b\n}\nprint(infer(Enumerate, dice()).mean)\n",
     );
     let file = path.to_str().unwrap();
@@ -464,11 +534,13 @@ fn run_respects_the_path_budget() {
 #[test]
 fn run_rejects_bad_values_for_the_new_flags() {
     assert_eq!(
-        probrel(&["run", "x.ksr", "--seed", "позже"]).status.code(),
+        probrel(&["run", "x.probrel", "--seed", "позже"])
+            .status
+            .code(),
         Some(64)
     );
     assert_eq!(
-        probrel(&["run", "x.ksr", "--max-paths", "-1"])
+        probrel(&["run", "x.probrel", "--max-paths", "-1"])
             .status
             .code(),
         Some(64)
@@ -478,7 +550,7 @@ fn run_rejects_bad_values_for_the_new_flags() {
 #[test]
 fn run_prints_an_inferred_distribution() {
     let path = source_file(
-        "posterior.ksr",
+        "posterior.probrel",
         "model coin() -> Bool {\n    let flip = sample(Bernoulli(0.25))\n    observe(Bernoulli(0.9), flip)\n    flip\n}\nprint(infer(Enumerate, coin()))\n",
     );
     let out = probrel(&["run", path.to_str().unwrap()]);
@@ -505,7 +577,7 @@ fn run_prints_an_inferred_distribution() {
 #[test]
 fn run_keeps_the_last_n_states_of_mh() {
     let path = source_file(
-        "mh_len.ksr",
+        "mh_len.probrel",
         "model m() -> Float {\n    sample(Normal(0.0, 1.0))\n}\nprint(len(infer(MH(4, 3), m()).samples))\n",
     );
     let out = probrel(&["run", path.to_str().unwrap()]);

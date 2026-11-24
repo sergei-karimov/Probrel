@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Independent Monte Carlo oracle for examples/cyber_loss.ksr.
+"""Independent Monte Carlo oracle for examples/cyber_loss.probrel.
 
 It intentionally uses Python's RNG and standard-library distributions rather than
 calling Kestrel or reproducing its implementation details.  The comparison target

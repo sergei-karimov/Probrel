@@ -9,7 +9,7 @@ use probrel_syntax::Span;
 use siphasher::sip::SipHasher13;
 
 /// Two independent judgements, each an exact posterior, combined by an outer
-/// model — the case `examples/nested.ksr` is built on.
+/// model — the case `examples/nested.probrel` is built on.
 ///
 /// With one observation each, P(victim | 4) = 0.7458657565253299 and
 /// P(victim | 9) = 0.021301142628965066, so the sum of the two indicators has

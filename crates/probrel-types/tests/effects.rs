@@ -25,7 +25,7 @@ fn nested_infer_inside_a_model_makes_the_model_value() {
 
 #[test]
 fn the_spec_example_type_checks() {
-    let src = include_str!("../../../examples/victim_or_perp.ksr");
+    let src = include_str!("../../../examples/victim_or_perp.probrel");
     insta::assert_snapshot!(hir(src), @r"
     (enum Role (Victim) (Perpetrator))
     (model who ((calls : List<Int>)) -> Role (block (let (role : Role) (call : Role sample (call : Dist<Role> Categorical (list : List<(Role, Float)> (tuple : (Role, Float) Victim 0.5) (tuple : (Role, Float) Perpetrator 0.5))))) (let (rate : Float) (match : Float role (Victim => 3.0) (Perpetrator => 8.0))) (for (c : Int) calls (block (call : () observe (call : Dist<Int> Poisson rate) c))) role))

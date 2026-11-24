@@ -9,6 +9,10 @@ use probrel_infer::{Limits, run_program};
 use probrel_syntax::{Diagnostic, TokenKind, lex, parse, program_to_sexpr};
 use probrel_types::{check, hir, hir_print};
 
+mod source_path;
+
+use source_path::SourcePathError;
+
 /// Exit codes (spec § 9).
 const EXIT_COMPILE_ERROR: u8 = 1;
 const EXIT_RUNTIME_ERROR: u8 = 2;
@@ -168,6 +172,9 @@ fn parse_and_check(src: &str) -> (Option<hir::Program>, Vec<Diagnostic>) {
 }
 
 fn with_source(path: &Path, run: impl FnOnce(&str, &str) -> ExitCode) -> ExitCode {
+    if let Err(error) = source_path::validate(path) {
+        return report_source_path_error(error);
+    }
     match std::fs::read_to_string(path) {
         Ok(src) => run(&path.display().to_string(), &src),
         Err(err) => {
@@ -182,6 +189,9 @@ fn with_native_source(
     input: Option<&Path>,
     run: impl FnOnce(&str, &str) -> ExitCode,
 ) -> ExitCode {
+    if let Err(error) = source_path::validate(path) {
+        return report_source_path_error(error);
+    }
     let src = match fs::read_to_string(path) {
         Ok(src) => src,
         Err(err) => {
@@ -199,6 +209,18 @@ fn with_native_source(
             ExitCode::from(EXIT_USAGE)
         }
     }
+}
+
+fn report_source_path_error(error: SourcePathError) -> ExitCode {
+    match error {
+        SourcePathError::LegacyKsr => eprintln!(
+            "probrel: расширение `.ksr` принадлежит прежнему имени Kestrel; переименуйте файл в `.probrel`"
+        ),
+        SourcePathError::Unsupported => {
+            eprintln!("probrel: исходный файл должен иметь расширение `.probrel`")
+        }
+    }
+    ExitCode::from(EXIT_USAGE)
 }
 
 fn native_input_source(src: &str, input: &Path) -> Result<String, String> {

@@ -24,7 +24,7 @@ use common::{numbers, out_seeded, with_inferred};
 use probrel_machine::num::{betainc, ks_p_value, ks_statistic};
 use probrel_machine::value::Value;
 
-/// `coin.ksr` of the showcase: a uniform prior on a coin's bias, ten flips with
+/// `coin.probrel` of the showcase: a uniform prior on a coin's bias, ten flips with
 /// seven heads. The posterior is `Beta(8, 4)` exactly.
 const COIN: &str = "\
 model coin(flips: List<Bool>) -> Float {
@@ -191,7 +191,7 @@ let seen = [true, true, false, true, true, true, false, false, true, true, false
 #[test]
 #[ignore = "statistical validation; run with --release -- --ignored"]
 fn the_hidden_markov_model_matches_a_forward_algorithm() {
-    // The model of `examples/surveillance_hmm.ksr`, transcribed as arrays.
+    // The model of `examples/surveillance_hmm.probrel`, transcribed as arrays.
     let transition = [
         [0.8, 0.2, 0.0], // Calm
         [0.1, 0.7, 0.2], // Planning

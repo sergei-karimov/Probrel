@@ -54,7 +54,7 @@ fn seeded_infer_prints_the_pinned_bits_for_every_strategy() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/determinism");
     let mut failures = Vec::new();
     for (name, want) in PINNED {
-        let path = dir.join(format!("{name}.ksr"));
+        let path = dir.join(format!("{name}.probrel"));
         let out = Command::new(env!("CARGO_BIN_EXE_probrel"))
             .args(["run", path.to_str().expect("utf-8 path"), "--seed", SEED])
             .output()

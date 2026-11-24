@@ -17,7 +17,7 @@ from feature_mock_publisher import load_fixture
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 DEFAULT_FIXTURE = ROOT / "examples/feature_stream.jsonl"
-DEFAULT_PROGRAM = ROOT / "examples/feature_update.ksr"
+DEFAULT_PROGRAM = ROOT / "examples/feature_update.probrel"
 DEFAULT_OUTPUT = ROOT / "tests/feature_stream.actual.jsonl"
 COMPOSE_FILE = ROOT / "docker-compose.feature-stream.yml"
 

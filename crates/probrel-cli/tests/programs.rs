@@ -1,6 +1,6 @@
 //! Golden programs (plan-3 spec § 10, row "golden").
 //!
-//! For every `programs/NAME.ksr`, `probrel run` must print `NAME.expected`.
+//! For every `programs/NAME.probrel`, `probrel run` must print `NAME.expected`.
 //! A program that is meant to fail also has `NAME.expected-error` with the
 //! expected code, and then `run` must exit with 2.
 
@@ -18,12 +18,12 @@ fn programs_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/programs")
 }
 
-/// Every `.ksr` in the directory, in a stable order.
+/// Every `.probrel` in the directory, in a stable order.
 fn programs() -> Vec<PathBuf> {
     let mut found: Vec<PathBuf> = std::fs::read_dir(programs_dir())
         .expect("read programs")
         .map(|e| e.expect("directory entry").path())
-        .filter(|p| p.extension().is_some_and(|e| e == "ksr"))
+        .filter(|p| p.extension().is_some_and(|e| e == "probrel"))
         .collect();
     found.sort();
     assert!(!found.is_empty(), "no golden programs found");
@@ -62,8 +62,8 @@ fn every_golden_program_prints_what_it_should() {
 }
 
 /// Every `.expected` / `.expected-error` companion file must belong to a
-/// `.ksr` program that actually exists — catches a misspelled name or a
-/// leftover file from a renamed/deleted program, which a `.ksr`-driven scan
+/// `.probrel` program that actually exists — catches a misspelled name or a
+/// leftover file from a renamed/deleted program, which a `.probrel`-driven scan
 /// would otherwise miss silently.
 #[test]
 fn every_companion_file_belongs_to_an_existing_program() {
@@ -75,7 +75,7 @@ fn every_companion_file_belongs_to_an_existing_program() {
         if ext != "expected" && ext != "expected-error" {
             continue;
         }
-        let program = path.with_extension("ksr");
+        let program = path.with_extension("probrel");
         assert!(
             program.is_file(),
             "{}: no matching program {}",
@@ -112,7 +112,7 @@ fn every_example_runs() {
     let mut examples: Vec<PathBuf> = std::fs::read_dir(dir)
         .expect("read examples")
         .map(|e| e.expect("directory entry").path())
-        .filter(|p| p.extension().is_some_and(|e| e == "ksr"))
+        .filter(|p| p.extension().is_some_and(|e| e == "probrel"))
         .collect();
     examples.sort();
     assert_eq!(examples.len(), 9, "all nine Probrel examples are covered");

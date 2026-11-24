@@ -101,14 +101,14 @@ fn assert_spread_within(what: &str, values: &[f64], measured_sd: f64) {
     );
 }
 
-/// § 11.1 — `victim_or_perp.ksr`: `Enumerate` against the analytic answer.
+/// § 11.1 — `victim_or_perp.probrel`: `Enumerate` against the analytic answer.
 ///
 /// Two suspects, a Poisson rate each, three observed call counts. The posterior
 /// probability that the quiet one is the victim is computed here from the same
 /// numbers, independently of the language.
 #[test]
 fn criterion_1_exact_inference_matches_analysis() {
-    let printed = number(&run("victim_or_perp.ksr")[0]);
+    let printed = number(&run("victim_or_perp.probrel")[0]);
     // P(victim) ∝ 0.5 · Π Poisson(3)(c), P(perp) ∝ 0.5 · Π Poisson(8)(c), over the
     // counts the example observes.
     let counts = [6u32, 7, 9];
@@ -125,7 +125,7 @@ fn criterion_1_exact_inference_matches_analysis() {
     );
 }
 
-/// § 11.2 — `coin.ksr`: `MH` and `Importance` against the Beta–Bernoulli
+/// § 11.2 — `coin.probrel`: `MH` and `Importance` against the Beta–Bernoulli
 /// posterior, whose mean is exactly 8/12.
 ///
 /// The statistical check is
@@ -147,7 +147,7 @@ fn criterion_1_exact_inference_matches_analysis() {
 #[test]
 fn criterion_2_the_coin_reaches_its_conjugate_posterior() {
     const TOLERANCE: f64 = 0.02;
-    let lines = run("coin.ksr");
+    let lines = run("coin.probrel");
     let (by_mh, by_importance) = (number(&lines[0]), number(&lines[1]));
     let want = 8.0 / 12.0;
     for (what, got) in [("MH", by_mh), ("Importance", by_importance)] {
@@ -158,7 +158,7 @@ fn criterion_2_the_coin_reaches_its_conjugate_posterior() {
     }
 }
 
-/// § 11.3 — `surveillance_hmm.ksr`: `SMC` gives the posterior of the last state
+/// § 11.3 — `surveillance_hmm.probrel`: `SMC` gives the posterior of the last state
 /// and the evidence, both matching a forward algorithm.
 ///
 /// The reference is computed here, from the model's own numbers, by the same
@@ -202,7 +202,7 @@ fn criterion_3_the_hidden_chain_matches_a_forward_algorithm() {
     const SD_LOG_Z: f64 = 0.0629;
     let five_se = |sd: f64| 5.0 * sd / (RUNS as f64).sqrt();
     let runs: Vec<Vec<String>> = (0..RUNS as u64)
-        .map(|seed| run_seeded("surveillance_hmm.ksr", seed))
+        .map(|seed| run_seeded("surveillance_hmm.probrel", seed))
         .collect();
 
     let imminent: Vec<f64> = runs.iter().map(|lines| row(lines, "Imminent")).collect();
@@ -226,7 +226,7 @@ fn criterion_3_the_hidden_chain_matches_a_forward_algorithm() {
     assert_spread_within("log Z", &log_z, SD_LOG_Z);
 }
 
-/// § 11.4 — `if_then_else.ksr`: the probability that a plan succeeds, by forward
+/// § 11.4 — `if_then_else.probrel`: the probability that a plan succeeds, by forward
 /// simulation — and that probability is analytic.
 ///
 /// A plan succeeds with probability `base · 0.85^G` where `G ~ Poisson(3)`, and
@@ -235,7 +235,7 @@ fn criterion_3_the_hidden_chain_matches_a_forward_algorithm() {
 /// forward draws.
 #[test]
 fn criterion_4_forward_simulation_matches_the_analytic_probability() {
-    let lines = run("if_then_else.ksr");
+    let lines = run("if_then_else.probrel");
     let bases = [("Stairs", 0.6), ("Elevator", 0.4), ("Roof", 0.25)];
     assert_eq!(lines.len(), bases.len(), "one line per plan: {lines:#?}");
     for (line, (plan, base)) in lines.iter().zip(bases) {
@@ -256,7 +256,7 @@ fn criterion_4_forward_simulation_matches_the_analytic_probability() {
     }
 }
 
-/// § 11.5 — `nested.ksr`: a model samples from a posterior computed inside it.
+/// § 11.5 — `nested.probrel`: a model samples from a posterior computed inside it.
 ///
 /// The inner posteriors are analytic — `P(victim | c) ∝ ½·Poisson(3)(c)` against
 /// `½·Poisson(8)(c)` — and the outer answer counts victims among two independent
@@ -288,7 +288,7 @@ fn criterion_5_nested_inference_matches_its_analytic_answer() {
     const RUNS: usize = 8;
     let sd = [0.0060, 0.0063, 0.0017];
     let runs: Vec<Vec<String>> = (0..RUNS as u64)
-        .map(|seed| run_seeded("nested.ksr", seed))
+        .map(|seed| run_seeded("nested.probrel", seed))
         .collect();
     for (k, want) in want.iter().enumerate() {
         let values: Vec<f64> = runs

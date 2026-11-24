@@ -56,7 +56,7 @@ def main() -> int:
     root = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser()
     parser.add_argument("--binary", type=Path, required=True, help="built kestrel executable")
-    parser.add_argument("--program", type=Path, default=root / "examples/cyber_loss.ksr")
+    parser.add_argument("--program", type=Path, default=root / "examples/cyber_loss.probrel")
     parser.add_argument("--input", type=Path, default=Path("/tmp/kestrel-company.json"))
     parser.add_argument(
         "--seed",
