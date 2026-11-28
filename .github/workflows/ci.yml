@@ -36,6 +36,8 @@ jobs:
         uses: EmbarkStudios/cargo-deny-action@v2
         with:
           command: check licenses
+      - name: Публичная поверхность Probrel
+        run: python3 scripts/check_probrel_surface.py
       - name: Формат
         run: cargo fmt --all -- --check
       - name: Линтер

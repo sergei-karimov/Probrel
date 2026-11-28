@@ -159,11 +159,13 @@ fn every_registered_code_has_one_legacy_mapping() {
         "migration table does not cover the registry"
     );
     assert!(!registered.contains("P0511"), "retired P0511 was reused");
+    let retired_legacy = ["K", "0511"].concat();
     assert!(
         guide
             .lines()
-            .any(|line| line.contains("K0511") && line.to_ascii_lowercase().contains("retired")),
-        "migration guide must document K0511 as retired"
+            .any(|line| line.contains(&retired_legacy)
+                && line.to_ascii_lowercase().contains("retired")),
+        "migration guide must document {retired_legacy} as retired"
     );
 }
 

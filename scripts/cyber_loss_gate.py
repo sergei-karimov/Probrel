@@ -4,10 +4,28 @@
 from __future__ import annotations
 
 import argparse
+import json
 import math
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
+
+
+DEFAULT_COMPANY = {
+    "country": "US",
+    "industry": 9999,
+    "revenue": 25.0,
+    "employees": 180,
+    "personal_records": 12000,
+    "protection_score": 0.7,
+}
+
+
+def write_default_input(directory: Path) -> Path:
+    path = directory / "company.json"
+    path.write_text(json.dumps(DEFAULT_COMPANY) + "\n", encoding="utf-8")
+    return path
 
 
 def values_from_probrel(binary: Path, program: Path, input_file: Path, seed: int) -> tuple[float, float, float]:
@@ -57,7 +75,7 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--binary", type=Path, required=True, help="built probrel executable")
     parser.add_argument("--program", type=Path, default=root / "examples/cyber_loss.probrel")
-    parser.add_argument("--input", type=Path, default=Path("/tmp/probrel-company.json"))
+    parser.add_argument("--input", type=Path)
     parser.add_argument(
         "--seed",
         dest="seeds",
@@ -69,12 +87,18 @@ def main() -> int:
     parser.add_argument("--quantile-tolerance", type=float, default=0.15)
     args = parser.parse_args()
 
+    temporary = None
+    input_file = args.input
+    if input_file is None:
+        temporary = tempfile.TemporaryDirectory(prefix="probrel-cyber-loss-")
+        input_file = write_default_input(Path(temporary.name))
+
     seeds = args.seeds or [7, 19, 101]
     failed = False
     for seed in seeds:
         try:
             probrel_mean, probrel_q50, probrel_q99 = values_from_probrel(
-                args.binary, args.program, args.input, seed
+                args.binary, args.program, input_file, seed
             )
             analytic_mean, oracle_mean, oracle_q50, oracle_q99 = values_from_oracle(
                 root / "scripts/cyber_loss_oracle.py", seed
@@ -98,6 +122,8 @@ def main() -> int:
             )
             if not math.isfinite(actual) or error > tolerance:
                 failed = True
+    if temporary is not None:
+        temporary.cleanup()
     return 1 if failed else 0
 
 
