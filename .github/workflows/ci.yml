@@ -37,7 +37,9 @@ jobs:
         with:
           command: check licenses
       - name: Публичная поверхность Probrel
-        run: python3 scripts/check_probrel_surface.py
+        run: |
+          python3 scripts/test_check_probrel_surface.py
+          python3 scripts/check_probrel_surface.py
       - name: Формат
         run: cargo fmt --all -- --check
       - name: Линтер

@@ -110,7 +110,7 @@ const GAPS: &[(&str, &str)] = &[(
 fn witnesses() -> Vec<Witness> {
     let deep = format!("let x = 1{}\n", " + 1".repeat(50_000));
     vec![
-        // --- Syntax, K00xx ---
+        // --- Syntax, P00xx ---
         w("P0001", "let x = §\n", &["`§`"]),
         w(
             "P0002",
@@ -149,7 +149,7 @@ fn witnesses() -> Vec<Witness> {
             // Static message: names the fixed nesting bound, not this program's depth.
             &["вложенность"],
         ),
-        // --- Checking, K01xx–K04xx ---
+        // --- Checking, P01xx–P04xx ---
         w("P0101", "print(nope)\n", &["`nope`"]),
         w(
             "P0102",
@@ -258,7 +258,7 @@ fn witnesses() -> Vec<Witness> {
             // variant the irrefutable `let` does not cover.
             &["`B`"],
         ),
-        // --- Runtime, K05xx ---
+        // --- Runtime, P05xx ---
         w(
             "P0501",
             "print(1 / 0)\n",

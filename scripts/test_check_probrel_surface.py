@@ -61,17 +61,40 @@ class SurfaceAuditTest(unittest.TestCase):
 
         self.assertIn("legacy diagnostic code", violations)
 
-    def test_allows_only_the_historical_trees_index_and_migration_guide(self):
+    def test_rejects_legacy_diagnostic_code_in_a_filename(self):
+        code = "K" + "0501"
+        path = self.write("docs/errors/" + code + ".md")
+
+        violations = self.violations([path])
+
+        self.assertIn("forbidden path", violations)
+        self.assertIn("legacy diagnostic code", violations)
+
+    def test_allows_only_transition_documents_index_and_migration_guide(self):
         legacy = "kes" + "trel"
         forbidden = legacy.title() + " ." + "ksr K" + "0501"
         paths = [
-            self.write(f"docs/superpowers/specs/2026-01-01-{legacy}-design.md", forbidden),
-            self.write(f"docs/superpowers/plans/2026-01-01-{legacy}.md", forbidden),
+            self.write(
+                f"docs/superpowers/specs/2026-09-21-{legacy}-core-v0.1-design.md",
+                forbidden,
+            ),
+            self.write(
+                f"docs/superpowers/plans/2026-09-21-{legacy}-plan-1-syntax.md",
+                forbidden,
+            ),
             self.write("docs/superpowers/README.md", forbidden),
             self.write("docs/migration/0.2-rename.md", forbidden),
         ]
 
         self.assertEqual(audit(self.root, paths), [])
+
+        future_paths = [
+            self.write("docs/superpowers/specs/2026-12-01-current.md", forbidden),
+            self.write("docs/superpowers/plans/2026-12-01-current.md", forbidden),
+        ]
+        violations = self.violations(future_paths)
+        self.assertIn("specs/2026-12-01-current.md", violations)
+        self.assertIn("plans/2026-12-01-current.md", violations)
 
     def test_allows_an_exact_historical_path_but_rejects_adjacent_legacy_prose(self):
         legacy = "kes" + "trel"
@@ -89,6 +112,20 @@ class SurfaceAuditTest(unittest.TestCase):
 
         self.assertEqual(len(violations), 1)
         self.assertIn("legacy product name", violations[0])
+
+    def test_rejects_historical_path_tokens_with_extra_path_characters(self):
+        legacy = "kes" + "trel"
+        spec = (
+            "docs/superpowers/specs/2026-11-22-"
+            + legacy
+            + "-mutation-gate-local-design.md.bak"
+        )
+        checkout = "/Users/sergei/source/repos/" + legacy.title() + "-old"
+        path = self.write("docs/current.md", spec + "\n" + checkout + "\n")
+
+        violations = self.violations([path])
+
+        self.assertIn("legacy product name", violations)
 
     def test_cli_migration_exceptions_require_exact_literals_and_counts(self):
         legacy = "kes" + "trel"

@@ -54,6 +54,27 @@ fn source_extension_rejects_noncanonical_names() {
 }
 
 #[test]
+fn source_extension_rejects_directory_suffixes_before_reading() {
+    for command in ["check", "run"] {
+        for path in [
+            "missing.probrel/.",
+            "missing.probrel/",
+            concat!("missing.", "ksr", "/."),
+        ] {
+            let out = probrel(&[command, path]);
+            assert_eq!(out.status.code(), Some(64), "{command} {path}");
+            let stderr = String::from_utf8(out.stderr).unwrap();
+            assert!(
+                stderr.contains("исходный файл должен иметь расширение `.probrel`"),
+                "{command} {path}: {stderr}"
+            );
+            assert!(!stderr.contains("не удалось прочитать"), "{command} {path}");
+            assert!(!stderr.contains("прежнему имени"), "{command} {path}");
+        }
+    }
+}
+
+#[test]
 fn source_extension_reports_legacy_before_a_missing_file() {
     let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("missing.ksr");
     let _ = std::fs::remove_file(&path);

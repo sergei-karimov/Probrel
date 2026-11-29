@@ -2,8 +2,8 @@ use ariadne::{Config, IndexType, Label, Report, ReportKind, Source};
 
 use crate::Span;
 
-/// Stable error codes (spec § 8). Syntax errors use K00xx; the type checker's
-/// codes (K01xx–K04xx) live in `probrel-types`.
+/// Stable error codes (spec § 8). Syntax errors use P00xx; the type checker's
+/// codes (P01xx–P04xx) live in `probrel-types`.
 pub mod codes {
     crate::codes! {
         /// A character that starts no token.

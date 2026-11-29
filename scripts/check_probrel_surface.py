@@ -25,13 +25,66 @@ def _historical_path_tokens() -> tuple[str, ...]:
     )
 
 
+def _historical_documents() -> frozenset[str]:
+    legacy = _legacy_product()
+    plans = (
+        f"2026-09-21-{legacy}-plan-1-syntax.md",
+        f"2026-09-22-{legacy}-plan-2-types.md",
+        f"2026-09-23-{legacy}-plan-3-core-machine.md",
+        f"2026-09-25-{legacy}-plan-4-inference.md",
+        f"2026-09-27-{legacy}-plan-5-mcmc.md",
+        f"2026-09-27-{legacy}-plan-6-conformance.md",
+        f"2026-10-01-{legacy}-plan-7-records.md",
+        f"2026-10-13-{legacy}-cyber-loss-prototype.md",
+        f"2026-10-18-{legacy}-feature-stream.md",
+        f"2026-10-27-{legacy}-library-runtime-roadmap.md",
+        f"2026-10-28-{legacy}-stage-1-list.md",
+        f"2026-11-01-{legacy}-stage-2-math.md",
+        f"2026-11-22-{legacy}-mutation-gate-local.md",
+        "2026-11-22-probrel-rename-license.md",
+    )
+    specs = (
+        f"2026-09-21-{legacy}-core-v0.1-design.md",
+        f"2026-09-22-{legacy}-plan-2-types-design.md",
+        f"2026-09-23-{legacy}-plan-3-core-machine-design.md",
+        f"2026-09-23-{legacy}-plan-3-core-machine-review.md",
+        f"2026-09-24-{legacy}-plan-4-inference-design.md",
+        f"2026-09-25-{legacy}-plan-5-mcmc-design.md",
+        f"2026-09-27-{legacy}-plan-6-conformance-design.md",
+        f"2026-10-01-{legacy}-plan-7-records-design.md",
+        f"2026-10-13-{legacy}-cyber-loss-prototype-design.md",
+        f"2026-10-17-{legacy}-feature-stream-design.md",
+        f"2026-10-27-{legacy}-library-runtime-roadmap-design.md",
+        f"2026-10-27-{legacy}-stage-1-list-design.md",
+        f"2026-10-30-{legacy}-stage-2-math-design.md",
+        f"2026-11-22-{legacy}-mutation-gate-local-design.md",
+        "2026-11-22-probrel-ai-evaluation-design.md",
+        "2026-11-22-probrel-cross-ppl-benchmark-design.md",
+        "2026-11-22-probrel-library-json-python-design.md",
+        "2026-11-22-probrel-modules-lsp-diagnostics-design.md",
+        "2026-11-22-probrel-positioning-design.md",
+        "2026-11-22-probrel-rename-license-design.md",
+    )
+    return frozenset(
+        [f"docs/superpowers/plans/{name}" for name in plans]
+        + [f"docs/superpowers/specs/{name}" for name in specs]
+    )
+
+
 def _is_fully_excluded(path: str) -> bool:
     return (
-        path.startswith("docs/superpowers/specs/")
-        or path.startswith("docs/superpowers/plans/")
+        path in _historical_documents()
         or path == "docs/superpowers/README.md"
         or path == "docs/migration/0.2-rename.md"
     )
+
+
+def _strip_exact_path_token(text: str, token: str) -> str:
+    pattern = re.compile(
+        rf"(?<![A-Za-z0-9_./-]){re.escape(token)}"
+        rf"(?![A-Za-z0-9_/-]|\.[A-Za-z0-9_])"
+    )
+    return pattern.sub("", text)
 
 
 def _strip_counted_exception(
@@ -98,6 +151,8 @@ def audit(root: pathlib.Path, tracked_paths: Iterable[pathlib.Path]) -> list[str
             violations.append(f"{display}: forbidden path contains legacy product name")
         if old_extension in display:
             violations.append(f"{display}: forbidden path contains legacy source extension")
+        if legacy_code.search(display):
+            violations.append(f"{display}: forbidden path contains legacy diagnostic code")
 
         try:
             text = (root / relative).read_text(encoding="utf-8")
@@ -108,7 +163,7 @@ def audit(root: pathlib.Path, tracked_paths: Iterable[pathlib.Path]) -> list[str
             continue
 
         for token in _historical_path_tokens():
-            text = text.replace(token, "")
+            text = _strip_exact_path_token(text, token)
         text = _strip_cli_migration_exceptions(text, display, violations)
 
         if legacy_name.search(text):

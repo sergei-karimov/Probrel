@@ -1,7 +1,9 @@
 # Probrel name availability check
 
-**Report date:** 2026-11-23  
-**Automated checks timestamp:** 2026-11-23T20:10:17Z  
+**Report date:** 2026-11-23
+
+**Automated checks timestamp:** 2026-11-23T20:10:17Z
+
 **Status:** **GO FOR IMPLEMENTATION — incomplete trademark risk explicitly accepted**
 
 This is a technical collision check, not a legal opinion or trademark
@@ -159,4 +161,3 @@ that a person perform those three interactive searches and either:
 
 1. records `clear` with search timestamp and class 9/42 evidence; or
 2. records a collision and returns the name decision to the user.
-
