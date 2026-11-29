@@ -30,7 +30,7 @@
 #     все, и 34 настоящих выживших оказались спрятаны под этим словом.
 #
 # Прогон, из которого снят этот список (задача 9 плана 6, после последней правки
-# ядра): `--jobs 2 --timeout 90`, тесты `kestrel-machine` и `kestrel-infer`, 1727
+# ядра): `--jobs 2 --timeout 90`, тесты `probrel-machine` и `probrel-infer`, 1727
 # мутантов за 15 часов: **1279 поймано, 178 выжило, 210 по таймауту (не проверен по
 # одному — см. ниже), 60 нежизнеспособных** — исправлено кругами правок 1, 2 и 5 (см.
 # ниже); первоначально этот же прогон дал 936/88/643/60. Числа отличаются от прежней
@@ -159,78 +159,78 @@
 # `dist.rs`, категориальный выбор по весу), и он был назван в дизайне заранее — § 3.5,
 # «честный пробел».
 
-crates/kestrel-machine/src/dist.rs:368:14: replace > with >= in unit_open
-crates/kestrel-machine/src/dist.rs:380:14: replace < with <= in below
-crates/kestrel-machine/src/dist.rs:393:14: replace > with >= in std_normal
-crates/kestrel-machine/src/dist.rs:393:25: replace < with <= in std_normal
-crates/kestrel-machine/src/dist.rs:726:21: replace > with >= in Envelope::g  # логарифм огибающей: мутант меняет её форму, а доминирование проверяется только статистически
-crates/kestrel-machine/src/dist.rs:740:30: replace < with <= in Envelope::sample
-crates/kestrel-machine/src/dist.rs:743:29: replace < with <= in Envelope::sample
-crates/kestrel-machine/src/dist.rs:751:28: replace || with && in Envelope::sample
-crates/kestrel-machine/src/dist.rs:758:38: replace * with / in Envelope::sample
-crates/kestrel-machine/src/dist.rs:758:45: replace + with - in Envelope::sample
-crates/kestrel-machine/src/dist.rs:781:10: replace < with <= in sample_outward
-crates/kestrel-machine/src/dist.rs:792:18: replace < with <= in sample_outward
-crates/kestrel-machine/src/dist.rs:796:19: replace |= with &= in sample_outward
-crates/kestrel-machine/src/dist.rs:796:24: replace > with < in sample_outward
-crates/kestrel-machine/src/dist.rs:796:24: replace > with == in sample_outward
-crates/kestrel-machine/src/dist.rs:796:24: replace > with >= in sample_outward
-crates/kestrel-machine/src/dist.rs:802:18: replace < with <= in sample_outward
-crates/kestrel-machine/src/dist.rs:806:19: replace |= with &= in sample_outward
-crates/kestrel-machine/src/dist.rs:806:24: replace > with < in sample_outward
-crates/kestrel-machine/src/dist.rs:806:24: replace > with == in sample_outward
-crates/kestrel-machine/src/dist.rs:806:24: replace > with >= in sample_outward
-crates/kestrel-machine/src/dist.rs:816:14: replace < with <= in std_gamma
-crates/kestrel-machine/src/dist.rs:816:14: replace < with == in std_gamma
-crates/kestrel-machine/src/dist.rs:821:17: replace / with % in std_gamma
-crates/kestrel-machine/src/dist.rs:821:17: replace / with * in std_gamma
-crates/kestrel-machine/src/dist.rs:821:24: replace * with + in std_gamma
-crates/kestrel-machine/src/dist.rs:821:24: replace * with / in std_gamma
-crates/kestrel-machine/src/dist.rs:824:21: replace + with - in std_gamma
-crates/kestrel-machine/src/dist.rs:824:25: replace * with + in std_gamma
-crates/kestrel-machine/src/dist.rs:824:25: replace * with / in std_gamma
-crates/kestrel-machine/src/dist.rs:830:19: replace < with <= in std_gamma
-crates/kestrel-machine/src/dist.rs:830:25: replace * with + in std_gamma
-crates/kestrel-machine/src/dist.rs:830:33: replace + with - in std_gamma
-crates/kestrel-machine/src/dist.rs:830:37: replace - with + in std_gamma
-crates/kestrel-machine/src/dist.rs:830:49: replace * with + in std_gamma
-crates/kestrel-machine/src/dist.rs:946:60: replace < with <= in Builtin<'p>::sample
-crates/kestrel-machine/src/dist.rs:957:26: replace < with <= in Builtin<'p>::sample
-crates/kestrel-machine/src/dist.rs:969:25: replace > with >= in Builtin<'p>::sample
-crates/kestrel-machine/src/dist.rs:978:41: replace + with * in Builtin<'p>::sample
-crates/kestrel-machine/src/dist.rs:978:41: replace + with - in Builtin<'p>::sample
-crates/kestrel-machine/src/dist.rs:978:48: replace * with + in Builtin<'p>::sample
-crates/kestrel-machine/src/dist.rs:978:48: replace * with / in Builtin<'p>::sample
-crates/kestrel-machine/src/dist.rs:980:38: replace * with + in Builtin<'p>::sample
-crates/kestrel-machine/src/dist.rs:980:38: replace * with / in Builtin<'p>::sample
-crates/kestrel-machine/src/dist.rs:981:39: replace - with + in Builtin<'p>::sample
-crates/kestrel-machine/src/dist.rs:981:39: replace - with / in Builtin<'p>::sample
-crates/kestrel-machine/src/dist.rs:981:47: replace < with <= in Builtin<'p>::sample
-crates/kestrel-machine/src/dist.rs:981:47: replace < with == in Builtin<'p>::sample
-crates/kestrel-machine/src/dist.rs:981:47: replace < with > in Builtin<'p>::sample
-crates/kestrel-machine/src/dist.rs:986:39: replace * with + in Builtin<'p>::sample
-crates/kestrel-machine/src/dist.rs:986:39: replace * with / in Builtin<'p>::sample
-crates/kestrel-machine/src/dist.rs:986:46: replace - with + in Builtin<'p>::sample
-crates/kestrel-machine/src/dist.rs:986:46: replace - with / in Builtin<'p>::sample
-crates/kestrel-machine/src/dist.rs:988:30: replace >= with < in Builtin<'p>::sample
-crates/kestrel-machine/src/dist.rs:991:33: replace - with + in Builtin<'p>::sample
-crates/kestrel-machine/src/dist.rs:991:33: replace - with / in Builtin<'p>::sample
-crates/kestrel-machine/src/dist.rs:991:45: replace * with + in Builtin<'p>::sample
-crates/kestrel-machine/src/dist.rs:991:45: replace * with / in Builtin<'p>::sample
-crates/kestrel-machine/src/dist.rs:991:49: replace / with % in Builtin<'p>::sample
-crates/kestrel-machine/src/dist.rs:991:49: replace / with * in Builtin<'p>::sample
-crates/kestrel-machine/src/dist.rs:991:55: replace + with * in Builtin<'p>::sample
-crates/kestrel-machine/src/dist.rs:991:55: replace + with - in Builtin<'p>::sample
-crates/kestrel-machine/src/dist.rs:991:67: replace * with + in Builtin<'p>::sample
-crates/kestrel-machine/src/dist.rs:991:67: replace * with / in Builtin<'p>::sample
-crates/kestrel-machine/src/dist.rs:991:74: replace - with + in Builtin<'p>::sample
-crates/kestrel-machine/src/dist.rs:1003:35: replace > with >= in Builtin<'p>::sample
-crates/kestrel-machine/src/dist.rs:991:74: replace - with / in Builtin<'p>::sample
-crates/kestrel-machine/src/dist.rs:998:28: replace < with <= in Builtin<'p>::sample
-crates/kestrel-machine/src/dist.rs:998:28: replace < with == in Builtin<'p>::sample
-crates/kestrel-machine/src/dist.rs:998:28: replace < with > in Builtin<'p>::sample
-crates/kestrel-machine/src/dist.rs:1019:41: replace + with * in Builtin<'p>::sample
-crates/kestrel-machine/src/dist.rs:1584:14: replace < with <= in pick  # выбор категории по весу (`u < acc`): различим только при точном равенстве накопленной суммы и порога — то же нулевой-вероятности событие, что и в `mh.rs::propose`
+crates/probrel-machine/src/dist.rs:368:14: replace > with >= in unit_open
+crates/probrel-machine/src/dist.rs:380:14: replace < with <= in below
+crates/probrel-machine/src/dist.rs:393:14: replace > with >= in std_normal
+crates/probrel-machine/src/dist.rs:393:25: replace < with <= in std_normal
+crates/probrel-machine/src/dist.rs:726:21: replace > with >= in Envelope::g  # логарифм огибающей: мутант меняет её форму, а доминирование проверяется только статистически
+crates/probrel-machine/src/dist.rs:740:30: replace < with <= in Envelope::sample
+crates/probrel-machine/src/dist.rs:743:29: replace < with <= in Envelope::sample
+crates/probrel-machine/src/dist.rs:751:28: replace || with && in Envelope::sample
+crates/probrel-machine/src/dist.rs:758:38: replace * with / in Envelope::sample
+crates/probrel-machine/src/dist.rs:758:45: replace + with - in Envelope::sample
+crates/probrel-machine/src/dist.rs:781:10: replace < with <= in sample_outward
+crates/probrel-machine/src/dist.rs:792:18: replace < with <= in sample_outward
+crates/probrel-machine/src/dist.rs:796:19: replace |= with &= in sample_outward
+crates/probrel-machine/src/dist.rs:796:24: replace > with < in sample_outward
+crates/probrel-machine/src/dist.rs:796:24: replace > with == in sample_outward
+crates/probrel-machine/src/dist.rs:796:24: replace > with >= in sample_outward
+crates/probrel-machine/src/dist.rs:802:18: replace < with <= in sample_outward
+crates/probrel-machine/src/dist.rs:806:19: replace |= with &= in sample_outward
+crates/probrel-machine/src/dist.rs:806:24: replace > with < in sample_outward
+crates/probrel-machine/src/dist.rs:806:24: replace > with == in sample_outward
+crates/probrel-machine/src/dist.rs:806:24: replace > with >= in sample_outward
+crates/probrel-machine/src/dist.rs:816:14: replace < with <= in std_gamma
+crates/probrel-machine/src/dist.rs:816:14: replace < with == in std_gamma
+crates/probrel-machine/src/dist.rs:821:17: replace / with % in std_gamma
+crates/probrel-machine/src/dist.rs:821:17: replace / with * in std_gamma
+crates/probrel-machine/src/dist.rs:821:24: replace * with + in std_gamma
+crates/probrel-machine/src/dist.rs:821:24: replace * with / in std_gamma
+crates/probrel-machine/src/dist.rs:824:21: replace + with - in std_gamma
+crates/probrel-machine/src/dist.rs:824:25: replace * with + in std_gamma
+crates/probrel-machine/src/dist.rs:824:25: replace * with / in std_gamma
+crates/probrel-machine/src/dist.rs:830:19: replace < with <= in std_gamma
+crates/probrel-machine/src/dist.rs:830:25: replace * with + in std_gamma
+crates/probrel-machine/src/dist.rs:830:33: replace + with - in std_gamma
+crates/probrel-machine/src/dist.rs:830:37: replace - with + in std_gamma
+crates/probrel-machine/src/dist.rs:830:49: replace * with + in std_gamma
+crates/probrel-machine/src/dist.rs:946:60: replace < with <= in Builtin<'p>::sample
+crates/probrel-machine/src/dist.rs:957:26: replace < with <= in Builtin<'p>::sample
+crates/probrel-machine/src/dist.rs:969:25: replace > with >= in Builtin<'p>::sample
+crates/probrel-machine/src/dist.rs:978:41: replace + with * in Builtin<'p>::sample
+crates/probrel-machine/src/dist.rs:978:41: replace + with - in Builtin<'p>::sample
+crates/probrel-machine/src/dist.rs:978:48: replace * with + in Builtin<'p>::sample
+crates/probrel-machine/src/dist.rs:978:48: replace * with / in Builtin<'p>::sample
+crates/probrel-machine/src/dist.rs:980:38: replace * with + in Builtin<'p>::sample
+crates/probrel-machine/src/dist.rs:980:38: replace * with / in Builtin<'p>::sample
+crates/probrel-machine/src/dist.rs:981:39: replace - with + in Builtin<'p>::sample
+crates/probrel-machine/src/dist.rs:981:39: replace - with / in Builtin<'p>::sample
+crates/probrel-machine/src/dist.rs:981:47: replace < with <= in Builtin<'p>::sample
+crates/probrel-machine/src/dist.rs:981:47: replace < with == in Builtin<'p>::sample
+crates/probrel-machine/src/dist.rs:981:47: replace < with > in Builtin<'p>::sample
+crates/probrel-machine/src/dist.rs:986:39: replace * with + in Builtin<'p>::sample
+crates/probrel-machine/src/dist.rs:986:39: replace * with / in Builtin<'p>::sample
+crates/probrel-machine/src/dist.rs:986:46: replace - with + in Builtin<'p>::sample
+crates/probrel-machine/src/dist.rs:986:46: replace - with / in Builtin<'p>::sample
+crates/probrel-machine/src/dist.rs:988:30: replace >= with < in Builtin<'p>::sample
+crates/probrel-machine/src/dist.rs:991:33: replace - with + in Builtin<'p>::sample
+crates/probrel-machine/src/dist.rs:991:33: replace - with / in Builtin<'p>::sample
+crates/probrel-machine/src/dist.rs:991:45: replace * with + in Builtin<'p>::sample
+crates/probrel-machine/src/dist.rs:991:45: replace * with / in Builtin<'p>::sample
+crates/probrel-machine/src/dist.rs:991:49: replace / with % in Builtin<'p>::sample
+crates/probrel-machine/src/dist.rs:991:49: replace / with * in Builtin<'p>::sample
+crates/probrel-machine/src/dist.rs:991:55: replace + with * in Builtin<'p>::sample
+crates/probrel-machine/src/dist.rs:991:55: replace + with - in Builtin<'p>::sample
+crates/probrel-machine/src/dist.rs:991:67: replace * with + in Builtin<'p>::sample
+crates/probrel-machine/src/dist.rs:991:67: replace * with / in Builtin<'p>::sample
+crates/probrel-machine/src/dist.rs:991:74: replace - with + in Builtin<'p>::sample
+crates/probrel-machine/src/dist.rs:1003:35: replace > with >= in Builtin<'p>::sample
+crates/probrel-machine/src/dist.rs:991:74: replace - with / in Builtin<'p>::sample
+crates/probrel-machine/src/dist.rs:998:28: replace < with <= in Builtin<'p>::sample
+crates/probrel-machine/src/dist.rs:998:28: replace < with == in Builtin<'p>::sample
+crates/probrel-machine/src/dist.rs:998:28: replace < with > in Builtin<'p>::sample
+crates/probrel-machine/src/dist.rs:1019:41: replace + with * in Builtin<'p>::sample
+crates/probrel-machine/src/dist.rs:1584:14: replace < with <= in pick  # выбор категории по весу (`u < acc`): различим только при точном равенстве накопленной суммы и порога — то же нулевой-вероятности событие, что и в `mh.rs::propose`
 
 # --- Эвристика поиска квантиля: окно, которое поиск сам себе исправляет ---
 #
@@ -245,23 +245,23 @@ crates/kestrel-machine/src/dist.rs:1584:14: replace < with <= in pick  # выб�
 # 17 из 178 (9 из круга 0, 8 из круга правок 2); класс не сократился, потому что его
 # нельзя закрыть клеткой без разрушения самого свойства «край не проверяется».
 
-crates/kestrel-machine/src/dist.rs:444:38: replace + with - in count_quantile
-crates/kestrel-machine/src/dist.rs:444:38: replace + with * in count_quantile
-crates/kestrel-machine/src/dist.rs:452:10: replace < with <= in count_quantile
-crates/kestrel-machine/src/dist.rs:478:13: replace > with >= in count_quantile
-crates/kestrel-machine/src/dist.rs:491:19: replace < with <= in count_quantile
-crates/kestrel-machine/src/dist.rs:491:28: replace < with <= in count_quantile
-crates/kestrel-machine/src/dist.rs:503:13: replace > with >= in count_quantile
-crates/kestrel-machine/src/dist.rs:509:26: replace < with <= in count_quantile
-crates/kestrel-machine/src/dist.rs:544:33: replace | with ^ in uniform_int_quantile  # `fraction | (1 << 52)` против `^`: `fraction` замаскирован 52 битами, поэтому бит 52 всегда ноль и операции тождественны по построению
-crates/kestrel-machine/src/dist.rs:1183:38: replace * with / in Builtin<'p>::quantile
-crates/kestrel-machine/src/dist.rs:1183:38: replace * with + in Builtin<'p>::quantile
-crates/kestrel-machine/src/dist.rs:1184:41: replace + with - in Builtin<'p>::quantile
-crates/kestrel-machine/src/dist.rs:1184:41: replace + with * in Builtin<'p>::quantile
-crates/kestrel-machine/src/dist.rs:1188:27: replace * with / in Builtin<'p>::quantile
-crates/kestrel-machine/src/dist.rs:1188:27: replace * with + in Builtin<'p>::quantile
-crates/kestrel-machine/src/dist.rs:1188:34: replace - with / in Builtin<'p>::quantile
-crates/kestrel-machine/src/dist.rs:1188:34: replace - with + in Builtin<'p>::quantile
+crates/probrel-machine/src/dist.rs:444:38: replace + with - in count_quantile
+crates/probrel-machine/src/dist.rs:444:38: replace + with * in count_quantile
+crates/probrel-machine/src/dist.rs:452:10: replace < with <= in count_quantile
+crates/probrel-machine/src/dist.rs:478:13: replace > with >= in count_quantile
+crates/probrel-machine/src/dist.rs:491:19: replace < with <= in count_quantile
+crates/probrel-machine/src/dist.rs:491:28: replace < with <= in count_quantile
+crates/probrel-machine/src/dist.rs:503:13: replace > with >= in count_quantile
+crates/probrel-machine/src/dist.rs:509:26: replace < with <= in count_quantile
+crates/probrel-machine/src/dist.rs:544:33: replace | with ^ in uniform_int_quantile  # `fraction | (1 << 52)` против `^`: `fraction` замаскирован 52 битами, поэтому бит 52 всегда ноль и операции тождественны по построению
+crates/probrel-machine/src/dist.rs:1183:38: replace * with / in Builtin<'p>::quantile
+crates/probrel-machine/src/dist.rs:1183:38: replace * with + in Builtin<'p>::quantile
+crates/probrel-machine/src/dist.rs:1184:41: replace + with - in Builtin<'p>::quantile
+crates/probrel-machine/src/dist.rs:1184:41: replace + with * in Builtin<'p>::quantile
+crates/probrel-machine/src/dist.rs:1188:27: replace * with / in Builtin<'p>::quantile
+crates/probrel-machine/src/dist.rs:1188:27: replace * with + in Builtin<'p>::quantile
+crates/probrel-machine/src/dist.rs:1188:34: replace - with / in Builtin<'p>::quantile
+crates/probrel-machine/src/dist.rs:1188:34: replace - with + in Builtin<'p>::quantile
 
 # --- Веса выборочного распределения: точны только в вырожденном случае (находка 5) ---
 #
@@ -275,23 +275,23 @@ crates/kestrel-machine/src/dist.rs:1188:34: replace - with + in Builtin<'p>::qua
 # Мутация, которая не трогает вырожденный случай, через эти клетки не видна. Найдено
 # перепроверкой круга правок 2 (13 строк).
 
-crates/kestrel-machine/src/dist.rs:1471:39: replace * with / in Dist<'p>::ess
-crates/kestrel-machine/src/dist.rs:1600:24: replace + with - in compensated_sum
-crates/kestrel-machine/src/dist.rs:1600:24: replace + with * in compensated_sum
-crates/kestrel-machine/src/dist.rs:1601:22: replace += with -= in compensated_sum
-crates/kestrel-machine/src/dist.rs:1601:22: replace += with *= in compensated_sum
-crates/kestrel-machine/src/dist.rs:1601:38: replace >= with < in compensated_sum
-crates/kestrel-machine/src/dist.rs:1608:9: replace + with - in compensated_sum
-crates/kestrel-machine/src/dist.rs:1628:5: replace total_weight -> f64 with -1.0
-crates/kestrel-machine/src/dist.rs:1628:5: replace total_weight -> f64 with 1.0
-crates/kestrel-machine/src/dist.rs:1643:14: replace > with >= in normalized
-crates/kestrel-machine/src/dist.rs:1643:20: replace && with || in normalized
-crates/kestrel-machine/src/dist.rs:1675:77: replace * with / in weighted_mean
-crates/kestrel-machine/src/dist.rs:1675:77: replace * with + in weighted_mean
+crates/probrel-machine/src/dist.rs:1471:39: replace * with / in Dist<'p>::ess
+crates/probrel-machine/src/dist.rs:1600:24: replace + with - in compensated_sum
+crates/probrel-machine/src/dist.rs:1600:24: replace + with * in compensated_sum
+crates/probrel-machine/src/dist.rs:1601:22: replace += with -= in compensated_sum
+crates/probrel-machine/src/dist.rs:1601:22: replace += with *= in compensated_sum
+crates/probrel-machine/src/dist.rs:1601:38: replace >= with < in compensated_sum
+crates/probrel-machine/src/dist.rs:1608:9: replace + with - in compensated_sum
+crates/probrel-machine/src/dist.rs:1628:5: replace total_weight -> f64 with -1.0
+crates/probrel-machine/src/dist.rs:1628:5: replace total_weight -> f64 with 1.0
+crates/probrel-machine/src/dist.rs:1643:14: replace > with >= in normalized
+crates/probrel-machine/src/dist.rs:1643:20: replace && with || in normalized
+crates/probrel-machine/src/dist.rs:1675:77: replace * with / in weighted_mean
+crates/probrel-machine/src/dist.rs:1675:77: replace * with + in weighted_mean
 
 # --- Вывод: снэпшот с одним зафиксированным сидом не задевает эти пороги ---
 #
-# `crates/kestrel-infer/tests/printing.rs` держит формат вывода снэпшотами
+# `crates/probrel-infer/tests/printing.rs` держит формат вывода снэпшотами
 # (`insta::assert_snapshot!`) на фиксированном сиде: конкретные значения, которые этот
 # сид производит, не приходятся ровно на пороги, которые мутируют эти три строки
 # (сравнение `>` в `print_summary`, два `>` и `&&` в `histogram` — бины гистограммы и
@@ -299,11 +299,11 @@ crates/kestrel-machine/src/dist.rs:1675:77: replace * with + in weighted_mean
 # выборки выше, только в функции печати, а не в сэмплере. Найдено перепроверкой круга
 # правок 2.
 
-crates/kestrel-machine/src/dist.rs:1740:32: replace match guard table.len() <= MAX_ROWS with false in print_dist
-crates/kestrel-machine/src/dist.rs:1843:24: replace > with >= in print_summary
-crates/kestrel-machine/src/dist.rs:1876:25: replace && with || in histogram
-crates/kestrel-machine/src/dist.rs:1889:26: replace > with >= in histogram
-crates/kestrel-machine/src/dist.rs:1901:30: replace > with >= in histogram
+crates/probrel-machine/src/dist.rs:1740:32: replace match guard table.len() <= MAX_ROWS with false in print_dist
+crates/probrel-machine/src/dist.rs:1843:24: replace > with >= in print_summary
+crates/probrel-machine/src/dist.rs:1876:25: replace && with || in histogram
+crates/probrel-machine/src/dist.rs:1889:26: replace > with >= in histogram
+crates/probrel-machine/src/dist.rs:1901:30: replace > with >= in histogram
 
 # --- num.rs: ветвь экстремального параметра (x > 10⁸) — тот же открытый долг ---
 #
@@ -323,24 +323,24 @@ crates/kestrel-machine/src/dist.rs:1901:30: replace > with >= in histogram
 # отдельный, более простой случай из того же файла. Найдено перепроверкой круга
 # правок 2 (18 строк, 15 из них в `stirling_lgamma`).
 
-crates/kestrel-machine/src/num.rs:21:10: replace > with == in lgamma
-crates/kestrel-machine/src/num.rs:21:10: replace > with >= in lgamma
-crates/kestrel-machine/src/num.rs:92:11: replace < with <= in erf
-crates/kestrel-machine/src/num.rs:52:20: replace * with / in stirling_lgamma
-crates/kestrel-machine/src/num.rs:52:20: replace * with + in stirling_lgamma
-crates/kestrel-machine/src/num.rs:56:15: replace / with * in stirling_lgamma
-crates/kestrel-machine/src/num.rs:56:15: replace / with % in stirling_lgamma
-crates/kestrel-machine/src/num.rs:56:22: replace * with / in stirling_lgamma
-crates/kestrel-machine/src/num.rs:56:29: replace - with + in stirling_lgamma
-crates/kestrel-machine/src/num.rs:56:36: replace / with * in stirling_lgamma
-crates/kestrel-machine/src/num.rs:56:36: replace / with % in stirling_lgamma
-crates/kestrel-machine/src/num.rs:56:43: replace + with - in stirling_lgamma
-crates/kestrel-machine/src/num.rs:56:43: replace + with * in stirling_lgamma
-crates/kestrel-machine/src/num.rs:56:50: replace * with / in stirling_lgamma
-crates/kestrel-machine/src/num.rs:56:50: replace * with + in stirling_lgamma
-crates/kestrel-machine/src/num.rs:56:57: replace / with * in stirling_lgamma
-crates/kestrel-machine/src/num.rs:56:57: replace / with % in stirling_lgamma
-crates/kestrel-machine/src/num.rs:56:9: replace + with - in stirling_lgamma
+crates/probrel-machine/src/num.rs:21:10: replace > with == in lgamma
+crates/probrel-machine/src/num.rs:21:10: replace > with >= in lgamma
+crates/probrel-machine/src/num.rs:92:11: replace < with <= in erf
+crates/probrel-machine/src/num.rs:52:20: replace * with / in stirling_lgamma
+crates/probrel-machine/src/num.rs:52:20: replace * with + in stirling_lgamma
+crates/probrel-machine/src/num.rs:56:15: replace / with * in stirling_lgamma
+crates/probrel-machine/src/num.rs:56:15: replace / with % in stirling_lgamma
+crates/probrel-machine/src/num.rs:56:22: replace * with / in stirling_lgamma
+crates/probrel-machine/src/num.rs:56:29: replace - with + in stirling_lgamma
+crates/probrel-machine/src/num.rs:56:36: replace / with * in stirling_lgamma
+crates/probrel-machine/src/num.rs:56:36: replace / with % in stirling_lgamma
+crates/probrel-machine/src/num.rs:56:43: replace + with - in stirling_lgamma
+crates/probrel-machine/src/num.rs:56:43: replace + with * in stirling_lgamma
+crates/probrel-machine/src/num.rs:56:50: replace * with / in stirling_lgamma
+crates/probrel-machine/src/num.rs:56:50: replace * with + in stirling_lgamma
+crates/probrel-machine/src/num.rs:56:57: replace / with * in stirling_lgamma
+crates/probrel-machine/src/num.rs:56:57: replace / with % in stirling_lgamma
+crates/probrel-machine/src/num.rs:56:9: replace + with - in stirling_lgamma
 
 # --- mh.rs: восемь выживших, разобранных по одному ---
 #
@@ -372,14 +372,14 @@ crates/kestrel-machine/src/num.rs:56:9: replace + with - in stirling_lgamma
 # формулой, а не просто не пойман тестом (см. комментарий у теста
 # `a_chain_of_numbers_goes_through_the_numeric_kernel` в этом же файле).
 
-crates/kestrel-infer/src/mh.rs:169:57: replace < with <= in Driver<'p, '_, '_>::propose  # принятие при точном равенстве log u == log alpha: событие нулевой вероятности на непрерывной равномерной
-crates/kestrel-infer/src/mh.rs:220:23: replace - with + in chain_ess_of  # проверено опытом: на цепочке с двумя группами разного числа повторов ниже порога мутант выбирает не ту группу и даёт другой ответ (см. заголовок раздела)
-crates/kestrel-infer/src/mh.rs:221:18: replace > with < in chain_ess_of  # то же самое: проверено опытом, ответ меняется (см. заголовок раздела)
-crates/kestrel-infer/src/mh.rs:221:18: replace > with == in chain_ess_of  # то же самое: проверено опытом, ответ меняется (см. заголовок раздела)
-crates/kestrel-infer/src/mh.rs:221:18: replace > with >= in chain_ess_of  # то же самое: проверено опытом, ответ меняется (см. заголовок раздела)
-crates/kestrel-infer/src/mh.rs:239:76: replace == with != in chain_ess_of  # инверсия индикатора даёт дополнение 1−x того же ряда; chain_ess инвариантен к этому преобразованию — равенство бит в бит, а не совпадение на выбранных тестах
-crates/kestrel-infer/src/mh.rs:248:45: replace - with / in pick  # `.min(n - 1)` страхует редкое округление `unit(rng) * n` вверх до `n` (unit(rng) строго < 1, но зазор с `n` — доли ULP у большого `n`); ни один фиксированный seed быстрого набора этого округления не производит, наблюдаемо только статистически, как и корректность выборки
-crates/kestrel-infer/src/mh.rs:248:45: replace - with + in pick  # то же: клетка защищает от округления, которое быстрый детерминированный набор не воспроизводит
+crates/probrel-infer/src/mh.rs:169:57: replace < with <= in Driver<'p, '_, '_>::propose  # принятие при точном равенстве log u == log alpha: событие нулевой вероятности на непрерывной равномерной
+crates/probrel-infer/src/mh.rs:220:23: replace - with + in chain_ess_of  # проверено опытом: на цепочке с двумя группами разного числа повторов ниже порога мутант выбирает не ту группу и даёт другой ответ (см. заголовок раздела)
+crates/probrel-infer/src/mh.rs:221:18: replace > with < in chain_ess_of  # то же самое: проверено опытом, ответ меняется (см. заголовок раздела)
+crates/probrel-infer/src/mh.rs:221:18: replace > with == in chain_ess_of  # то же самое: проверено опытом, ответ меняется (см. заголовок раздела)
+crates/probrel-infer/src/mh.rs:221:18: replace > with >= in chain_ess_of  # то же самое: проверено опытом, ответ меняется (см. заголовок раздела)
+crates/probrel-infer/src/mh.rs:239:76: replace == with != in chain_ess_of  # инверсия индикатора даёт дополнение 1−x того же ряда; chain_ess инвариантен к этому преобразованию — равенство бит в бит, а не совпадение на выбранных тестах
+crates/probrel-infer/src/mh.rs:248:45: replace - with / in pick  # `.min(n - 1)` страхует редкое округление `unit(rng) * n` вверх до `n` (unit(rng) строго < 1, но зазор с `n` — доли ULP у большого `n`); ни один фиксированный seed быстрого набора этого округления не производит, наблюдаемо только статистически, как и корректность выборки
+crates/probrel-infer/src/mh.rs:248:45: replace - with + in pick  # то же: клетка защищает от округления, которое быстрый детерминированный набор не воспроизводит
 
 # --- Численные аппроксимации статистического хвоста: открытый долг, не оправдание ---
 #
@@ -415,39 +415,39 @@ crates/kestrel-infer/src/mh.rs:248:45: replace - with + in pick  # то же: к
 # та же машина, ничего параллельно не запускалось) дали идентичный результат — 33
 # выжило, 215 поймано, 0 таймаутов, — за 15–30 секунд на мутанта.
 
-crates/kestrel-machine/src/num.rs:116:16: replace < with <= in erfc
-crates/kestrel-machine/src/num.rs:118:17: replace > with >= in erfc
-crates/kestrel-machine/src/num.rs:130:11: replace > with == in erfc_large
-crates/kestrel-machine/src/num.rs:130:11: replace > with >= in erfc_large
-crates/kestrel-machine/src/num.rs:154:19: replace - with / in erfc_large
-crates/kestrel-machine/src/num.rs:154:19: replace - with + in erfc_large
-crates/kestrel-machine/src/num.rs:154:32: replace < with <= in erfc_large
-crates/kestrel-machine/src/num.rs:154:32: replace < with == in erfc_large
-crates/kestrel-machine/src/num.rs:297:16: replace < with <= in betacf
-crates/kestrel-machine/src/num.rs:297:16: replace < with == in betacf
-crates/kestrel-machine/src/num.rs:310:24: replace < with <= in betacf
-crates/kestrel-machine/src/num.rs:310:24: replace < with == in betacf
-crates/kestrel-machine/src/num.rs:314:24: replace < with <= in betacf
-crates/kestrel-machine/src/num.rs:314:24: replace < with == in betacf
-crates/kestrel-machine/src/num.rs:322:15: replace * with / in betacf
-crates/kestrel-machine/src/num.rs:322:15: replace * with + in betacf
-crates/kestrel-machine/src/num.rs:322:19: replace - with / in betacf
-crates/kestrel-machine/src/num.rs:322:19: replace - with + in betacf
-crates/kestrel-machine/src/num.rs:322:32: replace < with <= in betacf
-crates/kestrel-machine/src/num.rs:322:32: replace < with == in betacf
-crates/kestrel-machine/src/num.rs:348:15: replace < with <= in kolmogorov_q
-crates/kestrel-machine/src/num.rs:356:21: replace < with <= in kolmogorov_q
-crates/kestrel-machine/src/num.rs:356:21: replace < with == in kolmogorov_q
-crates/kestrel-machine/src/num.rs:367:17: replace < with <= in kolmogorov_q
-crates/kestrel-machine/src/num.rs:367:17: replace < with == in kolmogorov_q
-crates/kestrel-machine/src/num.rs:401:23: replace + with - in ks_p_value
-crates/kestrel-machine/src/num.rs:401:30: replace + with - in ks_p_value
-crates/kestrel-machine/src/num.rs:401:30: replace + with * in ks_p_value
-crates/kestrel-machine/src/num.rs:401:37: replace / with * in ks_p_value
-crates/kestrel-machine/src/num.rs:401:37: replace / with % in ks_p_value
-crates/kestrel-machine/src/num.rs:420:10: replace < with <= in chain_ess
-crates/kestrel-machine/src/num.rs:432:13: replace / with * in chain_ess
-crates/kestrel-machine/src/num.rs:447:13: replace < with <= in chain_ess
+crates/probrel-machine/src/num.rs:116:16: replace < with <= in erfc
+crates/probrel-machine/src/num.rs:118:17: replace > with >= in erfc
+crates/probrel-machine/src/num.rs:130:11: replace > with == in erfc_large
+crates/probrel-machine/src/num.rs:130:11: replace > with >= in erfc_large
+crates/probrel-machine/src/num.rs:154:19: replace - with / in erfc_large
+crates/probrel-machine/src/num.rs:154:19: replace - with + in erfc_large
+crates/probrel-machine/src/num.rs:154:32: replace < with <= in erfc_large
+crates/probrel-machine/src/num.rs:154:32: replace < with == in erfc_large
+crates/probrel-machine/src/num.rs:297:16: replace < with <= in betacf
+crates/probrel-machine/src/num.rs:297:16: replace < with == in betacf
+crates/probrel-machine/src/num.rs:310:24: replace < with <= in betacf
+crates/probrel-machine/src/num.rs:310:24: replace < with == in betacf
+crates/probrel-machine/src/num.rs:314:24: replace < with <= in betacf
+crates/probrel-machine/src/num.rs:314:24: replace < with == in betacf
+crates/probrel-machine/src/num.rs:322:15: replace * with / in betacf
+crates/probrel-machine/src/num.rs:322:15: replace * with + in betacf
+crates/probrel-machine/src/num.rs:322:19: replace - with / in betacf
+crates/probrel-machine/src/num.rs:322:19: replace - with + in betacf
+crates/probrel-machine/src/num.rs:322:32: replace < with <= in betacf
+crates/probrel-machine/src/num.rs:322:32: replace < with == in betacf
+crates/probrel-machine/src/num.rs:348:15: replace < with <= in kolmogorov_q
+crates/probrel-machine/src/num.rs:356:21: replace < with <= in kolmogorov_q
+crates/probrel-machine/src/num.rs:356:21: replace < with == in kolmogorov_q
+crates/probrel-machine/src/num.rs:367:17: replace < with <= in kolmogorov_q
+crates/probrel-machine/src/num.rs:367:17: replace < with == in kolmogorov_q
+crates/probrel-machine/src/num.rs:401:23: replace + with - in ks_p_value
+crates/probrel-machine/src/num.rs:401:30: replace + with - in ks_p_value
+crates/probrel-machine/src/num.rs:401:30: replace + with * in ks_p_value
+crates/probrel-machine/src/num.rs:401:37: replace / with * in ks_p_value
+crates/probrel-machine/src/num.rs:401:37: replace / with % in ks_p_value
+crates/probrel-machine/src/num.rs:420:10: replace < with <= in chain_ess
+crates/probrel-machine/src/num.rs:432:13: replace / with * in chain_ess
+crates/probrel-machine/src/num.rs:447:13: replace < with <= in chain_ess
 
 # --- num.rs: те же нормальные функции, тот же открытый долг ---
 #
@@ -460,23 +460,23 @@ crates/kestrel-machine/src/num.rs:447:13: replace < with <= in chain_ess
 # выборки. Найдено опытом в круге правок 5, при перепроверке оставшихся таймаутов
 # (см. заголовок файла).
 
-crates/kestrel-machine/src/num.rs:101:42: replace * with / in erf
-crates/kestrel-machine/src/num.rs:168:5: replace norm_pdf -> f64 with -1.0
-crates/kestrel-machine/src/num.rs:168:5: replace norm_pdf -> f64 with 0.0
-crates/kestrel-machine/src/num.rs:168:26: replace / with % in norm_pdf
-crates/kestrel-machine/src/num.rs:188:10: replace > with >= in norm_inv
-crates/kestrel-machine/src/num.rs:194:19: replace * with / in norm_inv
-crates/kestrel-machine/src/num.rs:195:31: replace + with - in norm_inv
+crates/probrel-machine/src/num.rs:101:42: replace * with / in erf
+crates/probrel-machine/src/num.rs:168:5: replace norm_pdf -> f64 with -1.0
+crates/probrel-machine/src/num.rs:168:5: replace norm_pdf -> f64 with 0.0
+crates/probrel-machine/src/num.rs:168:26: replace / with % in norm_pdf
+crates/probrel-machine/src/num.rs:188:10: replace > with >= in norm_inv
+crates/probrel-machine/src/num.rs:194:19: replace * with / in norm_inv
+crates/probrel-machine/src/num.rs:195:31: replace + with - in norm_inv
 
 # --- Эквивалентные мутации: различия не наблюдаемы из программы ---
 #
 # Каждая строка ниже разобрана отдельно, и у каждой своя причина в комментарии
 # рядом.
 
-crates/kestrel-infer/src/driver.rs:229:24: delete ! in Driver<'p, '_, '_>::run_once  # сокращение «`Forward` не считает плотность наблюдения» — оптимизация, а не семантика: веса `Forward` отбрасываются при построении результата, а применимость `observe` (K0513) проверяется до сокращения
-crates/kestrel-infer/src/driver.rs:487:5: replace step_name -> &'static str with ""  # `step_name` используется единственный раз — в тексте `unreachable!` о шаге, которого на верхнем уровне быть не может
-crates/kestrel-infer/src/driver.rs:487:5: replace step_name -> &'static str with "xyzzy"  # `step_name` используется единственный раз — в тексте `unreachable!` о шаге, которого на верхнем уровне быть не может
-crates/kestrel-machine/src/dist.rs:850:10: replace > with >= in ln_or_neg_inf  # ветвь `x <= 0` против `x < 0`: при `x = 0` обе дают `-inf`, потому что `ln 0` это и есть `-inf`
+crates/probrel-infer/src/driver.rs:229:24: delete ! in Driver<'p, '_, '_>::run_once  # сокращение «`Forward` не считает плотность наблюдения» — оптимизация, а не семантика: веса `Forward` отбрасываются при построении результата, а применимость `observe` (P0513) проверяется до сокращения
+crates/probrel-infer/src/driver.rs:487:5: replace step_name -> &'static str with ""  # `step_name` используется единственный раз — в тексте `unreachable!` о шаге, которого на верхнем уровне быть не может
+crates/probrel-infer/src/driver.rs:487:5: replace step_name -> &'static str with "xyzzy"  # `step_name` используется единственный раз — в тексте `unreachable!` о шаге, которого на верхнем уровне быть не может
+crates/probrel-machine/src/dist.rs:850:10: replace > with >= in ln_or_neg_inf  # ветвь `x <= 0` против `x < 0`: при `x = 0` обе дают `-inf`, потому что `ln 0` это и есть `-inf`
 
 # --- Таймаут: тоже «не пойман», а не отдельная бухгалтерия ---
 #
@@ -500,213 +500,213 @@ crates/kestrel-machine/src/dist.rs:850:10: replace > with >= in ln_or_neg_inf  #
 # нельзя — можно только получить ещё одно временное число. Не пойман — и этого
 # достаточно, чтобы строка стояла здесь.
 
-crates/kestrel-infer/src/mh.rs:43:29: replace + with * in Driver<'p, '_, '_>::metropolis  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-infer/src/smc.rs:31:9: replace Particle<'p>::is_done -> bool with false  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/dist.rs:1003:35: replace > with < in Builtin<'p>::sample  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/dist.rs:1004:33: replace *= with /= in Builtin<'p>::sample  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/dist.rs:1004:33: replace *= with += in Builtin<'p>::sample  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/dist.rs:1381:9: replace Dist<'p>::query_len -> Option<u128> with None  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/dist.rs:361:21: replace >> with << in unit  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/dist.rs:361:35: replace * with / in unit  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/dist.rs:361:35: replace * with + in unit  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/dist.rs:361:42: replace / with * in unit  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/dist.rs:361:42: replace / with % in unit  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/dist.rs:361:5: replace unit -> f64 with -1.0  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/dist.rs:361:5: replace unit -> f64 with 0.0  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/dist.rs:361:5: replace unit -> f64 with 1.0  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/dist.rs:361:50: replace << with >> in unit  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/dist.rs:366:5: replace unit_open -> f64 with -1.0  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/dist.rs:366:5: replace unit_open -> f64 with 1.0  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/dist.rs:368:14: replace > with < in unit_open  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/dist.rs:368:14: replace > with == in unit_open  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/dist.rs:377:25: replace - with / in below  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/dist.rs:377:36: replace % with / in below  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/dist.rs:377:36: replace % with + in below  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/dist.rs:380:14: replace < with == in below  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/dist.rs:380:14: replace < with > in below  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/dist.rs:390:21: replace * with / in std_normal  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/dist.rs:390:21: replace * with + in std_normal  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/dist.rs:390:33: replace - with + in std_normal  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/dist.rs:391:21: replace * with / in std_normal  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/dist.rs:391:21: replace * with + in std_normal  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/dist.rs:391:33: replace - with + in std_normal  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/dist.rs:392:19: replace * with / in std_normal  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/dist.rs:392:27: replace * with / in std_normal  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/dist.rs:393:14: replace > with < in std_normal  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/dist.rs:393:14: replace > with == in std_normal  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/dist.rs:393:25: replace < with == in std_normal  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/dist.rs:485:11: replace -= with /= in count_quantile  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/dist.rs:485:11: replace -= with += in count_quantile  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/dist.rs:751:18: replace < with > in Envelope::sample  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/dist.rs:758:26: replace * with + in Envelope::sample  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/dist.rs:758:38: replace * with + in Envelope::sample  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/dist.rs:820:25: replace / with * in std_gamma  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/dist.rs:820:25: replace / with % in std_gamma  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/dist.rs:825:14: replace <= with > in std_gamma  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/dist.rs:830:19: replace < with == in std_gamma  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:100:17: replace += with *= in erf  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:195:21: replace - with + in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:195:31: replace + with * in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:195:37: replace * with / in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:195:37: replace * with + in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:195:67: replace / with % in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:202:25: replace - with / in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:202:25: replace - with + in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:202:36: delete - in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:204:15: replace <= with > in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:204:18: delete - in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:204:24: replace || with && in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:204:40: replace < with <= in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:204:40: replace < with == in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:204:40: replace < with > in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:207:18: replace - with / in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:207:18: replace - with + in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:207:29: delete - in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:209:25: replace + with - in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:209:25: replace + with * in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:211:15: replace >= with < in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:211:22: replace || with && in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:211:38: replace > with < in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:211:38: replace > with == in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:211:38: replace > with >= in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:214:18: replace + with - in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:214:18: replace + with * in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:216:26: replace > with < in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:216:26: replace > with == in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:216:26: replace > with >= in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:216:31: replace && with || in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:216:40: replace < with <= in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:216:40: replace < with == in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:216:40: replace < with > in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:219:13: replace * with / in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:219:13: replace * with + in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:219:19: replace + with - in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:219:19: replace + with * in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:222:31: replace - with / in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:222:31: replace - with + in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:226:16: replace == with != in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:229:16: replace > with < in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:229:16: replace > with == in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:229:16: replace > with >= in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:238:20: replace <= with > in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:239:28: replace * with / in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:239:28: replace * with + in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:239:34: replace + with - in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:239:34: replace + with * in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:240:20: replace - with / in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:240:20: replace - with + in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:240:26: replace <= with > in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:240:35: replace * with / in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:240:35: replace * with + in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:246:24: replace / with * in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:246:24: replace / with % in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:249:23: replace <= with > in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:249:32: replace * with / in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:249:32: replace * with + in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:252:22: replace - with / in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:252:22: replace - with + in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:254:21: replace > with < in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:254:21: replace > with == in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:254:21: replace > with >= in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:254:26: replace && with || in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:254:34: replace < with <= in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:254:34: replace < with == in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:254:34: replace < with > in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:257:17: replace * with / in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:257:17: replace * with + in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:257:23: replace + with - in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:257:23: replace + with * in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:272:5: replace betainc -> f64 with -1.0  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:272:5: replace betainc -> f64 with 0.0  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:272:5: replace betainc -> f64 with 1.0  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:273:10: replace <= with > in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:276:10: replace >= with < in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:281:27: replace + with - in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:281:27: replace + with * in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:281:32: replace - with / in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:281:32: replace - with + in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:281:44: replace - with / in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:281:44: replace - with + in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:281:56: replace + with - in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:281:56: replace + with * in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:281:60: replace * with / in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:281:60: replace * with + in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:281:69: replace + with - in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:281:69: replace + with * in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:281:73: replace * with / in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:281:73: replace * with + in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:281:80: replace - with / in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:281:80: replace - with + in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:282:10: replace < with <= in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:282:10: replace < with == in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:282:10: replace < with > in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:282:15: replace + with - in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:282:15: replace + with * in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:282:22: replace / with * in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:282:22: replace / with % in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:282:27: replace + with - in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:282:27: replace + with * in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:282:31: replace + with - in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:282:31: replace + with * in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:283:15: replace * with / in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:283:15: replace * with + in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:283:33: replace / with * in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:283:33: replace / with % in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:285:13: replace - with / in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:285:13: replace - with + in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:285:21: replace * with / in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:285:21: replace * with + in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:285:34: replace - with / in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:285:34: replace - with + in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:285:45: replace / with * in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:285:45: replace / with % in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:380:5: replace ks_statistic -> f64 with -1.0  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:380:5: replace ks_statistic -> f64 with 0.0  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:380:5: replace ks_statistic -> f64 with 1.0  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:381:10: replace == with != in ks_statistic  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:388:24: replace + with - in ks_statistic  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:388:24: replace + with * in ks_statistic  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:388:36: replace / with * in ks_statistic  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:388:36: replace / with % in ks_statistic  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:388:42: replace - with / in ks_statistic  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:388:42: replace - with + in ks_statistic  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:389:23: replace - with / in ks_statistic  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:389:23: replace - with + in ks_statistic  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:389:34: replace / with * in ks_statistic  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:389:34: replace / with % in ks_statistic  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:98:18: replace *= with /= in erf  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:98:18: replace *= with += in erf  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/num.rs:98:25: replace / with * in erf  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/prim.rs:196:27: replace || with && in eval  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/prim.rs:280:5: replace too_big_to_build -> Result<(), RuntimeError> with Ok(())  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/prim.rs:284:13: replace <= with > in too_big_to_build  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/prim.rs:368:5: replace bool_of -> bool with false  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/prim.rs:368:5: replace bool_of -> bool with true  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/prim.rs:369:9: delete match arm Value::Bool(b) in bool_of  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/prim.rs:375:5: replace str_of -> &'a str with ""  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/prim.rs:375:5: replace str_of -> &'a str with "xyzzy"  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/prim.rs:376:9: delete match arm Value::Str(s) in str_of  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/prim.rs:48:18: replace == with != in eval  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/prim.rs:54:41: replace < with <= in eval  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/prim.rs:54:41: replace < with == in eval  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/prim.rs:54:41: replace < with > in eval  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/prim.rs:56:41: replace > with == in eval  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/prim.rs:57:41: replace >= with < in eval  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/prim.rs:60:46: replace + with - in eval  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/prim.rs:60:46: replace + with * in eval  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/prim.rs:61:46: replace - with / in eval  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/prim.rs:61:46: replace - with + in eval  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/prim.rs:62:46: replace * with + in eval  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/prim.rs:63:46: replace / with % in eval  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/prim.rs:64:46: replace % with / in eval  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/prim.rs:64:46: replace % with + in eval  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/prim.rs:66:45: replace < with <= in eval  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/prim.rs:66:45: replace < with == in eval  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/prim.rs:66:45: replace < with > in eval  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/prim.rs:67:45: replace <= with > in eval  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/prim.rs:68:45: replace > with < in eval  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/prim.rs:68:45: replace > with == in eval  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/prim.rs:68:45: replace > with >= in eval  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/prim.rs:69:45: replace >= with < in eval  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/prim.rs:79:48: delete ! in eval  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
-crates/kestrel-machine/src/prim.rs:81:22: delete ! in eval  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-infer/src/mh.rs:43:29: replace + with * in Driver<'p, '_, '_>::metropolis  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-infer/src/smc.rs:31:9: replace Particle<'p>::is_done -> bool with false  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/dist.rs:1003:35: replace > with < in Builtin<'p>::sample  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/dist.rs:1004:33: replace *= with /= in Builtin<'p>::sample  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/dist.rs:1004:33: replace *= with += in Builtin<'p>::sample  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/dist.rs:1381:9: replace Dist<'p>::query_len -> Option<u128> with None  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/dist.rs:361:21: replace >> with << in unit  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/dist.rs:361:35: replace * with / in unit  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/dist.rs:361:35: replace * with + in unit  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/dist.rs:361:42: replace / with * in unit  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/dist.rs:361:42: replace / with % in unit  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/dist.rs:361:5: replace unit -> f64 with -1.0  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/dist.rs:361:5: replace unit -> f64 with 0.0  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/dist.rs:361:5: replace unit -> f64 with 1.0  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/dist.rs:361:50: replace << with >> in unit  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/dist.rs:366:5: replace unit_open -> f64 with -1.0  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/dist.rs:366:5: replace unit_open -> f64 with 1.0  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/dist.rs:368:14: replace > with < in unit_open  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/dist.rs:368:14: replace > with == in unit_open  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/dist.rs:377:25: replace - with / in below  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/dist.rs:377:36: replace % with / in below  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/dist.rs:377:36: replace % with + in below  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/dist.rs:380:14: replace < with == in below  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/dist.rs:380:14: replace < with > in below  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/dist.rs:390:21: replace * with / in std_normal  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/dist.rs:390:21: replace * with + in std_normal  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/dist.rs:390:33: replace - with + in std_normal  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/dist.rs:391:21: replace * with / in std_normal  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/dist.rs:391:21: replace * with + in std_normal  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/dist.rs:391:33: replace - with + in std_normal  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/dist.rs:392:19: replace * with / in std_normal  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/dist.rs:392:27: replace * with / in std_normal  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/dist.rs:393:14: replace > with < in std_normal  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/dist.rs:393:14: replace > with == in std_normal  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/dist.rs:393:25: replace < with == in std_normal  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/dist.rs:485:11: replace -= with /= in count_quantile  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/dist.rs:485:11: replace -= with += in count_quantile  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/dist.rs:751:18: replace < with > in Envelope::sample  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/dist.rs:758:26: replace * with + in Envelope::sample  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/dist.rs:758:38: replace * with + in Envelope::sample  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/dist.rs:820:25: replace / with * in std_gamma  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/dist.rs:820:25: replace / with % in std_gamma  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/dist.rs:825:14: replace <= with > in std_gamma  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/dist.rs:830:19: replace < with == in std_gamma  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:100:17: replace += with *= in erf  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:195:21: replace - with + in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:195:31: replace + with * in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:195:37: replace * with / in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:195:37: replace * with + in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:195:67: replace / with % in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:202:25: replace - with / in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:202:25: replace - with + in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:202:36: delete - in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:204:15: replace <= with > in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:204:18: delete - in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:204:24: replace || with && in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:204:40: replace < with <= in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:204:40: replace < with == in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:204:40: replace < with > in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:207:18: replace - with / in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:207:18: replace - with + in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:207:29: delete - in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:209:25: replace + with - in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:209:25: replace + with * in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:211:15: replace >= with < in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:211:22: replace || with && in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:211:38: replace > with < in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:211:38: replace > with == in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:211:38: replace > with >= in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:214:18: replace + with - in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:214:18: replace + with * in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:216:26: replace > with < in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:216:26: replace > with == in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:216:26: replace > with >= in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:216:31: replace && with || in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:216:40: replace < with <= in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:216:40: replace < with == in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:216:40: replace < with > in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:219:13: replace * with / in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:219:13: replace * with + in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:219:19: replace + with - in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:219:19: replace + with * in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:222:31: replace - with / in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:222:31: replace - with + in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:226:16: replace == with != in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:229:16: replace > with < in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:229:16: replace > with == in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:229:16: replace > with >= in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:238:20: replace <= with > in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:239:28: replace * with / in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:239:28: replace * with + in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:239:34: replace + with - in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:239:34: replace + with * in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:240:20: replace - with / in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:240:20: replace - with + in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:240:26: replace <= with > in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:240:35: replace * with / in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:240:35: replace * with + in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:246:24: replace / with * in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:246:24: replace / with % in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:249:23: replace <= with > in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:249:32: replace * with / in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:249:32: replace * with + in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:252:22: replace - with / in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:252:22: replace - with + in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:254:21: replace > with < in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:254:21: replace > with == in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:254:21: replace > with >= in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:254:26: replace && with || in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:254:34: replace < with <= in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:254:34: replace < with == in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:254:34: replace < with > in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:257:17: replace * with / in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:257:17: replace * with + in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:257:23: replace + with - in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:257:23: replace + with * in norm_inv  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:272:5: replace betainc -> f64 with -1.0  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:272:5: replace betainc -> f64 with 0.0  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:272:5: replace betainc -> f64 with 1.0  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:273:10: replace <= with > in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:276:10: replace >= with < in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:281:27: replace + with - in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:281:27: replace + with * in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:281:32: replace - with / in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:281:32: replace - with + in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:281:44: replace - with / in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:281:44: replace - with + in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:281:56: replace + with - in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:281:56: replace + with * in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:281:60: replace * with / in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:281:60: replace * with + in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:281:69: replace + with - in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:281:69: replace + with * in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:281:73: replace * with / in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:281:73: replace * with + in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:281:80: replace - with / in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:281:80: replace - with + in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:282:10: replace < with <= in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:282:10: replace < with == in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:282:10: replace < with > in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:282:15: replace + with - in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:282:15: replace + with * in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:282:22: replace / with * in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:282:22: replace / with % in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:282:27: replace + with - in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:282:27: replace + with * in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:282:31: replace + with - in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:282:31: replace + with * in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:283:15: replace * with / in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:283:15: replace * with + in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:283:33: replace / with * in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:283:33: replace / with % in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:285:13: replace - with / in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:285:13: replace - with + in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:285:21: replace * with / in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:285:21: replace * with + in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:285:34: replace - with / in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:285:34: replace - with + in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:285:45: replace / with * in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:285:45: replace / with % in betainc  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:380:5: replace ks_statistic -> f64 with -1.0  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:380:5: replace ks_statistic -> f64 with 0.0  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:380:5: replace ks_statistic -> f64 with 1.0  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:381:10: replace == with != in ks_statistic  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:388:24: replace + with - in ks_statistic  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:388:24: replace + with * in ks_statistic  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:388:36: replace / with * in ks_statistic  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:388:36: replace / with % in ks_statistic  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:388:42: replace - with / in ks_statistic  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:388:42: replace - with + in ks_statistic  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:389:23: replace - with / in ks_statistic  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:389:23: replace - with + in ks_statistic  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:389:34: replace / with * in ks_statistic  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:389:34: replace / with % in ks_statistic  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:98:18: replace *= with /= in erf  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:98:18: replace *= with += in erf  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/num.rs:98:25: replace / with * in erf  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/prim.rs:196:27: replace || with && in eval  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/prim.rs:280:5: replace too_big_to_build -> Result<(), RuntimeError> with Ok(())  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/prim.rs:284:13: replace <= with > in too_big_to_build  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/prim.rs:368:5: replace bool_of -> bool with false  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/prim.rs:368:5: replace bool_of -> bool with true  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/prim.rs:369:9: delete match arm Value::Bool(b) in bool_of  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/prim.rs:375:5: replace str_of -> &'a str with ""  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/prim.rs:375:5: replace str_of -> &'a str with "xyzzy"  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/prim.rs:376:9: delete match arm Value::Str(s) in str_of  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/prim.rs:48:18: replace == with != in eval  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/prim.rs:54:41: replace < with <= in eval  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/prim.rs:54:41: replace < with == in eval  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/prim.rs:54:41: replace < with > in eval  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/prim.rs:56:41: replace > with == in eval  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/prim.rs:57:41: replace >= with < in eval  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/prim.rs:60:46: replace + with - in eval  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/prim.rs:60:46: replace + with * in eval  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/prim.rs:61:46: replace - with / in eval  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/prim.rs:61:46: replace - with + in eval  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/prim.rs:62:46: replace * with + in eval  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/prim.rs:63:46: replace / with % in eval  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/prim.rs:64:46: replace % with / in eval  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/prim.rs:64:46: replace % with + in eval  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/prim.rs:66:45: replace < with <= in eval  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/prim.rs:66:45: replace < with == in eval  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/prim.rs:66:45: replace < with > in eval  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/prim.rs:67:45: replace <= with > in eval  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/prim.rs:68:45: replace > with < in eval  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/prim.rs:68:45: replace > with == in eval  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/prim.rs:68:45: replace > with >= in eval  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/prim.rs:69:45: replace >= with < in eval  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/prim.rs:79:48: delete ! in eval  # не пойман; гипотеза — бесконечный путь; по одному не проверялся
+crates/probrel-machine/src/prim.rs:81:22: delete ! in eval  # не пойман; гипотеза — бесконечный путь; по одному не проверялся

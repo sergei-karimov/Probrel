@@ -1,4 +1,0 @@
-// Ошибка выполнения: голова пустого списка (K0502).
-let xs: List<Int> = []
-print(len(xs))
-print(head(xs))

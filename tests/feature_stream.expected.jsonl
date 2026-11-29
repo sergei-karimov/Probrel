@@ -1,4 +1,4 @@
-{"entity_id":"person-7","event_id":"evt-001","feature_producer":"vision-mock-v1","job_id":"job-42","last_sequence":1,"model":"kestrel-demo-v1","probability":0.26}
-{"entity_id":"person-7","event_id":"evt-002","feature_producer":"vision-mock-v1","job_id":"job-42","last_sequence":2,"model":"kestrel-demo-v1","probability":0.3825}
-{"entity_id":"person-7","event_id":"evt-003","feature_producer":"vision-mock-v1","job_id":"job-42","last_sequence":3,"model":"kestrel-demo-v1","probability":0.578125}
-{"entity_id":"person-7","event_id":"evt-004","feature_producer":"vision-mock-v1","job_id":"job-42","last_sequence":4,"model":"kestrel-demo-v1","probability":0.7770312500000001}
+{"entity_id":"person-7","event_id":"evt-001","feature_producer":"vision-mock-v1","job_id":"job-42","last_sequence":1,"model":"probrel-demo-v1","probability":0.26}
+{"entity_id":"person-7","event_id":"evt-002","feature_producer":"vision-mock-v1","job_id":"job-42","last_sequence":2,"model":"probrel-demo-v1","probability":0.3825}
+{"entity_id":"person-7","event_id":"evt-003","feature_producer":"vision-mock-v1","job_id":"job-42","last_sequence":3,"model":"probrel-demo-v1","probability":0.578125}
+{"entity_id":"person-7","event_id":"evt-004","feature_producer":"vision-mock-v1","job_id":"job-42","last_sequence":4,"model":"probrel-demo-v1","probability":0.7770312500000001}

@@ -1,7 +1,7 @@
 services:
   rabbitmq:
     image: rabbitmq:4.1-alpine
-    hostname: kestrel-feature-rabbitmq
+    hostname: probrel-feature-rabbitmq
     ports:
       - "5672:5672"
     environment:

@@ -1,0 +1,13 @@
+[package]
+name = "probrel-syntax"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+logos.workspace = true
+ariadne.workspace = true
+
+[dev-dependencies]
+insta.workspace = true

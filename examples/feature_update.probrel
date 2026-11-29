@@ -1,0 +1,44 @@
+record FeatureInput {
+    weapon_probability: Float,
+    uniform_probability: Float,
+    raised_arm_probability: Float,
+    prior_probability: Float,
+    job_id: String,
+    entity_id: String,
+    sequence: Int,
+    feature_producer: String
+}
+
+record Prediction {
+    job_id: String,
+    entity_id: String,
+    sequence: Int,
+    probability: Float,
+    model_name: String,
+    feature_producer: String
+}
+
+fn update_probability(input: FeatureInput) -> Prediction {
+    let probability = (input.prior_probability + input.weapon_probability + input.uniform_probability + input.raised_arm_probability) / 4.0
+    Prediction {
+        job_id: input.job_id,
+        entity_id: input.entity_id,
+        sequence: input.sequence,
+        probability: probability,
+        model_name: "probrel-demo-v1",
+        feature_producer: input.feature_producer
+    }
+}
+
+let input = FeatureInput { // native-input: input
+    weapon_probability: 0.0,
+    uniform_probability: 0.0,
+    raised_arm_probability: 0.0,
+    prior_probability: 0.5,
+    job_id: "",
+    entity_id: "",
+    sequence: 1,
+    feature_producer: ""
+}
+let prediction = update_probability(input)
+print(prediction.probability)

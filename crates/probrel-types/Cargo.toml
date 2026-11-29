@@ -1,0 +1,12 @@
+[package]
+name = "probrel-types"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+probrel-syntax.workspace = true
+
+[dev-dependencies]
+insta.workspace = true

@@ -24,7 +24,7 @@ ERROR_EXCHANGE = "feature-errors"
 DEAD_LETTER_QUEUE = "feature-events.dead-letter"
 DEAD_LETTER_ROUTING_KEY = "feature.events.dead"
 MAX_RETRIES = 3
-MODEL_NAME = "kestrel-demo-v1"
+MODEL_NAME = "probrel-demo-v1"
 
 
 @dataclass
@@ -131,10 +131,10 @@ def load_state(output: str | pathlib.Path) -> FeatureState:
     return state
 
 
-def invoke_kestrel(
+def invoke_probrel(
     program: str | pathlib.Path,
     input_object: dict,
-    kestrel_bin: str = "kestrel",
+    probrel_bin: str = "probrel",
     seed: int = 0,
 ) -> float:
     temp_path = None
@@ -144,23 +144,23 @@ def invoke_kestrel(
             temp_path = input_file.name
         try:
             completed = subprocess.run(
-                [kestrel_bin, "run", str(program), "--input", temp_path, "--seed", str(seed)],
+                [probrel_bin, "run", str(program), "--input", temp_path, "--seed", str(seed)],
                 check=False,
                 capture_output=True,
                 text=True,
                 timeout=30,
             )
         except (OSError, subprocess.TimeoutExpired) as error:
-            raise RetryableProcessingError(f"could not run Kestrel: {error}") from error
+            raise RetryableProcessingError(f"could not run Probrel: {error}") from error
         if completed.returncode != 0:
-            detail = completed.stderr.strip() or f"Kestrel exited with status {completed.returncode}"
+            detail = completed.stderr.strip() or f"Probrel exited with status {completed.returncode}"
             raise PermanentProcessingError(detail)
         try:
             probability = float(completed.stdout.strip().splitlines()[-1])
         except (ValueError, IndexError) as error:
-            raise PermanentProcessingError("Kestrel output must end with a probability number") from error
+            raise PermanentProcessingError("Probrel output must end with a probability number") from error
         if not math.isfinite(probability) or not 0 <= probability <= 1:
-            raise PermanentProcessingError("Kestrel probability must be finite and within [0, 1]")
+            raise PermanentProcessingError("Probrel probability must be finite and within [0, 1]")
         return probability
     finally:
         if temp_path is not None:
@@ -173,7 +173,7 @@ def process_event(
     program: str | pathlib.Path,
     output: str | pathlib.Path,
     prior_probability: float = 0.5,
-    runner: Callable[[str | pathlib.Path, dict], float] = invoke_kestrel,
+    runner: Callable[[str | pathlib.Path, dict], float] = invoke_probrel,
 ) -> AcceptResult:
     result = accept_event(state, raw)
     if result.status != "accepted":
@@ -218,7 +218,7 @@ def process_with_retries(
     program: str | pathlib.Path,
     output: str | pathlib.Path,
     prior_probability: float = 0.5,
-    runner: Callable[[str | pathlib.Path, dict], float] = invoke_kestrel,
+    runner: Callable[[str | pathlib.Path, dict], float] = invoke_probrel,
     max_retries: int = MAX_RETRIES,
     sleep_fn: Callable[[float], None] = time.sleep,
 ) -> AcceptResult:
@@ -251,8 +251,8 @@ def safe_write_error(output: str | pathlib.Path, raw: object, reason: str, categ
 
 def route_to_dead_letter(channel, delivery_tag: int, body: bytes, properties, category: str, reason: str) -> None:
     headers = dict(getattr(properties, "headers", None) or {})
-    headers["x-kestrel-category"] = category
-    headers["x-kestrel-reason"] = reason[:500]
+    headers["x-probrel-category"] = category
+    headers["x-probrel-reason"] = reason[:500]
     properties.headers = headers
     confirmed = channel.basic_publish(
         exchange=ERROR_EXCHANGE,
@@ -272,7 +272,7 @@ def consume(
     queue: str,
     program: str,
     output: str,
-    kestrel_bin: str = "kestrel",
+    probrel_bin: str = "probrel",
     seed: int = 0,
     max_retries: int = MAX_RETRIES,
     stop_after: int | None = None,
@@ -315,7 +315,7 @@ def consume(
                 raw,
                 program,
                 output,
-                runner=lambda path, data: invoke_kestrel(path, data, kestrel_bin, seed),
+                runner=lambda path, data: invoke_probrel(path, data, probrel_bin, seed),
                 max_retries=max_retries,
             )
             if processed.status == "duplicate":
@@ -358,7 +358,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--queue", default=DEFAULT_QUEUE)
     parser.add_argument("--program", required=True)
     parser.add_argument("--output", required=True)
-    parser.add_argument("--kestrel-bin", default=os.environ.get("KESTREL_BIN", "kestrel"))
+    parser.add_argument("--probrel-bin", default=os.environ.get("PROBREL_BIN", "probrel"))
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--max-retries", type=int, default=MAX_RETRIES)
     parser.add_argument("--stop-after", type=int)
@@ -373,7 +373,7 @@ def main(argv: list[str] | None = None) -> int:
             args.queue,
             args.program,
             args.output,
-            args.kestrel_bin,
+            args.probrel_bin,
             args.seed,
             args.max_retries,
             args.stop_after,

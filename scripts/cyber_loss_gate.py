@@ -1,16 +1,34 @@
 #!/usr/bin/env python3
-"""Compare the Kestrel cyber-loss summary with the independent oracle."""
+"""Compare the Probrel cyber-loss summary with the independent oracle."""
 
 from __future__ import annotations
 
 import argparse
+import json
 import math
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 
-def values_from_kestrel(binary: Path, program: Path, input_file: Path, seed: int) -> tuple[float, float, float]:
+DEFAULT_COMPANY = {
+    "country": "US",
+    "industry": 9999,
+    "revenue": 25.0,
+    "employees": 180,
+    "personal_records": 12000,
+    "protection_score": 0.7,
+}
+
+
+def write_default_input(directory: Path) -> Path:
+    path = directory / "company.json"
+    path.write_text(json.dumps(DEFAULT_COMPANY) + "\n", encoding="utf-8")
+    return path
+
+
+def values_from_probrel(binary: Path, program: Path, input_file: Path, seed: int) -> tuple[float, float, float]:
     result = subprocess.run(
         [str(binary), "run", str(program), "--input", str(input_file), "--seed", str(seed)],
         check=False,
@@ -18,14 +36,14 @@ def values_from_kestrel(binary: Path, program: Path, input_file: Path, seed: int
         text=True,
     )
     if result.returncode != 0:
-        raise RuntimeError(f"Kestrel exited with {result.returncode}: {result.stderr.strip()}")
+        raise RuntimeError(f"Probrel exited with {result.returncode}: {result.stderr.strip()}")
     lines = result.stdout.splitlines()
     if len(lines) < 4:
-        raise RuntimeError(f"Kestrel output has {len(lines)} lines; expected at least 4")
+        raise RuntimeError(f"Probrel output has {len(lines)} lines; expected at least 4")
     try:
         return tuple(float(lines[index]) for index in (1, 2, 3))
     except ValueError as error:
-        raise RuntimeError(f"cannot parse Kestrel summary: {lines[:4]}") from error
+        raise RuntimeError(f"cannot parse Probrel summary: {lines[:4]}") from error
 
 
 def values_from_oracle(oracle: Path, seed: int) -> tuple[float, float, float, float]:
@@ -55,9 +73,9 @@ def relative_error(actual: float, expected: float) -> float:
 def main() -> int:
     root = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser()
-    parser.add_argument("--binary", type=Path, required=True, help="built kestrel executable")
-    parser.add_argument("--program", type=Path, default=root / "examples/cyber_loss.ksr")
-    parser.add_argument("--input", type=Path, default=Path("/tmp/kestrel-company.json"))
+    parser.add_argument("--binary", type=Path, required=True, help="built probrel executable")
+    parser.add_argument("--program", type=Path, default=root / "examples/cyber_loss.probrel")
+    parser.add_argument("--input", type=Path)
     parser.add_argument(
         "--seed",
         dest="seeds",
@@ -69,12 +87,18 @@ def main() -> int:
     parser.add_argument("--quantile-tolerance", type=float, default=0.15)
     args = parser.parse_args()
 
+    temporary = None
+    input_file = args.input
+    if input_file is None:
+        temporary = tempfile.TemporaryDirectory(prefix="probrel-cyber-loss-")
+        input_file = write_default_input(Path(temporary.name))
+
     seeds = args.seeds or [7, 19, 101]
     failed = False
     for seed in seeds:
         try:
-            kestrel_mean, kestrel_q50, kestrel_q99 = values_from_kestrel(
-                args.binary, args.program, args.input, seed
+            probrel_mean, probrel_q50, probrel_q99 = values_from_probrel(
+                args.binary, args.program, input_file, seed
             )
             analytic_mean, oracle_mean, oracle_q50, oracle_q99 = values_from_oracle(
                 root / "scripts/cyber_loss_oracle.py", seed
@@ -85,19 +109,21 @@ def main() -> int:
             continue
 
         checks = (
-            ("mean vs analytic", kestrel_mean, analytic_mean, args.mean_tolerance),
-            ("mean vs oracle sample", kestrel_mean, oracle_mean, args.mean_tolerance),
-            ("q50", kestrel_q50, oracle_q50, args.quantile_tolerance),
-            ("q99", kestrel_q99, oracle_q99, args.quantile_tolerance),
+            ("mean vs analytic", probrel_mean, analytic_mean, args.mean_tolerance),
+            ("mean vs oracle sample", probrel_mean, oracle_mean, args.mean_tolerance),
+            ("q50", probrel_q50, oracle_q50, args.quantile_tolerance),
+            ("q99", probrel_q99, oracle_q99, args.quantile_tolerance),
         )
         for label, actual, expected, tolerance in checks:
             error = relative_error(actual, expected)
             print(
-                f"seed={seed} {label}: kestrel={actual:.6f} "
+                f"seed={seed} {label}: probrel={actual:.6f} "
                 f"oracle={expected:.6f} relative_error={error:.3%}"
             )
             if not math.isfinite(actual) or error > tolerance:
                 failed = True
+    if temporary is not None:
+        temporary.cleanup()
     return 1 if failed else 0
 
 

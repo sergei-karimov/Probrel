@@ -1,5 +1,0 @@
-// Ошибка выполнения: деление на ноль (K0501).
-let total = 10
-let parts = 0
-print("делим")
-print(total / parts)

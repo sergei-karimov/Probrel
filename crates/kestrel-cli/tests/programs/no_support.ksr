@@ -1,8 +1,0 @@
-// Ошибка выполнения: `Enumerate` не умеет перебирать бесконечный носитель (K0507).
-model counts() -> Int {
-    sample(Poisson(4.0))
-}
-
-print("перебираем")
-let d = infer(Enumerate, counts())
-print(d.mean)

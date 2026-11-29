@@ -1,0 +1,21 @@
+[package]
+name = "probrel-infer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+probrel-core.workspace = true
+probrel-machine.workspace = true
+probrel-syntax.workspace = true
+rand_chacha.workspace = true
+rand_core.workspace = true
+# `exp`, `ln`, `pow` through `libm`, never the platform math library.
+libm.workspace = true
+siphasher.workspace = true
+
+[dev-dependencies]
+# The tests compile Probrel programs; the driver itself never looks at types.
+probrel-types.workspace = true
+insta.workspace = true

@@ -1,0 +1,4 @@
+// Ошибка выполнения: голова пустого списка (P0502).
+let xs: List<Int> = []
+print(len(xs))
+print(head(xs))

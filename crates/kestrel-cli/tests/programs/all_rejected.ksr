@@ -1,9 +1,0 @@
-// Ошибка выполнения: условие отсекает все траектории (K0512).
-model impossible() -> Int {
-    let k = sample(UniformInt(1, 6))
-    condition(k > 10)
-    k
-}
-
-let d = infer(Enumerate, impossible())
-print(d.mean)

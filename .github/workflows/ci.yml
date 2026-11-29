@@ -32,6 +32,14 @@ jobs:
       - name: Toolchain из rust-toolchain.toml
         run: rustup toolchain install --no-self-update && rustc --version
       - uses: Swatinem/rust-cache@v2
+      - name: Лицензии зависимостей
+        uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check licenses
+      - name: Публичная поверхность Probrel
+        run: |
+          python3 scripts/test_check_probrel_surface.py
+          python3 scripts/check_probrel_surface.py
       - name: Формат
         run: cargo fmt --all -- --check
       - name: Линтер
