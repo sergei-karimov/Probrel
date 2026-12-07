@@ -119,6 +119,7 @@ const EXAMPLES: &[&str] = &[
     "if_then_else.probrel",
     "invalid_effect.probrel",
     "nested.probrel",
+    "recursive_tree.probrel",
     "surveillance_hmm.probrel",
     "victim_or_perp.probrel",
 ];
@@ -128,6 +129,7 @@ const CANONICAL: &[&str] = &[
     "bounded_failure.probrel",
     "coin.probrel",
     "invalid_effect.probrel",
+    "recursive_tree.probrel",
     "surveillance_hmm.probrel",
     "victim_or_perp.probrel",
 ];
