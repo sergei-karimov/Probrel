@@ -218,6 +218,30 @@ class PositioningAuditTest(unittest.TestCase):
         self.assertEqual(forbidden_outside_non_goals("in a NUTSHELL, GPUs", "x.md"), [])
         self.assertEqual(len(forbidden_outside_non_goals("Stan (NUTS) here", "x.md")), 1)
 
+    def test_forbidden_phrase_split_across_lines_is_reported(self):
+        violations = forbidden_outside_non_goals("язык общего\nназначения\n", "x.md")
+        self.assertEqual(len(violations), 1, violations)
+        self.assertIn("x.md:1", violations[0])
+
+    def test_forbidden_phrase_without_hyphen_is_reported(self):
+        for text in ("a general purpose tool", "production ready", "AI safe"):
+            with self.subTest(text=text):
+                self.assertEqual(len(forbidden_outside_non_goals(text, "x.md")), 1)
+
+    def test_forbidden_russian_phrase_in_inflected_form_is_reported(self):
+        for text in ("язык готов к продакшну", "система готова к продакшну", "готовый к продакшну"):
+            with self.subTest(text=text):
+                self.assertEqual(len(forbidden_outside_non_goals(text, "x.md")), 1)
+
+    def test_forbidden_word_followed_by_hyphen_is_reported(self):
+        for text in ("NUTS-based sampler", "GPU-accelerated"):
+            with self.subTest(text=text):
+                self.assertEqual(len(forbidden_outside_non_goals(text, "x.md")), 1)
+
+    def test_forbidden_phrase_split_by_a_marker_is_not_joined(self):
+        text = f"общего\n{START}\n- x\n{END}\nназначения\n"
+        self.assertEqual(forbidden_outside_non_goals(text, "x.md"), [])
+
     def test_unbalanced_markers_are_reported(self):
         for text in (f"{START}\nopen\n", f"close\n{END}\n", f"{START}\n{START}\n{END}\n"):
             with self.subTest(text=text):
@@ -254,6 +278,31 @@ class PositioningAuditTest(unittest.TestCase):
     def test_sync_ignores_headings_and_versions_inside_code_blocks(self):
         english = f"# A\n{FENCE}\n# comment 1.2.3\n{FENCE}\n"
         self.assertEqual(readme_sync_violations(english, english), [])
+
+    def test_sync_reports_two_part_and_prefixed_version_difference(self):
+        for english, russian in (
+            ("# A\nRust 1.85\n", "# А\nRust 1.90\n"),
+            ("# A\nsee v0.3.0\n", "# А\nсм.\n"),
+        ):
+            with self.subTest(english=english):
+                violations = readme_sync_violations(english, russian)
+                self.assertTrue(any("version" in v for v in violations), violations)
+
+    def test_sync_reports_inline_command_difference(self):
+        for english, russian in (
+            ("# A\n| `probrel run FILE --json` | x |\n", "# А\n| `probrel run FILE` | x |\n"),
+            ("# A\nflags `--fuel` and `--max-depth`\n", "# А\nфлаги `--fuel`\n"),
+            ("# A\nRun `probrel fmt FILE`.\n", "# А\nЗапуск.\n"),
+            ("# A\nRun `cargo test`.\n", "# А\nЗапуск `cargo build`.\n"),
+        ):
+            with self.subTest(english=english):
+                violations = readme_sync_violations(english, russian)
+                self.assertTrue(any("command" in v for v in violations), violations)
+
+    def test_sync_ignores_inline_code_that_is_not_a_command(self):
+        english = "# A\nThe `Dist<T>` value and `Enumerate`.\n"
+        russian = "# А\nЗначение `Dist<T>`.\n"
+        self.assertEqual(readme_sync_violations(english, russian), [])
 
     # links
 

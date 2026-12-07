@@ -206,13 +206,23 @@ POSITIONING_FILES = (
 NON_GOALS_START = "<!-- non-goals:start -->"
 NON_GOALS_END = "<!-- non-goals:end -->"
 
-_FORBIDDEN_PATTERNS = tuple(
-    (term, re.compile(rf"(?<![\w-]){re.escape(term)}(?![\w-])", re.IGNORECASE))
-    for term in FORBIDDEN
-)
+def _forbidden_pattern(term: str) -> re.Pattern[str]:
+    # Words of a phrase may be joined by spaces, a line break or a hyphen; a Russian
+    # adjective may be inflected (`готов`, `готова`, `готовый`).
+    words = [re.escape(word) for word in re.split(r"[\s-]+", term)]
+    if words[0] == "готов":
+        words[0] = r"готов\w*"
+    return re.compile(
+        r"(?<![\w-])" + r"[\s-]+".join(words) + r"(?!\w)", re.IGNORECASE
+    )
+
+
+_FORBIDDEN_PATTERNS = tuple((term, _forbidden_pattern(term)) for term in FORBIDDEN)
 _FENCE = re.compile(r"^\s*(```|~~~)")
 _HEADING = re.compile(r"^(#{1,6})\s")
-_VERSION = re.compile(r"\b\d+\.\d+\.\d+\b")
+_VERSION = re.compile(r"(?<![\w.])v?\d+\.\d+(?:\.\d+)?(?![\w.])")
+_INLINE_CODE = re.compile(r"`([^`\n]+)`")
+_COMMAND_PREFIXES = ("probrel", "cargo", "--")
 _LINK = re.compile(r"\]\(([^)\s]+)\)")
 
 
@@ -260,28 +270,53 @@ def _non_goals_items(text: str) -> int:
 
 def forbidden_outside_non_goals(text: str, display: str) -> list[str]:
     violations: list[str] = []
+    # Runs of consecutive lines outside the non-goals sections, as (first line
+    # number, lines), so that a phrase wrapped across lines is still found.
+    segments: list[tuple[int, list[str]]] = []
+    current: list[str] = []
+    first = 1
     inside = False
+
+    def close_segment(next_line: int) -> None:
+        nonlocal current, first
+        if current:
+            segments.append((first, current))
+        current = []
+        first = next_line
+
     for number, line in enumerate(text.splitlines(), start=1):
         stripped = line.strip()
-        if stripped == NON_GOALS_START:
-            if inside:
-                violations.append(f"{display}:{number}: nested non-goals start marker")
-            inside = True
-            continue
-        if stripped == NON_GOALS_END:
-            if not inside:
-                violations.append(f"{display}:{number}: non-goals end marker without start")
-            inside = False
+        if stripped in (NON_GOALS_START, NON_GOALS_END):
+            close_segment(number + 1)
+            if stripped == NON_GOALS_START:
+                if inside:
+                    violations.append(f"{display}:{number}: nested non-goals start marker")
+                inside = True
+            else:
+                if not inside:
+                    violations.append(
+                        f"{display}:{number}: non-goals end marker without start"
+                    )
+                inside = False
             continue
         if inside:
+            first = number + 1
             continue
+        if not current:
+            first = number
+        current.append(line)
+    close_segment(0)
+    if inside:
+        violations.append(f"{display}: non-goals start marker is never closed")
+
+    for start, lines in segments:
+        joined = "\n".join(lines)
         for term, pattern in _FORBIDDEN_PATTERNS:
-            if pattern.search(line):
+            for match in pattern.finditer(joined):
+                number = start + joined.count("\n", 0, match.start())
                 violations.append(
                     f"{display}:{number}: `{term}` outside a non-goals section"
                 )
-    if inside:
-        violations.append(f"{display}: non-goals start marker is never closed")
     return violations
 
 
@@ -321,6 +356,21 @@ def readme_sync_violations(english: str, russian: str) -> list[str]:
         violations.append(
             "README.ru.md: version numbers differ from README.md: "
             f"{versions(russian)} vs {versions(english)}"
+        )
+    def commands(text: str) -> list[str]:
+        return sorted(
+            span
+            for line in _prose_lines(text)
+            for span in _INLINE_CODE.findall(line)
+            if span.startswith(_COMMAND_PREFIXES)
+        )
+
+    if commands(english) != commands(russian):
+        only_english = sorted(set(commands(english)) - set(commands(russian)))
+        only_russian = sorted(set(commands(russian)) - set(commands(english)))
+        violations.append(
+            "README.ru.md: inline commands differ from README.md: "
+            f"only in README.md {only_english}, only in README.ru.md {only_russian}"
         )
     if _non_goals_items(english) != _non_goals_items(russian):
         violations.append(
