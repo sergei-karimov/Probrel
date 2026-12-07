@@ -3,7 +3,8 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.2.1"
+description = "Typed probabilistic models with explicit inference."
 edition = "2024"
 rust-version = "1.85"
 license = "Apache-2.0"

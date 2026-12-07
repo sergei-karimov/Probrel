@@ -105,38 +105,142 @@ fn every_golden_program_checks_and_lowers() {
     }
 }
 
-/// Every Probrel example in `examples/` runs and prints an answer.
-#[test]
-fn every_example_runs() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
-    let mut examples: Vec<PathBuf> = std::fs::read_dir(dir)
+fn examples_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples")
+}
+
+/// Every example in `examples/`, by file name. The set is pinned so that a new,
+/// renamed or deleted example is a deliberate change (stage 2 spec § 8.1).
+const EXAMPLES: &[&str] = &[
+    "bounded_failure.probrel",
+    "coin.probrel",
+    "cyber_loss.probrel",
+    "feature_update.probrel",
+    "if_then_else.probrel",
+    "invalid_effect.probrel",
+    "nested.probrel",
+    "nested_agents.probrel",
+    "recursive_tree.probrel",
+    "surveillance_hmm.probrel",
+    "victim_or_perp.probrel",
+];
+
+/// The seven canonical examples of stage 2 spec § 8.1.
+const CANONICAL: &[&str] = &[
+    "bounded_failure.probrel",
+    "coin.probrel",
+    "invalid_effect.probrel",
+    "nested_agents.probrel",
+    "recursive_tree.probrel",
+    "surveillance_hmm.probrel",
+    "victim_or_perp.probrel",
+];
+
+fn example_names(extension: &str) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(examples_dir())
         .expect("read examples")
         .map(|e| e.expect("directory entry").path())
-        .filter(|p| p.extension().is_some_and(|e| e == "probrel"))
+        .filter(|p| p.extension().is_some_and(|e| e == extension))
+        .map(|p| {
+            p.file_name()
+                .expect("file name")
+                .to_string_lossy()
+                .to_string()
+        })
         .collect();
-    examples.sort();
-    assert_eq!(examples.len(), 9, "all nine Probrel examples are covered");
-    // Every example runs now: the last strategy landed with this plan.
-    for path in examples {
-        let name = path
-            .file_name()
-            .expect("file name")
-            .to_string_lossy()
-            .to_string();
+    names.sort();
+    names
+}
+
+#[test]
+fn examples_directory_holds_exactly_the_listed_examples() {
+    assert_eq!(example_names("probrel"), EXAMPLES);
+}
+
+/// An example without `NAME.expected-error` checks, lowers and runs, printing
+/// something. With it, the example must fail with that code: at `check` (exit 1)
+/// if it does not compile, otherwise at `run` (exit 2).
+#[test]
+fn every_example_runs_or_fails_as_declared() {
+    for name in EXAMPLES {
+        let path = examples_dir().join(name);
         let file = path.to_str().expect("utf-8 path");
-        let dumped = probrel(&["dump", file, "--stage", "core"]);
-        assert_eq!(
-            dumped.status.code(),
-            Some(0),
-            "{name}: {}",
-            String::from_utf8_lossy(&dumped.stderr)
-        );
+        let expected_error = std::fs::read_to_string(path.with_extension("expected-error"))
+            .ok()
+            .map(|code| {
+                let code = code.trim().to_owned();
+                assert!(!code.is_empty(), "{name}: empty expected-error file");
+                code
+            });
+        let checked = probrel(&["check", file]);
+        let check_err = String::from_utf8_lossy(&checked.stderr).to_string();
+        let Some(code) = expected_error else {
+            assert_eq!(checked.status.code(), Some(0), "{name}: {check_err}");
+            let dumped = probrel(&["dump", file, "--stage", "core"]);
+            assert_eq!(
+                dumped.status.code(),
+                Some(0),
+                "{name}: {}",
+                String::from_utf8_lossy(&dumped.stderr)
+            );
+            let run = probrel(&["run", file]);
+            let stderr = String::from_utf8(run.stderr).expect("diagnostics are UTF-8");
+            assert_eq!(run.status.code(), Some(0), "{name}: {stderr}");
+            assert!(!run.stdout.is_empty(), "{name} printed nothing");
+            continue;
+        };
+        if checked.status.code() == Some(1) {
+            assert!(
+                check_err.contains(&code),
+                "{name}: expected {code} in\n{check_err}"
+            );
+            continue;
+        }
+        assert_eq!(checked.status.code(), Some(0), "{name}: {check_err}");
         let run = probrel(&["run", file]);
-        let stderr = String::from_utf8(run.stderr).expect("diagnostics are UTF-8");
-        assert_eq!(run.status.code(), Some(0), "{name}: {stderr}");
+        let stderr = String::from_utf8_lossy(&run.stderr);
+        assert_eq!(run.status.code(), Some(2), "{name}: {stderr}");
         assert!(
-            !String::from_utf8_lossy(&run.stdout).is_empty(),
-            "{name} printed nothing"
+            stderr.contains(&code),
+            "{name}: expected {code} in\n{stderr}"
+        );
+    }
+}
+
+#[test]
+fn every_example_companion_file_belongs_to_an_example() {
+    for companion in example_names("expected-error") {
+        let program = examples_dir().join(&companion).with_extension("probrel");
+        assert!(program.is_file(), "{companion}: no matching example");
+    }
+}
+
+/// Stage 2 spec § 8.4: a canonical example opens by stating its question, why
+/// the strategy fits, the expected answer and its limits.
+#[test]
+fn every_canonical_example_states_question_strategy_answer_and_limits() {
+    const LABELS: [&str; 4] = [
+        "// Вопрос:",
+        "// Стратегия:",
+        "// Ответ:",
+        "// Ограничения:",
+    ];
+    for name in CANONICAL {
+        assert!(EXAMPLES.contains(name), "{name} is not a listed example");
+        let src = std::fs::read_to_string(examples_dir().join(name)).expect("read example");
+        let labelled: Vec<&str> = src
+            .lines()
+            .filter_map(|l| LABELS.iter().copied().find(|label| l.starts_with(label)))
+            .collect();
+        assert_eq!(
+            labelled, LABELS,
+            "{name}: header labels missing or out of order"
+        );
+        let first = src.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
+        assert!(
+            first.starts_with(LABELS[0]),
+            "{name}: must open with {}",
+            LABELS[0]
         );
     }
 }

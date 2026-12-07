@@ -295,13 +295,16 @@ fn dump_hir_prints_nothing_on_type_errors() {
     assert!(out.stdout.is_empty());
 }
 
+/// Every example that is not declared to fail (`NAME.expected-error`, see
+/// `programs.rs`) checks with no diagnostics at all, warnings included.
 #[test]
 fn every_example_type_checks_cleanly() {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples");
     let mut checked = 0;
     for entry in std::fs::read_dir(&dir).expect("examples directory") {
         let path = entry.unwrap().path();
-        if path.extension().is_some_and(|e| e == "probrel") {
+        let declared_failure = path.with_extension("expected-error").is_file();
+        if path.extension().is_some_and(|e| e == "probrel") && !declared_failure {
             let out = probrel(&["check", path.to_str().unwrap()]);
             let stderr = String::from_utf8_lossy(&out.stderr);
             assert_eq!(out.status.code(), Some(0), "{}: {stderr}", path.display());
@@ -309,10 +312,7 @@ fn every_example_type_checks_cleanly() {
             checked += 1;
         }
     }
-    assert_eq!(
-        checked, 9,
-        "the nine example programs including cyber-loss, feature stream and feature window"
-    );
+    assert!(checked > 0, "no examples were checked");
 }
 
 #[test]
@@ -609,4 +609,22 @@ fn run_keeps_the_last_n_states_of_mh() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert_eq!(String::from_utf8(out.stdout).unwrap(), "4\n");
+}
+
+/// Positioning spec § 2: `--help` carries the short description, and the
+/// version is the one this stage ships.
+#[test]
+fn help_shows_the_short_description_and_version() {
+    let help = probrel(&["--help"]);
+    assert!(
+        String::from_utf8_lossy(&help.stdout)
+            .contains("Typed probabilistic models with explicit inference."),
+        "{}",
+        String::from_utf8_lossy(&help.stdout)
+    );
+    let version = probrel(&["--version"]);
+    assert_eq!(
+        String::from_utf8_lossy(&version.stdout).trim(),
+        "probrel 0.2.1"
+    );
 }

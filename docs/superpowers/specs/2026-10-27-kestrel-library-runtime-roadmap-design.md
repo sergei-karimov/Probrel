@@ -1,7 +1,9 @@
 # Kestrel library and Runtime roadmap
 
 **Дата:** 2026-10-27  
-**Статус:** draft для review пользователя  
+**Статус:** draft для review пользователя; **заменена 2026-11-29** этапами
+Probrel 1–6 (спецификации `2026-11-22-probrel-*-design.md`) — судьба каждого
+этапа описана в `docs/superpowers/plans/2026-10-27-kestrel-library-runtime-roadmap.md`  
 **Область:** `List<T>`, math, JSON, CSV, regex, OS Runtime и базовая UI-визуализация
 
 ## 1. Цель

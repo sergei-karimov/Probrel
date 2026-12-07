@@ -288,7 +288,7 @@ dependencies = [
 
 [[package]]
 name = "probrel-cli"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "clap",
  "probrel-core",
@@ -301,7 +301,7 @@ dependencies = [
 
 [[package]]
 name = "probrel-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "insta",
  "probrel-syntax",
@@ -310,7 +310,7 @@ dependencies = [
 
 [[package]]
 name = "probrel-infer"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "insta",
  "libm",
@@ -325,7 +325,7 @@ dependencies = [
 
 [[package]]
 name = "probrel-machine"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "insta",
  "libm",
@@ -338,7 +338,7 @@ dependencies = [
 
 [[package]]
 name = "probrel-syntax"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "ariadne",
  "insta",
@@ -347,7 +347,7 @@ dependencies = [
 
 [[package]]
 name = "probrel-types"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "insta",
  "probrel-syntax",

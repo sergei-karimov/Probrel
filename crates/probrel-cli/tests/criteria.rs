@@ -7,6 +7,9 @@
 //! `crates/probrel-infer/tests/statistical.rs` and is named in the comment; what
 //! is checked here is that the example still produces the quantity that test
 //! judges.
+//!
+//! The canonical examples added by the positioning stage (positioning spec
+//! § 8.1–8.2) are checked here the same way, after the five criteria.
 
 // Reference values may use the std `f64` methods: the libm rule of stage 2 spec § 5
 // (clippy.toml) binds the code under test, and an independent oracle is a feature.
@@ -304,4 +307,43 @@ fn criterion_5_nested_inference_matches_its_analytic_answer() {
         );
         assert_spread_within(&format!("P({k})"), &values, sd[k]);
     }
+}
+
+/// Positioning spec § 8.2: a binary branching process with split probability `p`
+/// has `n` leaves with probability `C(n-1) · p^(n-1) · (1-p)^n` (Catalan number),
+/// so the posterior of `p` is known in closed form.
+#[test]
+fn recursive_tree_posterior_matches_the_catalan_formula() {
+    let prior = [0.1, 0.2, 0.3, 0.4];
+    let n = 3;
+    let catalan = 2.0; // C(n - 1) = C(2)
+    let likelihood: Vec<f64> = prior
+        .iter()
+        .map(|p: &f64| 0.25 * catalan * p.powi(n - 1) * (1.0 - p).powi(n))
+        .collect();
+    let total: f64 = likelihood.iter().sum();
+    let exact: Vec<f64> = likelihood.iter().map(|l| l / total).collect();
+    for seed in [7, 19, 101] {
+        let lines = run_seeded("recursive_tree.probrel", seed);
+        for (p, want) in prior.iter().zip(&exact) {
+            let got = row(&lines, &p.to_string());
+            assert!(
+                (got - want).abs() < 0.06,
+                "seed {seed}, p = {p}: {got} vs {want}"
+            );
+        }
+    }
+}
+
+/// Positioning spec § 8.1: a careful perpetrator picks an action by what an
+/// observer would infer from it. The observer gives `P(Victim | Call) = 0.7` and
+/// `P(Victim | Silent) = 0.3`; weighting each action by that posterior gives
+/// `P(Call) = 0.7` exactly.
+#[test]
+fn nested_agents_choice_matches_the_observer_posterior() {
+    let lines = run("nested_agents.probrel");
+    assert!((row(&lines, "Call") - 0.7).abs() < 1e-9, "{lines:#?}");
+    assert!((row(&lines, "Silent") - 0.3).abs() < 1e-9, "{lines:#?}");
+    let last = lines.last().expect("the example prints");
+    assert!((number(last) - 0.7).abs() < 1e-12, "{last}");
 }

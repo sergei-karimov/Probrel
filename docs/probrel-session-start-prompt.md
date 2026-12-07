@@ -1,160 +1,89 @@
 # Стартовый промпт для продолжения работы над Probrel
 
-Ты продолжаешь работу над языком программирования Probrel в репозитории
-`/Users/sergei/source/repos/Kestrel`.
+Ты продолжаешь работу над Probrel в репозитории
+`/Users/sergei/source/repos/Probrel`.
 
-## Цель проекта
+## Что такое Probrel
 
-Probrel — специализированный язык для воспроизводимых вероятностных моделей.
-Он должен принимать признаки от внешних сервисов, обновлять вероятностное
-состояние события и выдавать прогноз.
+**Probrel — типизированный детерминированный DSL вероятностного
+программирования для небольших аудируемых моделей с дискретной и динамической
+структурой.**
 
-Целевая система:
+Это не язык общего назначения и не замена Python. Кому он нужен, что обещает и
+каким тестом проверено каждое обещание — [`docs/why-probrel.md`](why-probrel.md);
+когда лучше выбрать другую систему — [`docs/comparison.md`](comparison.md).
 
-```text
-видео / аудио / статистика
-        ↓
-внешние ML-сервисы извлечения признаков
-        ↓ JSON через RabbitMQ
-Probrel probabilistic model
-        ↓
-вероятность события + объяснение
-        ↓
-DB / API / очередь
-```
-
-Распознавание объектов и обучение нейросетей остаются во внешних
-Python/Rust/ML-сервисах. Probrel получает типизированные признаки и выполняет
-вероятностный вывод.
-
-## Архитектура
+## Границы
 
 ```text
 Pure Probrel Core
-    типы, функции, вероятностный вывод
+    типы, эффекты fn/model, Core IR, CEK-машина, вероятностный вывод
 
-Probrel Standard Library
-    JSON, CSV, XML, коллекции, преобразования
+Host-граница (CLI, позже Rust API, JSON-протокол, Python binding)
+    чтение входов, Native JSON input, вывод результатов
 
-Probrel Runtime
-    IO, async, timers, retries, checkpoints
-
-Probrel DB API
-    общий интерфейс Connection/Transaction/Query/CRUD
-
-Host Connectors
-    RabbitMQ, Kafka, HTTP, LLM, video, audio, DB drivers
+Внешние интеграции — вне языка
+    RabbitMQ, базы данных, ML-сервисы извлечения признаков, UI
 ```
 
-Pure Core не должен зависеть от RabbitMQ, файлов, баз данных или сетевого IO.
-RabbitMQ и DB должны быть Runtime/host adapters.
+Pure Core не зависит от файлов, сети, баз данных и брокеров сообщений.
+RabbitMQ, DB, сетевые коннекторы, CSV, regex и UI не развиваются внутри языка:
+это не-цели позиционирования. Поток признаков через RabbitMQ остаётся
+integration demo ([`docs/demos/feature-stream.md`](demos/feature-stream.md)).
 
-## Что уже реализовано
+## Что уже реализовано (версия 0.2.1)
 
-- лексер, парсер и диагностика;
-- вывод типов и HIR;
+- лексер, парсер, диагностика со стабильными кодами `Pdddd`;
+- вывод типов, эффекты `fn`/`model`, полнота образцов, HIR;
 - Core IR и CEK-машина;
-- распределения и Forward/Enumerate/Importance;
-- MH, SMC и вложенный infer;
-- записи, именованные аргументы и обновление записей;
-- cyber-loss prototype для одной компании;
-- Native JSON input через маркер `// native-input: variable`;
-- Native поддерживает поля `String`, `Int`, `Float`, `Bool`;
-- независимый Python oracle;
-- oracle gate со сравнением среднего, q50 и q99;
-- gate проверяет seed `7`, `19`, `101`.
+- десять распределений, девять запросов к `Dist<T>`;
+- стратегии `Forward`, `Enumerate`, `Importance`, `MH`, `SMC` и вложенный `infer`;
+- записи, списки, `Option`, математика без `NaN` (`P0514`);
+- лимиты `--fuel`, `--max-paths`, глубина вложенного `infer` 16;
+- Native JSON input на host-границе;
+- семь канонических примеров с оракулами и проверкой в тестах;
+- аудит публичной поверхности: прежнее имя, каноническая формулировка,
+  запрещённые обещания вне non-goals, синхронность README и README.ru, ссылки.
 
-## Важные последние коммиты
+## Важные коммиты
 
-- `6cbf667` — Native input для произвольных записей;
-- `1982e3c` — документация прототипа и планы;
-- `554f735` — исправление команды запуска в документации;
-- `4e860c9` — независимый cyber-loss oracle gate;
-- `0e6205d` — проверка gate на нескольких seed;
-- `dccce9b` — спецификация RabbitMQ feature stream;
-- `d4031eb` — план реализации RabbitMQ feature stream.
+- `88b2af4` — stage 1: переименование в Probrel, `.probrel`, коды `P`, Apache-2.0
+  (тег `v0.2.0`);
+- ветка `probrel-stage-2-spec-review` — stage 2: позиционирование, английский
+  README и `README.ru.md`, новые примеры, контракт позиционирования, 0.2.1.
 
-## Одобренная спецификация
+## Порядок работ
 
-Прочитай:
+Действующая последовательность — этапы Probrel 1–6 из спецификаций
+`docs/superpowers/specs/2026-11-22-probrel-*-design.md`:
 
-```text
-docs/superpowers/specs/2026-10-17-kestrel-feature-stream-design.md
-```
+1. переименование и лицензия — выполнен;
+2. позиционирование — выполнен;
+3. Rust API, JSON-протокол CLI и Python binding — **следующий**;
+4. модули, минимальный LSP, машинные диагностики;
+5. воспроизводимый benchmark против Gen, Turing, WebPPL и NumPyro;
+6. оценка AI-агентов через `check`/`run`.
 
-Спецификация описывает первый vertical slice:
-
-```text
-JSONL fixture
-    → Python feature-mock
-    → RabbitMQ
-    → consumer adapter
-    → typed features
-    → Probrel probability update
-    → JSONL result
-```
-
-Обязательные свойства: at-least-once delivery, идемпотентность по `event_id`,
-`job_id`, `entity_id`, `sequence`, `event_time`, версия схемы, проверка
-вероятностей `[0, 1]`, reject неизвестной версии, bounded retry,
-dead-letter/error log и воспроизводимый результат.
-
-## Одобренный план
-
-Прочитай:
-
-```text
-docs/superpowers/plans/2026-10-18-kestrel-feature-stream.md
-```
-
-План состоит из четырёх задач:
-
-1. контракт сообщений и JSONL fixture;
-2. Python mock publisher;
-3. consumer с дедупликацией, порядком и retry;
-4. Probrel-модель и end-to-end orchestration.
-
-Пользователь выбрал Native execution: реализуй план последовательно, с
-тестами после каждой задачи и финальным review.
+Спецификации stage 3–6 — draft: перед планом каждую нужно отдать пользователю
+на review.
 
 ## Рабочий процесс
 
-Перед изменением кода:
-
-1. прочитай спецификацию и план;
-2. проверь `git status`;
-3. следуй TDD: сначала падающий тест, затем минимальная реализация;
-4. не коммить пользовательские незавершённые документы без явного решения;
-5. после изменений запускай целевые тесты, затем полный workspace QA;
-6. перед утверждением результата используй `git diff --check`, tests и clippy.
-
-Для Python RabbitMQ слоя не добавляй зависимости в Pure Probrel Core.
-Используй отдельный requirements-файл и Docker Compose для локального брокера.
-
-## Ближайшее действие
-
-Начни с Task 1 плана:
-
-```text
-scripts/feature_stream_schema.py
-examples/feature_stream.jsonl
-scripts/feature_stream_test.py
-```
-
-Сначала добавь падающие offline-тесты для valid event, missing field, unknown
-schema version, invalid probability, duplicate event ID и deterministic JSON
-encoding. Затем реализуй контракт и закоммить Task 1 отдельным коммитом.
+1. Прочитай спецификацию этапа и план (`docs/superpowers/plans/`).
+2. Проверь `git status`.
+3. TDD: сначала падающий тест, затем минимальная реализация.
+4. Перед утверждением результата — полный набор проверок ниже.
 
 ## Полезные команды
 
 ```bash
-cd /Users/sergei/source/repos/Kestrel
+cd /Users/sergei/source/repos/Probrel
 git status --short
-cargo test --workspace -q
+cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo run -q -p probrel-cli -- run examples/cyber_loss.probrel --seed 7
-python3 scripts/cyber_loss_gate.py --binary target/debug/probrel --input /tmp/company.json
+cargo test --workspace
+cargo test --release --workspace -- --ignored
+python3 scripts/test_check_probrel_surface.py
+python3 scripts/check_probrel_surface.py
+cargo run -q -p probrel-cli -- run examples/victim_or_perp.probrel
 ```
-
-Не начинай с настоящего видео, LLM, Kafka или PostgreSQL. Сначала нужен
-воспроизводимый mock-поток признаков через RabbitMQ.

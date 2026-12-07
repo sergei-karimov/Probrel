@@ -176,6 +176,287 @@ def audit(root: pathlib.Path, tracked_paths: Iterable[pathlib.Path]) -> list[str
     return violations
 
 
+# Positioning contract (positioning spec §§ 2, 7, 11).
+
+CANONICAL_EN = (
+    "Probrel is a typed, deterministic probabilistic programming DSL for small, "
+    "auditable models with discrete and dynamic structure."
+)
+CANONICAL_RU = (
+    "Probrel — типизированный детерминированный DSL вероятностного "
+    "программирования для небольших аудируемых моделей с дискретной и "
+    "динамической структурой."
+)
+SHORT_DESCRIPTION = "Typed probabilistic models with explicit inference."
+FORBIDDEN = (
+    "general-purpose",
+    "production-ready",
+    "GPU",
+    "NUTS",
+    "AI-safe",
+    "общего назначения",
+    "готов к продакшну",
+)
+POSITIONING_FILES = (
+    "README.md",
+    "README.ru.md",
+    "docs/why-probrel.md",
+    "docs/comparison.md",
+)
+NON_GOALS_START = "<!-- non-goals:start -->"
+NON_GOALS_END = "<!-- non-goals:end -->"
+
+def _forbidden_pattern(term: str) -> re.Pattern[str]:
+    # Words of a phrase may be joined by spaces, a line break or a hyphen; a Russian
+    # adjective may be inflected (`готов`, `готова`, `готовый`).
+    words = [re.escape(word) for word in re.split(r"[\s-]+", term)]
+    if words[0] == "готов":
+        words[0] = r"готов\w*"
+    return re.compile(
+        r"(?<![\w-])" + r"[\s-]+".join(words) + r"(?!\w)", re.IGNORECASE
+    )
+
+
+_FORBIDDEN_PATTERNS = tuple((term, _forbidden_pattern(term)) for term in FORBIDDEN)
+_FENCE = re.compile(r"^\s*(```|~~~)")
+_HEADING = re.compile(r"^(#{1,6})\s")
+_VERSION = re.compile(r"(?<![\w.])v?\d+\.\d+(?:\.\d+)?(?![\w.])")
+_INLINE_CODE = re.compile(r"`([^`\n]+)`")
+_COMMAND_PREFIXES = ("probrel", "cargo", "--")
+_LINK = re.compile(r"\]\(([^)\s]+)\)")
+
+
+def _prose_lines(text: str) -> list[str]:
+    """Lines outside fenced code blocks."""
+    lines: list[str] = []
+    fenced = False
+    for line in text.splitlines():
+        if _FENCE.match(line):
+            fenced = not fenced
+            continue
+        if not fenced:
+            lines.append(line)
+    return lines
+
+
+def _code_blocks(text: str) -> list[str]:
+    blocks: list[str] = []
+    current: list[str] | None = None
+    for line in text.splitlines():
+        if _FENCE.match(line):
+            if current is None:
+                current = [line.strip()]
+            else:
+                blocks.append("\n".join(current))
+                current = None
+        elif current is not None:
+            current.append(line)
+    return blocks
+
+
+def _non_goals_items(text: str) -> int:
+    count = 0
+    inside = False
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped == NON_GOALS_START:
+            inside = True
+        elif stripped == NON_GOALS_END:
+            inside = False
+        elif inside and re.match(r"^[-*]\s", stripped):
+            count += 1
+    return count
+
+
+def forbidden_outside_non_goals(text: str, display: str) -> list[str]:
+    violations: list[str] = []
+    # Runs of consecutive lines outside the non-goals sections, as (first line
+    # number, lines), so that a phrase wrapped across lines is still found.
+    segments: list[tuple[int, list[str]]] = []
+    current: list[str] = []
+    first = 1
+    inside = False
+
+    def close_segment(next_line: int) -> None:
+        nonlocal current, first
+        if current:
+            segments.append((first, current))
+        current = []
+        first = next_line
+
+    for number, line in enumerate(text.splitlines(), start=1):
+        stripped = line.strip()
+        if stripped in (NON_GOALS_START, NON_GOALS_END):
+            close_segment(number + 1)
+            if stripped == NON_GOALS_START:
+                if inside:
+                    violations.append(f"{display}:{number}: nested non-goals start marker")
+                inside = True
+            else:
+                if not inside:
+                    violations.append(
+                        f"{display}:{number}: non-goals end marker without start"
+                    )
+                inside = False
+            continue
+        if inside:
+            first = number + 1
+            continue
+        if not current:
+            first = number
+        current.append(line)
+    close_segment(0)
+    if inside:
+        violations.append(f"{display}: non-goals start marker is never closed")
+
+    for start, lines in segments:
+        joined = "\n".join(lines)
+        for term, pattern in _FORBIDDEN_PATTERNS:
+            for match in pattern.finditer(joined):
+                number = start + joined.count("\n", 0, match.start())
+                violations.append(
+                    f"{display}:{number}: `{term}` outside a non-goals section"
+                )
+    return violations
+
+
+def readme_sync_violations(english: str, russian: str) -> list[str]:
+    violations: list[str] = []
+
+    def headings(text: str) -> list[int]:
+        return [
+            len(match.group(1))
+            for line in _prose_lines(text)
+            if (match := _HEADING.match(line))
+        ]
+
+    def versions(text: str) -> list[str]:
+        return sorted(_VERSION.findall("\n".join(_prose_lines(text))))
+
+    if headings(english) != headings(russian):
+        violations.append(
+            "README.ru.md: heading levels differ from README.md: "
+            f"{headings(russian)} vs {headings(english)}"
+        )
+    english_blocks, russian_blocks = _code_blocks(english), _code_blocks(russian)
+    if english_blocks != russian_blocks:
+        index = next(
+            (
+                i
+                for i, (a, b) in enumerate(zip(english_blocks, russian_blocks))
+                if a != b
+            ),
+            min(len(english_blocks), len(russian_blocks)),
+        )
+        violations.append(
+            f"README.ru.md: code block {index + 1} differs from README.md "
+            f"({len(russian_blocks)} vs {len(english_blocks)} blocks)"
+        )
+    if versions(english) != versions(russian):
+        violations.append(
+            "README.ru.md: version numbers differ from README.md: "
+            f"{versions(russian)} vs {versions(english)}"
+        )
+    def commands(text: str) -> list[str]:
+        return sorted(
+            span
+            for line in _prose_lines(text)
+            for span in _INLINE_CODE.findall(line)
+            if span.startswith(_COMMAND_PREFIXES)
+        )
+
+    if commands(english) != commands(russian):
+        only_english = sorted(set(commands(english)) - set(commands(russian)))
+        only_russian = sorted(set(commands(russian)) - set(commands(english)))
+        violations.append(
+            "README.ru.md: inline commands differ from README.md: "
+            f"only in README.md {only_english}, only in README.ru.md {only_russian}"
+        )
+    if _non_goals_items(english) != _non_goals_items(russian):
+        violations.append(
+            "README.ru.md: non-goals item count differs from README.md: "
+            f"{_non_goals_items(russian)} vs {_non_goals_items(english)}"
+        )
+    return violations
+
+
+def broken_relative_links(
+    root: pathlib.Path, paths: Iterable[pathlib.Path]
+) -> list[str]:
+    violations: list[str] = []
+    for path in paths:
+        relative = pathlib.Path(path)
+        display = relative.as_posix()
+        if relative.suffix != ".md" or display.startswith("docs/superpowers/"):
+            continue
+        try:
+            text = (root / relative).read_text(encoding="utf-8")
+        except OSError:
+            continue
+        for line in _prose_lines(text):
+            for target in _LINK.findall(line):
+                if target.startswith(("#", "http://", "https://", "mailto:")):
+                    continue
+                file_part = target.split("#", 1)[0]
+                if not (root / relative.parent / file_part).exists():
+                    violations.append(f"{display}: broken link `{target}`")
+    return violations
+
+
+def _normalized(text: str) -> str:
+    return " ".join(text.split())
+
+
+def _workspace_description(cargo_toml: str) -> str | None:
+    section = re.search(r"^\[workspace\.package\]\s*$(.*?)(?=^\[|\Z)", cargo_toml, re.M | re.S)
+    if section is None:
+        return None
+    match = re.search(r'^description\s*=\s*"([^"]*)"', section.group(1), re.M)
+    return match.group(1) if match else None
+
+
+def audit_positioning(
+    root: pathlib.Path, paths: Iterable[pathlib.Path]
+) -> list[str]:
+    root = root.resolve()
+    violations: list[str] = []
+    texts: dict[str, str] = {}
+    for name in POSITIONING_FILES:
+        try:
+            texts[name] = (root / name).read_text(encoding="utf-8")
+        except OSError:
+            violations.append(f"{name}: positioning page is missing")
+            continue
+        violations.extend(forbidden_outside_non_goals(texts[name], name))
+
+    for name, sentence in (("README.md", CANONICAL_EN), ("README.ru.md", CANONICAL_RU)):
+        if name in texts and _normalized(sentence) not in _normalized(texts[name]):
+            violations.append(f"{name}: canonical sentence is missing")
+    if "README.md" in texts and "README.ru.md" in texts:
+        violations.extend(readme_sync_violations(texts["README.md"], texts["README.ru.md"]))
+
+    try:
+        cargo = (root / "Cargo.toml").read_text(encoding="utf-8")
+    except OSError:
+        cargo = ""
+    if _workspace_description(cargo) != SHORT_DESCRIPTION:
+        violations.append(
+            f"Cargo.toml: [workspace.package] description must be `{SHORT_DESCRIPTION}`"
+        )
+    try:
+        main_rs = (root / "crates/probrel-cli/src/main.rs").read_text(encoding="utf-8")
+    except OSError:
+        main_rs = ""
+    about = re.search(r'about\s*=\s*"([^"]*)"', main_rs)
+    if about is None or about.group(1) != SHORT_DESCRIPTION:
+        violations.append(
+            f"crates/probrel-cli/src/main.rs: CLI about must be `{SHORT_DESCRIPTION}`"
+        )
+
+    violations.extend(broken_relative_links(root, paths))
+    return violations
+
+
 def _tracked_paths(root: pathlib.Path) -> list[pathlib.Path]:
     completed = subprocess.run(
         ["git", "ls-files", "-z"],
@@ -190,9 +471,10 @@ def _tracked_paths(root: pathlib.Path) -> list[pathlib.Path]:
     ]
 
 
-def main() -> int:
-    root = pathlib.Path(__file__).resolve().parents[1]
-    violations = audit(root, _tracked_paths(root))
+def main(root: pathlib.Path | None = None) -> int:
+    root = root or pathlib.Path(__file__).resolve().parents[1]
+    tracked = _tracked_paths(root)
+    violations = audit(root, tracked) + audit_positioning(root, tracked)
     if violations:
         for violation in violations:
             print(violation, file=sys.stderr)

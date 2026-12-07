@@ -31,7 +31,7 @@ const MAX_DEPTH: u32 = 16;
 #[command(
     name = "probrel",
     version,
-    about = "Probrel — вероятностный язык программирования"
+    about = "Typed probabilistic models with explicit inference."
 )]
 struct Cli {
     #[command(subcommand)]
