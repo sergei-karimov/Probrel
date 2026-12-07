@@ -6,7 +6,20 @@ import pathlib
 import tempfile
 import unittest
 
-from check_probrel_surface import audit
+from check_probrel_surface import (
+    CANONICAL_EN,
+    CANONICAL_RU,
+    SHORT_DESCRIPTION,
+    audit,
+    audit_positioning,
+    broken_relative_links,
+    forbidden_outside_non_goals,
+    readme_sync_violations,
+)
+
+START = "<!-- non-goals:start -->"
+END = "<!-- non-goals:end -->"
+FENCE = "`" * 3
 
 
 class SurfaceAuditTest(unittest.TestCase):
@@ -158,6 +171,158 @@ class SurfaceAuditTest(unittest.TestCase):
             source.write('eprintln!("' + message + '");\n')
         violations = self.violations([main_path, test_path])
         self.assertIn("approved migration text count", violations)
+
+
+class PositioningAuditTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = pathlib.Path(self.temporary.name)
+
+    def tearDown(self) -> None:
+        self.temporary.cleanup()
+
+    def write(self, relative: str, text: str = "") -> pathlib.Path:
+        path = self.root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        return pathlib.Path(relative)
+
+    # forbidden words
+
+    def test_forbidden_word_outside_markers_is_reported(self):
+        violations = forbidden_outside_non_goals("Probrel uses the GPU.\n", "README.md")
+        self.assertEqual(len(violations), 1)
+        self.assertIn("README.md", violations[0])
+        self.assertIn("GPU", violations[0])
+
+    def test_forbidden_word_is_case_insensitive(self):
+        for text in ("a gpu here", "it is Production-Ready", "язык ОБЩЕГО НАЗНАЧЕНИЯ"):
+            with self.subTest(text=text):
+                self.assertEqual(len(forbidden_outside_non_goals(text, "x.md")), 1)
+
+    def test_forbidden_word_inside_markers_is_allowed(self):
+        text = f"intro\n{START}\n- no GPU, no NUTS\n{END}\nouter\n"
+        self.assertEqual(forbidden_outside_non_goals(text, "x.md"), [])
+
+    def test_forbidden_word_in_code_block_or_table_outside_markers_is_reported(self):
+        table = "| Stan | mature NUTS |\n"
+        code = f"{FENCE}text\nrun on GPU\n{FENCE}\n"
+        self.assertEqual(len(forbidden_outside_non_goals(table, "x.md")), 1)
+        self.assertEqual(len(forbidden_outside_non_goals(code, "x.md")), 1)
+
+    def test_forbidden_word_requires_word_boundaries(self):
+        self.assertEqual(forbidden_outside_non_goals("in a NUTSHELL, GPUs", "x.md"), [])
+        self.assertEqual(len(forbidden_outside_non_goals("Stan (NUTS) here", "x.md")), 1)
+
+    def test_unbalanced_markers_are_reported(self):
+        for text in (f"{START}\nopen\n", f"close\n{END}\n", f"{START}\n{START}\n{END}\n"):
+            with self.subTest(text=text):
+                violations = forbidden_outside_non_goals(text, "x.md")
+                self.assertTrue(any("marker" in v for v in violations), violations)
+
+    # README sync
+
+    def test_sync_reports_heading_level_mismatch(self):
+        english = "# A\n## B\n## C\n"
+        russian = "# А\n## Б\n### В\n"
+        self.assertTrue(any("heading" in v for v in readme_sync_violations(english, russian)))
+
+    def test_sync_reports_code_block_difference(self):
+        english = f"# A\n{FENCE}bash\ncargo build\n{FENCE}\n"
+        russian = f"# А\n{FENCE}bash\ncargo built\n{FENCE}\n"
+        self.assertTrue(any("code block" in v for v in readme_sync_violations(english, russian)))
+
+    def test_sync_reports_version_difference(self):
+        violations = readme_sync_violations("# A\nversion 0.2.1\n", "# А\nверсия 0.2.0\n")
+        self.assertTrue(any("version" in v for v in violations), violations)
+
+    def test_sync_reports_non_goals_item_count_difference(self):
+        english = f"# A\n{START}\n- one\n- two\n- three\n{END}\n"
+        russian = f"# А\n{START}\n- один\n- два\n{END}\n"
+        violations = readme_sync_violations(english, russian)
+        self.assertTrue(any("non-goals" in v for v in violations), violations)
+
+    def test_sync_accepts_translated_prose(self):
+        english = f"# Probrel\nA model.\n## Run\n{FENCE}bash\ncargo build\n{FENCE}\nVersion 0.2.1.\n"
+        russian = f"# Probrel\nМодель.\n## Запуск\n{FENCE}bash\ncargo build\n{FENCE}\nВерсия 0.2.1.\n"
+        self.assertEqual(readme_sync_violations(english, russian), [])
+
+    def test_sync_ignores_headings_and_versions_inside_code_blocks(self):
+        english = f"# A\n{FENCE}\n# comment 1.2.3\n{FENCE}\n"
+        self.assertEqual(readme_sync_violations(english, english), [])
+
+    # links
+
+    def test_broken_link_is_reported(self):
+        self.write("docs/existing_dir/x.md", "")
+        page = self.write("README.md", "[a](docs/missing.md) [b](docs/existing_dir)\n")
+        violations = broken_relative_links(self.root, [page])
+        self.assertEqual(len(violations), 1)
+        self.assertIn("docs/missing.md", violations[0])
+
+    def test_link_anchor_and_external_links_are_ignored_but_file_part_is_checked(self):
+        self.write("docs/ok.md", "")
+        page = self.write(
+            "docs/page.md",
+            "[a](#top) [b](https://example.org/x.md) [c](mailto:x@example.org) "
+            "[d](ok.md#a) [e](gone.md#b)\n",
+        )
+        violations = broken_relative_links(self.root, [page])
+        self.assertEqual(len(violations), 1)
+        self.assertIn("gone.md", violations[0])
+
+    def test_links_inside_historical_docs_are_not_checked(self):
+        page = self.write("docs/superpowers/plans/old.md", "[a](missing.md)\n")
+        self.assertEqual(broken_relative_links(self.root, [page]), [])
+
+    def test_links_inside_code_blocks_are_not_checked(self):
+        page = self.write("README.md", f"{FENCE}\n[a](missing.md)\n{FENCE}\n")
+        self.assertEqual(broken_relative_links(self.root, [page]), [])
+
+    # canonical surfaces
+
+    def write_repository(self, canonical: bool) -> list[pathlib.Path]:
+        english = CANONICAL_EN if canonical else "Probrel is a language."
+        russian = CANONICAL_RU if canonical else "Probrel — язык."
+        short = SHORT_DESCRIPTION if canonical else "Probrel"
+        return [
+            self.write("README.md", f"# Probrel\n\n{english}\n"),
+            self.write("README.ru.md", f"# Probrel\n\n{russian}\n"),
+            self.write("docs/why-probrel.md", "# Why\n"),
+            self.write("docs/comparison.md", "# Comparison\n"),
+            self.write(
+                "Cargo.toml",
+                '[workspace]\nmembers = []\n\n[workspace.package]\n'
+                f'version = "0.2.1"\ndescription = "{short}"\n\n[workspace.dependencies]\n',
+            ),
+            self.write(
+                "crates/probrel-cli/src/main.rs",
+                f'#[command(name = "probrel", version, about = "{short}")]\n',
+            ),
+        ]
+
+    def test_canonical_sentences_and_short_description_are_required(self):
+        paths = self.write_repository(canonical=False)
+        violations = audit_positioning(self.root, paths)
+        self.assertEqual(len(violations), 4, violations)
+        for name in ("README.md", "README.ru.md", "Cargo.toml", "main.rs"):
+            self.assertTrue(any(name in v for v in violations), (name, violations))
+
+    def test_canonical_repository_passes(self):
+        paths = self.write_repository(canonical=True)
+        self.assertEqual(audit_positioning(self.root, paths), [])
+
+    def test_canonical_sentence_may_wrap_across_lines(self):
+        paths = self.write_repository(canonical=True)
+        wrapped = CANONICAL_EN.replace(" for small,", "\nfor small,")
+        self.write("README.md", f"# Probrel\n\n{wrapped}\n")
+        self.assertEqual(audit_positioning(self.root, paths), [])
+
+    def test_missing_positioning_page_is_reported(self):
+        paths = self.write_repository(canonical=True)
+        (self.root / "docs/comparison.md").unlink()
+        violations = audit_positioning(self.root, paths)
+        self.assertTrue(any("docs/comparison.md" in v for v in violations), violations)
 
 
 if __name__ == "__main__":
