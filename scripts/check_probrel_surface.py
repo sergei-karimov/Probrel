@@ -421,9 +421,10 @@ def _tracked_paths(root: pathlib.Path) -> list[pathlib.Path]:
     ]
 
 
-def main() -> int:
-    root = pathlib.Path(__file__).resolve().parents[1]
-    violations = audit(root, _tracked_paths(root))
+def main(root: pathlib.Path | None = None) -> int:
+    root = root or pathlib.Path(__file__).resolve().parents[1]
+    tracked = _tracked_paths(root)
+    violations = audit(root, tracked) + audit_positioning(root, tracked)
     if violations:
         for violation in violations:
             print(violation, file=sys.stderr)

@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import pathlib
+import subprocess
 import tempfile
 import unittest
 
@@ -14,6 +17,7 @@ from check_probrel_surface import (
     audit_positioning,
     broken_relative_links,
     forbidden_outside_non_goals,
+    main,
     readme_sync_violations,
 )
 
@@ -324,6 +328,16 @@ class PositioningAuditTest(unittest.TestCase):
         violations = audit_positioning(self.root, paths)
         self.assertTrue(any("docs/comparison.md" in v for v in violations), violations)
 
+
+    def test_main_runs_the_positioning_audit(self):
+        self.write_repository(canonical=False)
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        subprocess.run(["git", "add", "-A"], cwd=self.root, check=True)
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr), contextlib.redirect_stdout(io.StringIO()):
+            status = main(self.root)
+        self.assertEqual(status, 1)
+        self.assertIn("canonical sentence is missing", stderr.getvalue())
 
 if __name__ == "__main__":
     unittest.main()

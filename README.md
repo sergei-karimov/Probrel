@@ -1,8 +1,13 @@
 # Probrel
 
-Вероятностный язык программирования: обычный функциональный код, в котором часть
-значений берётся из распределений, а часть фактов объявляется наблюдёнными — из
-такой программы система вывода добывает апостериорное распределение.
+**Probrel is a typed, deterministic probabilistic programming DSL for small, auditable models with discrete and dynamic structure.**
+
+English · [Русский](README.ru.md)
+
+A model is an ordinary program: some values are drawn from distributions, some
+facts are declared observed, and the inference strategy is written in the
+program itself. Is a person who made 6, 7 and 9 calls a day a victim or a
+perpetrator?
 
 ```probrel
 enum Role { Victim, Perpetrator }
@@ -21,350 +26,97 @@ model who(calls: List<Int>) -> Role {
 
 let post = infer(Enumerate, who([6, 7, 9]))
 print(post.prob(Victim))
+print(post.log_evidence)
 ```
 
-Имя Probrel читается как *probabilistic language*. Задачи и примеры вдохновлены
-Машиной из сериала «Person of Interest» — отсюда наблюдение, оценка угрозы и
-«жертва или преступник» в примерах.
+`Enumerate` goes through the hidden role exactly and prints `P(Victim)` and
+`log Z`:
 
-## Состояние
-
-**Probrel 0.2.0 готов.** Это единый переход на новое имя, расширение `.probrel`,
-диагностические коды `Pdddd` и лицензию Apache-2.0. Инструкции для обновления —
-в [руководстве по миграции](docs/migration/0.2-rename.md).
-
-| Этап | Что даёт | Статус |
-|---|---|---|
-| 1 | синтаксис, разбор, диагностика | в `main` |
-| 2 | типы (Хиндли–Милнер), эффекты `fn`/`model`, полнота образцов | в `main` |
-| 3 | Core IR, CEK-машина, `probrel run` | в `main` |
-| 4 | распределения, запросы к ним, `Forward`, `Enumerate`, `Importance`, вложенный вывод | в `main` |
-| 5 | `MH`, `SMC`, статистические тесты | в `main` |
-
-Работают десять встроенных распределений, девять запросов к результату вывода
-(`prob`, `log_prob`, `mean`, `variance`, `quantile`, `table`, `samples`,
-`log_evidence`, `ess`), печать распределения по § 7 и **все пять стратегий**:
-`Forward(n)`, `Enumerate` (точный перебор), `Importance(n)`, `MH(n, burn)`
-(single-site Metropolis–Hastings по трассам) и `SMC(n)` (фильтр частиц с
-систематическим ресэмплированием). Работает и **вложенный `infer`**: модель
-вправе строить и запрашивать распределение внутри себя. Повторный запуск с тем же
-`--seed` даёт тот же ответ.
-
-У результата `MH` запрос `.ess` возвращает эффективный размер выборки **цепи**,
-оценённый по автокорреляции, а не число её точек: цепь из 20 000 состояний обычно
-стоит нескольких тысяч независимых, и запрос говорит об этом прямо.
-
-## Проверки
-
-```bash
-cargo test                        # обычный набор: контракты, ошибки, примеры — секунды
-cargo test --release -- --ignored # статистическая валидация § 10 — тоже секунды
+```text
+0.0013883588819953777
+-6.8502839932154
 ```
 
-Второй набор — не украшение, а условие слияния: KS-тест `MH` против точного
-`Beta(8, 4)`, несмещённость `Ẑ` у `SMC` на пятидесяти seed-ах с числом частиц,
-подобранным на отдельном пилотном наборе, скрытая марковская цепь против
-независимо написанного forward-алгоритма и сопряжённые модели для всех трёх
-сэмплирующих стратегий. Все они детерминированы: seed-ы зафиксированы, поэтому
-падение означает дефект, а не невезение.
+## Install and run
 
-## Быстрый старт
-
-Нужен Rust 1.85 или новее (edition 2024).
+You need Rust 1.85 or newer; the toolchain version is pinned in
+`rust-toolchain.toml`.
 
 ```bash
 cargo build
-cargo test --workspace
-
-cargo run -p probrel-cli -- run crates/probrel-cli/tests/programs/recursion.probrel
-cargo run -p probrel-cli -- check examples/coin.probrel
+cargo run -p probrel-cli -- check examples/victim_or_perp.probrel
+cargo run -p probrel-cli -- run examples/victim_or_perp.probrel
+cargo run -p probrel-cli -- run examples/coin.probrel --seed 7
 cargo run -p probrel-cli -- dump examples/coin.probrel --stage core
 ```
 
-Команды:
-
-| Команда | Что делает |
+| command | what it does |
 |---|---|
-| `probrel check FILE.probrel` | разбор, типы и эффекты; молчит, если всё в порядке |
-| `probrel run FILE.probrel [--fuel N]` | выполняет программу; вывод в stdout, диагностика в stderr; `--fuel` ограничивает число шагов машины (по умолчанию 10⁸) |
-| `probrel dump FILE.probrel --stage tokens\|ast\|hir\|core` | печатает промежуточное представление |
+| `probrel check FILE.probrel` | parsing, types and effects; prints nothing if all is well |
+| `probrel run FILE.probrel` | runs the program: output to stdout, diagnostics to stderr |
+| `probrel dump FILE.probrel --stage tokens\|ast\|hir\|core` | prints an intermediate representation |
 
-Коды выхода: `0` успех, `1` ошибка компиляции, `2` ошибка выполнения,
-`64` неверные аргументы или нечитаемый файл.
+`run` takes `--seed` (default `0`), `--fuel` — the machine step limit (10⁸) —
+and `--max-paths` — the `Enumerate` path limit (10⁶). The same seed on one
+platform and the pinned toolchain prints the same output. Exit codes: `0`
+success, `1` compile error, `2` runtime error, `64` bad arguments or an
+unreadable file. Every error has a stable `Pdddd` code and a source span;
+diagnostic messages are in Russian.
 
-## Язык
+## Why Probrel
 
-Файлы `.probrel`, инструкции разделяются переводом строки — **точка с запятой не
-используется**.
+For small models with discrete or dynamic structure — hidden states, recursion,
+agents reasoning about agents — that must be checked, reproduced and reviewed.
+Who it is for, what it promises and which test checks each promise:
+[`docs/why-probrel.md`](docs/why-probrel.md). When to choose Stan, PyMC,
+NumPyro, Turing, Gen or WebPPL instead: [`docs/comparison.md`](docs/comparison.md).
 
-```probrel
-enum Signal { Quiet, Call(Int, Bool) }
+## Examples
 
-fn weight(s: Signal) -> Int {
-    match s {
-        Call(n, true) => n * 10
-        Call(n, false) => n
-        Quiet => 0
-    }
-}
-
-let signals = [Quiet, Call(2, false), Call(3, true)]
-for s in signals {
-    print(weight(s))
-}
-let (lo, hi) = (weight(Quiet), weight(Call(4, true)))
-print(if hi > lo { "рост" } else { "тишина" })
-```
-
-Типы выводятся (Хиндли–Милнер), аннотации нужны только в сигнатурах функций.
-Есть `Int`, `Float`, `Bool`, `String`, `()`, кортежи, `List<T>`, перечисления с
-полями, функции и замыкания, а также `Dist<T>` и `Model<T>`. Полнота `match`
-проверяется компилятором; недостижимая ветка — предупреждение.
-
-### Модели и вывод
-
-Ключевое различие языка — между чистой функцией и моделью, и оно проверяется
-типами:
-
-- `fn` — чистая: в ней нельзя `sample`, `observe`, `factor`, `condition`;
-- `model` — может; вызов модели **внутри** модели её исполняет, а **снаружи**
-  строит отложенное значение `Model<T>`.
-
-Вывод — обычное выражение: `infer(Strategy, Model<T>) -> Dist<T>`. Результат
-`Dist<T>` — полноправное значение: у него спрашивают `mean`, `prob(x)`,
-`table`, `log_evidence`, а можно и передать его в `sample` внутри другой модели
-— так вложенный вывод оказывается типизированной нормой, а не трюком.
-
-```probrel
-model coin(flips: List<Bool>) -> Float {
-    let p = sample(Beta(1.0, 1.0))
-    for f in flips {
-        observe(Bernoulli(p), f)
-    }
-    p
-}
-
-let data = [true, true, false, true, true, false, true, true, true, false]
-print(infer(MH(20000, 2000), coin(data)).mean)
-```
-
-Стратегии: `Forward(n)` — прямая симуляция априорного, `Enumerate` — точный
-перебор дискретного носителя, `Importance(n)` — взвешенная выборка с оценкой
-`log Z`, `MH(n, burn)` — цепь Маркова по трассам, `SMC(n)` — фильтр частиц для
-последовательных моделей, тоже с `log Z`.
-
-Готовые примеры лежат в [`examples/`](examples): монетка (Beta–Bernoulli),
-скрытая марковская цепь, выбор плана, «жертва или преступник», вложенный вывод,
-cyber-loss и обновление вероятности по потоку признаков. Все Probrel-примеры
-проверяются и запускаются в workspace-тестах.
-
-## Списки и математические функции
-
-Отдельный тип `Vec` не нужен: язык использует типизированные списки `List<T>`.
-Для них есть `append`, `get`, `head`, `tail`, `reverse`, `zip`, `len`,
-`range`, `map`, `filter`, `fold`, `sum`, `is_empty`, а также `insert`,
-`remove`, `set`, `take`, `drop`, `last`, `contains`, `count`, `any`, `all`,
-`find`, `index_of` и `lookup`. Каждая операция возвращает новый список,
-исходный не меняется; неверный индекс даёт `P0502`.
-
-Поиск, который может ничего не найти, возвращает встроенный тип `Option<T>`
-с конструкторами `Some(x)` и `None`; по нему работает `match` с проверкой
-полноты, а `unwrap_or(o, default)` подставляет значение по умолчанию:
-
-```probrel
-let table = [("person", 0.7), ("vehicle", 0.5)]
-print(unwrap_or(lookup(table, "drone"), 0.9))   // 0.9
-```
-
-**Несовместимое изменение.** Перечисленные имена и `Option`, `Some`, `None`
-теперь встроенные: программа, которая сама объявляет функцию, enum, запись или
-конструктор с таким именем, получает `P0102`.
-
-Числами можно оперировать с помощью `abs`, `min`, `max`, `clamp`, `floor`,
-`round`, `ceil`, `trunc`, `exp`, `expm1`, `log`, `log1p`, `log2`, `log10`,
-`sqrt`, `pow`, `lgamma`, `sigmoid`, `logit`, `div_floor` и `mod_floor`; над
-списками чисел — `sum`, `sort` (по возрастанию, устойчивая) и `logsumexp`.
-`div_floor`/`mod_floor` округляют вниз (`div_floor(-5, 2) = -3`,
-`mod_floor(-5, 3) = 1`), а `/` и `%` над `Int` по-прежнему округляют к нулю.
-`sigmoid`, `logit` и `logsumexp` вычисляются в устойчивой форме, поэтому
-оценки удобно складывать в логит-пространстве:
-
-```probrel
-let score = fold([1.2, -0.4, 0.9], logit(0.2), |acc, c| acc + c)
-print(sigmoid(score))                     // 0.5777895068857082
-print(logsumexp([-1000.0, -1000.0]))      // -999.3068528194401
-```
-
-**`NaN` в языке не существует.** Операция, результат которой по IEEE 754 был
-бы `NaN`, падает с `P0514` и называет операцию и аргументы: `0.0 / 0.0`,
-`inf - inf`, `log(-1.0)`, `sqrt(-1.0)`, `pow(-8.0, 1.0 / 3.0)`, `logit(1.5)`,
-`sum([inf, -inf])`, `clamp(x, lo, hi)` с `lo > hi`, а также неопределённое
-число внутри распределений и стратегий вывода — `P0514` прерывает весь `infer`.
-Бесконечности законны: `1.0 / 0.0 = inf`, `log(0.0) = -inf`, `exp(1000.0) = inf`.
-`floor`, `round`, `ceil` и `trunc` от бесконечности или от числа вне диапазона
-`Int` дают `P0501`, как переполнение целой арифметики. Равенство рефлексивно,
-`-0.0 == 0.0`, и в таблицах распределений нули сливаются в одну строку.
-Трансцендентные функции считаются через крейт `libm`, поэтому вывод с
-одним и тем же seed побитово совпадает на macOS aarch64 и Linux x86_64.
-
-**Несовместимое изменение.** Программа, которая раньше печатала `NaN`, теперь
-падает с `P0514`; `floor`/`round` от бесконечности или вне диапазона `Int`
-раньше молча давали `0` или `9223372036854775807`, теперь — `P0501`. Новые
-имена встроенные: своя функция или конструктор с таким именем получает
-`P0102`. Видимые мелочи: `sum([])` над `Float` печатает `0.0`; после перехода
-на `libm` некоторые числа печатаются с отличием в последний знак (например,
-вес `0.3` в таблице `Enumerate` печатается как `0.29999999999999993`);
-`lgamma` точнее при `x < 1/2`.
-
-Полноценные библиотеки `json`, `csv`, `regex` и `os` пока не реализованы.
-JSON сейчас доступен на host-границе через Native input; файловый и системный
-доступ должен оставаться в Runtime-адаптерах, отдельно от Pure Core.
-
-## Host input и feature stream
-
-CLI поддерживает Native JSON input: объект из файла подставляется в запись,
-помеченную комментарием `// native-input: имя_переменной`. Поддерживаются поля
-`String`, `Int`, `Float` и `Bool`; чтение JSON выполняет CLI host-слой, язык и
-Pure Core не получают файловых или сетевых операций.
-
-Feature stream — демонстрационный вертикальный срез для внешних сервисов
-извлечения признаков:
-
-```text
-JSONL fixture → Python publisher → RabbitMQ → Python consumer → Probrel model → JSONL results
-```
-
-Контракт проверяет версию схемы и вероятности в диапазоне `[0, 1]`. Consumer
-проверяет порядок, дедуплицирует `event_id` в пределах job, выполняет
-ограниченные повторы перед обработкой следующего сообщения и направляет
-постоянные ошибки в dead-letter queue. JSONL-ledger хранит sequence, event ID и
-последнюю вероятность, чтобы восстановить состояние после перезапуска.
-Модель усредняет prior и три входные вероятности; первый prior равен `0.5`,
-последующие берутся из предыдущего результата.
-
-Запуск локального потока:
-
-```bash
-python3 -m pip install -r requirements-feature-stream.txt
-docker compose -f docker-compose.feature-stream.yml up -d --wait
-python3 scripts/run_feature_stream.py --seed 7 --output /tmp/feature-results.jsonl
-```
-
-Команда поднимает локальный RabbitMQ, очищает очередь `feature-events`,
-публикует пять доставок из [`examples/feature_stream.jsonl`](examples/feature_stream.jsonl)
-и проверяет, что в результате ровно четыре уникальных события. Ожидаемый вывод
-находится в [`tests/feature_stream.expected.jsonl`](tests/feature_stream.expected.jsonl).
-Добавь `--offline`, чтобы проверить fixture и модель без Docker и `pika`.
-
-### Онлайн-визуализация
-
-Графический UI ещё не реализован. Направление для будущего Runtime-адаптера —
-отправлять браузеру новые точки графика и после переподключения сначала
-восстанавливать точки после последнего полученного sequence, а затем продолжать
-live-обновление. Модель и Pure Core останутся независимы от браузера и сетевого
-транспорта.
-
-## Для каких задач
-
-Probrel рассчитан на модели, которые **проще описать программой, чем формулой
-или графом**: с ветвлениями, рекурсией, дискретными структурами и переменным
-числом случайных величин.
-
-- точный вывод на дискретных моделях (`Enumerate`);
-- обусловливание на данных: доли, интенсивности, принадлежность к компоненте смеси;
-- структурные и рекурсивные модели — деревья, грамматики, цепочки состояний;
-- последовательные модели и фильтрация (`SMC`);
-- модели агентов, рассуждающих об агентах, — через вложенный `infer`;
-- исследование и преподавание: маленькое ядро с явной семантикой.
-
-Чего язык **не** делает и не планирует: градиентные методы (HMC/NUTS,
-вариационный вывод) — автодифференцирования нет; большие данные, нейросетевые
-компоненты, GPU, продакшн-скорость.
-
-## Чем отличается от других
-
-| | Отличие Probrel | Чем платим |
-|---|---|---|
-| Stan | модель — программа, а не фиксированный блок: ветвления, рекурсия, дискретные скрытые переменные | нет зрелого NUTS и численной полировки |
-| PyMC, NumPyro, Pyro | отдельный язык со статическими типами и эффектами вместо библиотеки в Python | нет экосистемы, autodiff, GPU |
-| Gen.jl | ближайший родственник по идеям (трассы, адреса, программируемый вывод); у нас статические типы и намеренно маленькое ядро | Gen богаче: involutive MCMC, autodiff, инкрементальный пересчёт |
-| WebPPL, Church, Anglican | та же идея «вывод как выражение», но типизированная, с явной машиной и O(1) копированием состояния | динамические языки лаконичнее в записи моделей |
-| ProbLog, PRISM | генеративная программа вместо логических правил | логический вывод по базе фактов у них естественнее |
-| Infer.NET, Figaro | программа, а не фабрика факторных графов | message passing быстрее на своём классе моделей |
-
-Коротко: Probrel — это WebPPL с системой типов и честной машиной, или Gen с
-маленьким формализуемым ядром.
-
-## Устройство
-
-```
-исходник → probrel-syntax → probrel-types → probrel-core → probrel-machine
-             разбор            типы,          Core IR,        CEK-машина
-             диагностика       эффекты, HIR   перевод         выполнение
-```
-
-| Крейт | Ответственность |
+| example | what it shows |
 |---|---|
-| [`probrel-syntax`](crates/probrel-syntax) | лексер, парсер, AST, диагностика с подсветкой исходника |
-| [`probrel-types`](crates/probrel-types) | разрешение имён, вывод типов, эффекты `fn`/`model`, полнота образцов, типизированное дерево (HIR) |
-| [`probrel-core`](crates/probrel-core) | Core IR в A-нормальной форме со слотами Де Брёйна, перевод из HIR, синтетические `map`/`filter`/`fold`, печать Core |
-| [`probrel-machine`](crates/probrel-machine) | CEK-машина ⟨Control, Env, Kont, Addr⟩, примитивы, адреса случайных выборов, интерфейс `Step`/`Resume` |
-| [`probrel-cli`](crates/probrel-cli) | команды `check`, `run`, `dump` |
+| [`coin.probrel`](examples/coin.probrel) | a minimal continuous posterior and the limits of `MH` |
+| [`victim_or_perp.probrel`](examples/victim_or_perp.probrel) | exact inference over a discrete hidden variable |
+| [`surveillance_hmm.probrel`](examples/surveillance_hmm.probrel) | a sequential model and `SMC` |
+| [`recursive_tree.probrel`](examples/recursive_tree.probrel) | a variable number of random choices |
+| [`nested_agents.probrel`](examples/nested_agents.probrel) | nested `infer`: an agent reasons about another agent's inference |
+| [`invalid_effect.probrel`](examples/invalid_effect.probrel) | `sample` inside a `fn` rejected at compile time (`P0301`) |
+| [`bounded_failure.probrel`](examples/bounded_failure.probrel) | a predictable failure at a resource limit (`P0508`) |
 
-Две особенности реализации, на которых держится будущий вывод:
+Every example opens with its question, strategy, expected answer and limits,
+and runs in the test suite. Integration demos — a synthetic cyber-loss
+prototype and a RabbitMQ feature stream — are in [`docs/demos/`](docs/demos/cyber-loss.md).
 
-- **копирование состояния за O(1)** — окружение и продолжения это персистентные
-  односвязные списки, поэтому стратегия вывода может ветвиться и копировать
-  частицы, не переигрывая программу заново;
-- **структурные адреса** — у каждого случайного выбора путь из пар «место —
-  номер вхождения» по уровням вызовов моделей, что делает переиспользование
-  трассы (MH) детерминированным.
+## Non-goals
 
-Машина останавливается на вероятностной операции и возвращает управление
-драйверу: сама она не генерирует случайность и не выбирает значения. Этап 4
-подставит настоящий драйвер вместо нынешнего цикла, не меняя интерфейса машины.
+<!-- non-goals:start -->
+- a general-purpose application language or a replacement for Python, Julia or R;
+- a platform for training or running neural networks;
+- a tensor or GPU framework;
+- a big-data system or a distributed runtime;
+- a universal ETL runtime with its own network, database, CSV, regex or UI toolkit;
+- a competitor to Stan or PyMC for continuous differentiable models (no autodiff, no HMC/NUTS, no variational inference);
+- a way to turn an LLM's confidence into a calibrated probability;
+- an automatic proof that a probabilistic model is correct;
+- a decision-making system that runs without human review.
+<!-- non-goals:end -->
 
-## Диагностика
+## Documentation
 
-У каждой ошибки стабильный код и спан в байтах; сообщения на русском,
-подсветка исходника — через `ariadne`.
+- [`docs/language/`](docs/language/README.md) — syntax, types, effects, built-in functions; [diagnostics](docs/language/diagnostics.md);
+- [`docs/inference/`](docs/inference/README.md) — inference strategies and when each applies;
+- [`docs/architecture.md`](docs/architecture.md) — how the compiler and the machine are built;
+- [`docs/conformance.md`](docs/conformance.md) — what the conformance framework checks;
+- [`CONTRIBUTING.md`](CONTRIBUTING.md) — checks and development rules;
+- [`docs/migration/0.2-rename.md`](docs/migration/0.2-rename.md) — the move to the Probrel name.
 
-| Диапазон | Чему принадлежит |
-|---|---|
-| P00xx | лексер и парсер |
-| P01xx–P04xx | имена, типы, эффекты, образцы |
-| P05xx | выполнение: арифметика, списки, несравнимые значения, лимит шагов, вероятностные конструкции, неопределённый результат числа (`P0514`) |
+## Status
 
-```
-[P0501] Error: деление на ноль
-   ╭─[ program.probrel:2:7 ]
-   │
- 2 │ print(2 / 0)
-   │       ──┬──
-   │         ╰──── деление на ноль
-───╯
-```
+Version 0.2.1. Types and `fn`/`model` effects, ten distributions, five inference
+strategies — `Forward`, `Enumerate`, `Importance`, `MH`, `SMC` — and nested
+`infer` work. The language, inference and architecture guides under `docs/`
+are in Russian.
 
-## Разработка
+## License
 
-```bash
-cargo fmt --check
-cargo clippy --all-targets -- -D warnings
-cargo test
-```
-
-Все три проверки должны быть чистыми перед коммитом. Snapshot-тесты — только
-inline (`insta::assert_snapshot!(value, @"...")`). Golden-программы лежат в
-`crates/probrel-cli/tests/programs/`: рядом с `NAME.probrel` файл `NAME.expected` с
-ожидаемым выводом, а для программ, которые должны упасть, ещё и
-`NAME.expected-error` с кодом ошибки.
-
-Проектирование ведётся спецификациями и планами в
-[`docs/superpowers/`](docs/superpowers): в `specs/` — согласованный дизайн
-(основная спецификация языка и дизайн каждого этапа), в `plans/` — пошаговые
-планы реализации, по которым этапы и выполняются.
-
-## Лицензия
-
-Проект распространяется по лицензии [Apache License 2.0](LICENSE)
-(`Apache-2.0`).
+[Apache License 2.0](LICENSE) (`Apache-2.0`).
