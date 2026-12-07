@@ -119,16 +119,18 @@ const EXAMPLES: &[&str] = &[
     "if_then_else.probrel",
     "invalid_effect.probrel",
     "nested.probrel",
+    "nested_agents.probrel",
     "recursive_tree.probrel",
     "surveillance_hmm.probrel",
     "victim_or_perp.probrel",
 ];
 
-/// The canonical examples of stage 2 spec § 8.1 present so far.
+/// The seven canonical examples of stage 2 spec § 8.1.
 const CANONICAL: &[&str] = &[
     "bounded_failure.probrel",
     "coin.probrel",
     "invalid_effect.probrel",
+    "nested_agents.probrel",
     "recursive_tree.probrel",
     "surveillance_hmm.probrel",
     "victim_or_perp.probrel",

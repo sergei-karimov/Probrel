@@ -334,3 +334,16 @@ fn recursive_tree_posterior_matches_the_catalan_formula() {
         }
     }
 }
+
+/// Positioning spec § 8.1: a careful perpetrator picks an action by what an
+/// observer would infer from it. The observer gives `P(Victim | Call) = 0.7` and
+/// `P(Victim | Silent) = 0.3`; weighting each action by that posterior gives
+/// `P(Call) = 0.7` exactly.
+#[test]
+fn nested_agents_choice_matches_the_observer_posterior() {
+    let lines = run("nested_agents.probrel");
+    assert!((row(&lines, "Call") - 0.7).abs() < 1e-9, "{lines:#?}");
+    assert!((row(&lines, "Silent") - 0.3).abs() < 1e-9, "{lines:#?}");
+    let last = lines.last().expect("the example prints");
+    assert!((number(last) - 0.7).abs() < 1e-12, "{last}");
+}

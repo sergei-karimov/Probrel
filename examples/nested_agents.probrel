@@ -1,0 +1,36 @@
+// Вопрос: как поступит осторожный преступник, если он знает, какой вывод
+// сделает наблюдатель по его поступку?
+// Стратегия: Enumerate внутри Enumerate — модель агента вызывает infer над
+// моделью наблюдателя; все выборы дискретны, оба вывода точные.
+// Ответ: наблюдатель даёт P(Victim | Call) = 0.7 и P(Victim | Silent) = 0.3,
+// поэтому преступник выбирает звонок с вероятностью ровно 0.7.
+// Ограничения: глубина вложенного infer ограничена 16 уровнями (P0509). В отличие
+// от nested.probrel, где модель сэмплирует из чужого апостериорного
+// распределения, здесь агент рассуждает о выводе другого агента о себе.
+
+enum Role { Victim, Perpetrator }
+enum Act { Call, Silent }
+
+fn call_rate(role: Role) -> Float {
+    match role {
+        Victim => 0.7
+        Perpetrator => 0.3
+    }
+}
+
+model observer(act: Act) -> Role {
+    let role = sample(Categorical([(Victim, 0.5), (Perpetrator, 0.5)]))
+    observe(Bernoulli(call_rate(role)), act == Call)
+    role
+}
+
+model careful_perpetrator() -> Act {
+    let act = sample(Categorical([(Call, 0.5), (Silent, 0.5)]))
+    let seen = infer(Enumerate, observer(act))
+    factor(log(seen.prob(Victim)))
+    act
+}
+
+let choice = infer(Enumerate, careful_perpetrator())
+print(choice)
+print(choice.prob(Call))
