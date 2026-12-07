@@ -10,3 +10,4 @@ mutants.out.old/
 mutants.out.corrected/
 mutants.out.*/
 *-run.log
+.DS_Store
