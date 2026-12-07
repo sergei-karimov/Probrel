@@ -22,8 +22,12 @@
 | `SMC(n)` | последовательные модели: наблюдения поступают шаг за шагом | выборочный, с оценкой `log Z` |
 
 `Enumerate` останавливается с `P0507` на распределении без конечного носителя и с
-`P0508`, если путей больше `--max-paths`; вложенный `infer` глубже 16 уровней
-даёт `P0509`. Примеры: [`examples/victim_or_perp.probrel`](../../examples/victim_or_perp.probrel)
+`P0508`, если завершённых путей больше `--max-paths`; вложенный `infer` глубже 16
+уровней даёт `P0509`. Ветви, отброшенные `condition` или `factor`, в `--max-paths`
+не считаются, а `--fuel` ограничивает шаги одного выполнения, а не время всего
+перебора. Поэтому `Enumerate` на модели с неограниченной рекурсией (например,
+`recursive_tree`) может работать очень долго, прежде чем сработает лимит, — для
+таких моделей нужна выборочная стратегия. Примеры: [`examples/victim_or_perp.probrel`](../../examples/victim_or_perp.probrel)
 (точный перебор), [`examples/coin.probrel`](../../examples/coin.probrel) (MH и
 Importance), [`examples/surveillance_hmm.probrel`](../../examples/surveillance_hmm.probrel)
 (SMC), [`examples/recursive_tree.probrel`](../../examples/recursive_tree.probrel)

@@ -60,7 +60,7 @@ trace semantics, explicit inference and reproducibility.
 | `infer` and nested `infer` are expressions | [`examples/nested_agents.probrel`](../examples/nested_agents.probrel), `nested_agents_choice_matches_the_observer_posterior`, `criterion_5_nested_inference_matches_its_analytic_answer` |
 | the same seed on one platform and the pinned toolchain (`rust-toolchain.toml`) reproduces the result | seeded hashes in `crates/probrel-cli/tests/determinism.rs`, run in CI on Linux x86_64 |
 | an undefined number never passes as `NaN` | `P0514`, `crates/probrel-machine/tests/errors.rs` |
-| a run is bounded by explicit budgets | `--fuel` (`P0504`), `--max-paths` (`P0508`, [`examples/bounded_failure.probrel`](../examples/bounded_failure.probrel)), nesting depth 16 (`P0509`) |
+| each execution is bounded by explicit budgets | `--fuel` steps per execution (`P0504`), `--max-paths` completed `Enumerate` paths (`P0508`, [`examples/bounded_failure.probrel`](../examples/bounded_failure.probrel)), nesting depth 16 (`P0509`) |
 | diagnostics have a stable code and span | code registry in `crates/probrel-types/src/codes.rs` and `crates/probrel-machine/src/error.rs`, [`conformance.md`](conformance.md) |
 
 The words are used with qualifiers:
@@ -77,8 +77,16 @@ The words are used with qualifiers:
 
 They guarantee that a checked program cannot hide randomness in a pure
 function, that a run with the same seed on the same platform and toolchain
-prints the same output, that it stops within its budgets with a stable
-diagnostic, and that no `NaN` reaches the output.
+prints the same output, that each execution stops within its step budget with a
+stable diagnostic, and that no `NaN` reaches the output.
+
+The budgets bound each execution, not the total running time. `--fuel` counts
+the steps of one execution, and `--max-paths` counts the paths `Enumerate` has
+completed, not the branches `condition` or `factor` cut off. So `Enumerate` over a
+model with unbounded recursion — such as
+[`examples/recursive_tree.probrel`](../examples/recursive_tree.probrel) — may run
+for a very long time before any limit fires; use a sampling strategy there, or
+lower `--fuel`.
 
 They do not guarantee that priors are sensible, that observations are true,
 that the chosen strategy has converged (sampling strategies report `ess` and

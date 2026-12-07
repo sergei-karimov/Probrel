@@ -60,8 +60,8 @@ cargo run -p probrel-cli -- dump examples/coin.probrel --stage core
 and `--max-paths` — the `Enumerate` path limit (10⁶). The same seed on one
 platform and the pinned toolchain prints the same output. Exit codes: `0`
 success, `1` compile error, `2` runtime error, `64` bad arguments or an
-unreadable file. Every error has a stable `Pdddd` code and a source span;
-diagnostic messages are in Russian.
+unreadable file. Every compile and runtime error has a stable `Pdddd` code and a
+source span; diagnostic messages are in Russian.
 
 ## Why Probrel
 
