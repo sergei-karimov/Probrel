@@ -610,3 +610,21 @@ fn run_keeps_the_last_n_states_of_mh() {
     );
     assert_eq!(String::from_utf8(out.stdout).unwrap(), "4\n");
 }
+
+/// Positioning spec § 2: `--help` carries the short description, and the
+/// version is the one this stage ships.
+#[test]
+fn help_shows_the_short_description_and_version() {
+    let help = probrel(&["--help"]);
+    assert!(
+        String::from_utf8_lossy(&help.stdout)
+            .contains("Typed probabilistic models with explicit inference."),
+        "{}",
+        String::from_utf8_lossy(&help.stdout)
+    );
+    let version = probrel(&["--version"]);
+    assert_eq!(
+        String::from_utf8_lossy(&version.stdout).trim(),
+        "probrel 0.2.1"
+    );
+}
