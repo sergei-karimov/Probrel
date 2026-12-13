@@ -42,8 +42,9 @@ A successful run:
 ```
 
 `execution.input_sha256` is `null` without `--input`, otherwise the sha256 of
-the compact `serde_json` serialization of the input. The input does not change
-`source.sha256`.
+the input as compact JSON with the keys of every object sorted by their bytes,
+recursively; the order of keys in the file does not matter. The input does not
+change `source.sha256`.
 
 A run that fails keeps what it printed before the failure: `output` holds those
 lines and `diagnostics` the error. If the output overflows its limit

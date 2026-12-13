@@ -70,12 +70,7 @@ fn marker_error(message: impl Into<String>) -> NativeError {
 
 /// Serializes `input` canonically (the text that is hashed) and enforces the size limit.
 pub fn serialize_input(input: &serde_json::Value) -> Result<String, NativeError> {
-    let serialized = serde_json::to_string(input).map_err(|e| {
-        (
-            host_codes::INPUT_INVALID_JSON,
-            format!("некорректный JSON: {e}"),
-        )
-    })?;
+    let serialized = canonical_json(input);
     if serialized.len() > MAX_INPUT_BYTES {
         return Err((
             host_codes::INPUT_TOO_LARGE,
@@ -86,6 +81,48 @@ pub fn serialize_input(input: &serde_json::Value) -> Result<String, NativeError>
         ));
     }
     Ok(serialized)
+}
+
+/// Compact JSON with the keys of every object sorted by their bytes, whatever
+/// order the map of `serde_json` keeps (`preserve_order` or not).
+pub fn canonical_json(value: &serde_json::Value) -> String {
+    let mut out = String::new();
+    write_canonical(value, &mut out);
+    out
+}
+
+fn write_canonical(value: &serde_json::Value, out: &mut String) {
+    match value {
+        serde_json::Value::Object(map) => {
+            let mut entries: Vec<_> = map.iter().collect();
+            entries.sort_unstable_by(|a, b| a.0.cmp(b.0));
+            out.push('{');
+            for (i, (key, item)) in entries.into_iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                write_scalar(&serde_json::Value::String(key.clone()), out);
+                out.push(':');
+                write_canonical(item, out);
+            }
+            out.push('}');
+        }
+        serde_json::Value::Array(items) => {
+            out.push('[');
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                write_canonical(item, out);
+            }
+            out.push(']');
+        }
+        scalar => write_scalar(scalar, out),
+    }
+}
+
+fn write_scalar(scalar: &serde_json::Value, out: &mut String) {
+    out.push_str(&serde_json::to_string(scalar).expect("a JSON scalar serializes"));
 }
 
 /// Replaces the marked record literal of `src` by one built from `input`.
@@ -356,6 +393,21 @@ mod tests {
                 start_byte: 4,
                 end_byte: 14
             }
+        );
+    }
+
+    #[test]
+    fn canonical_json_sorts_keys_at_every_level() {
+        // Keys are written in reverse order; the expected text is built by hand,
+        // so the test holds with any map implementation.
+        let value = serde_json::json!({
+            "z": [{"y": 1, "b": null}, "s\u{e9}\"q"],
+            "m": {"k2": true, "k10": 1.5, "a": -3},
+            "a": "x"
+        });
+        assert_eq!(
+            canonical_json(&value),
+            r#"{"a":"x","m":{"a":-3,"k10":1.5,"k2":true},"z":[{"b":null,"y":1},"sé\"q"]}"#
         );
     }
 

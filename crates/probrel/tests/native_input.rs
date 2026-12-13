@@ -204,3 +204,17 @@ fn input_floats_parse_exactly() {
     assert_eq!(r.status, Status::Ok, "{:?}", r.diagnostics);
     assert_eq!(r.output, vec!["985.6906946328695".to_owned()]);
 }
+
+#[test]
+fn input_sha256_hashes_sorted_compact_json() {
+    use sha2::{Digest, Sha256};
+    let src = "record R { zeta: Int, alpha: String }\nlet r = R { // native-input: r\n    zeta: 0,\n    alpha: \"\"\n}\nprint(r.zeta)\n";
+    // Reversed key order on input; the canonical text is written by hand.
+    let r = run(src, Some(json!({"zeta": 2, "alpha": "é"})));
+    assert_eq!(r.status, Status::Ok, "{:?}", r.diagnostics);
+    let expected: String = Sha256::digest(r#"{"alpha":"é","zeta":2}"#.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    assert_eq!(r.execution.unwrap().input_sha256, Some(expected));
+}

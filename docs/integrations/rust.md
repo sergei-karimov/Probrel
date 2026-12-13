@@ -150,8 +150,9 @@ Rules:
   `run` with input then recompiles from the stored source.
 - Spans of diagnostics always point into the source you passed, not into the
   rewritten text.
-- `report.execution.input_sha256` is the sha256 of the compact `serde_json`
-  serialization of the input; the input does not change `source_sha256`.
+- `report.execution.input_sha256` is the sha256 of the input as compact JSON
+  with the keys of every object sorted by their bytes, recursively, whatever
+  order the `serde_json` map keeps; the input does not change `source_sha256`.
 
 ## Reports and diagnostics
 
