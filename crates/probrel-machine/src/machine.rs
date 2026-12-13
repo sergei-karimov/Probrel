@@ -18,6 +18,7 @@ use crate::addr::Addr;
 use crate::error::{RuntimeError, codes};
 use crate::list::List;
 use crate::prim;
+use crate::stop::Stop;
 use crate::value::{Closure, Env, ModelValue, NotNan, Value, ValueList, values_equal};
 
 /// What the machine is doing: evaluating an expression, or returning a value.
@@ -500,10 +501,33 @@ fn match_pat<'p>(p: &Pat, v: &Value<'p>, binds: &mut Vec<Value<'p>>) -> bool {
 }
 
 /// Runs the machine until it stops. Every transition costs one unit of fuel.
-pub fn run<'p>(mut machine: Machine<'p>, fuel: &mut u64, out: &mut dyn Write) -> Step<'p> {
+pub fn run<'p>(machine: Machine<'p>, fuel: &mut u64, out: &mut dyn Write) -> Step<'p> {
+    run_with_stop(machine, fuel, out, &Stop::new())
+}
+
+/// `run`, which also ends with `Step::Error` once `stop` has a reason. The stop is
+/// checked on entry and then every 1024 units of fuel, so it costs next to nothing.
+pub fn run_with_stop<'p>(
+    mut machine: Machine<'p>,
+    fuel: &mut u64,
+    out: &mut dyn Write,
+    stop: &Stop,
+) -> Step<'p> {
+    let stopped = |machine: &Machine<'p>| {
+        stop.reason()
+            .map(|(code, message)| Step::Error(RuntimeError::new(code, message, machine.span())))
+    };
+    if let Some(step) = stopped(&machine) {
+        return step;
+    }
     loop {
         if *fuel == 0 {
             return Step::OutOfFuel(machine);
+        }
+        if *fuel % 1024 == 0
+            && let Some(step) = stopped(&machine)
+        {
+            return step;
         }
         *fuel -= 1;
         if let Some(step) = machine.step(out) {

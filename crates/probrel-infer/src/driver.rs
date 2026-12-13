@@ -12,7 +12,7 @@ use std::rc::Rc;
 use probrel_core::ir::Program;
 use probrel_machine::num::{add_log_weights, logmeanexp, logsumexp};
 use probrel_machine::value::ModelValue;
-use probrel_machine::{Addr, Dist, Machine, RuntimeError, Step, Value, codes, run};
+use probrel_machine::{Addr, Dist, Machine, RuntimeError, Step, Stop, Value, codes, run_with_stop};
 use probrel_syntax::Span;
 use rand_chacha::ChaCha20Rng;
 use rand_core::SeedableRng;
@@ -20,10 +20,11 @@ use rand_core::SeedableRng;
 use crate::trace::Trace;
 use crate::{Limits, Strategy, infer_seed};
 
-pub struct Driver<'p, 'l, 'o> {
+pub struct Driver<'p, 'l, 'o, 's> {
     pub program: &'p Program,
     pub limits: &'l Limits,
     pub out: &'o mut dyn Write,
+    pub stop: &'s Stop,
 }
 
 /// What one execution produced: its result and the log weight it accumulated.
@@ -80,13 +81,13 @@ pub(crate) enum Halt<'p> {
     },
 }
 
-impl<'p> Driver<'p, '_, '_> {
+impl<'p> Driver<'p, '_, '_, '_> {
     /// The program's top-level statements, with every `infer` resolved.
     pub fn run_main(&mut self, seed: &[u8; 32]) -> Result<(), RuntimeError> {
         let mut machine = Machine::new(self.program);
         let mut fuel = self.limits.fuel;
         loop {
-            match run(machine, &mut fuel, self.out) {
+            match run_with_stop(machine, &mut fuel, self.out, self.stop) {
                 Step::Done(_) => return Ok(()),
                 Step::Error(e) => return Err(e),
                 Step::OutOfFuel(m) => return Err(out_of_fuel(m.span())),
@@ -181,7 +182,7 @@ impl<'p> Driver<'p, '_, '_> {
     ) -> Result<Halt<'p>, RuntimeError> {
         let mut log_w = 0.0;
         loop {
-            match run(machine, &mut fuel, self.out) {
+            match run_with_stop(machine, &mut fuel, self.out, self.stop) {
                 Step::Done(value) => return Ok(Halt::Done { value, log_w }),
                 Step::Error(e) => return Err(e),
                 Step::OutOfFuel(m) => return Err(out_of_fuel(m.span())),
@@ -336,7 +337,7 @@ impl<'p> Driver<'p, '_, '_> {
         // branch dies, so the number matches what was actually rejected.
         let mut pruned = 0usize;
         while let Some((machine, log_w, mut fuel)) = stack.pop() {
-            match run(machine, &mut fuel, self.out) {
+            match run_with_stop(machine, &mut fuel, self.out, self.stop) {
                 Step::Done(value) => {
                     done.push((value, log_w));
                     if done.len() as u64 > self.limits.max_paths {

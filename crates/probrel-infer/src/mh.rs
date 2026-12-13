@@ -27,7 +27,7 @@ use crate::trace::Trace;
 /// number here.
 const START_ATTEMPTS: u32 = 1000;
 
-impl<'p> Driver<'p, '_, '_> {
+impl<'p> Driver<'p, '_, '_, '_> {
     /// `MH(n, burn)`: `burn + n` proposals, of which the last `n` states are kept.
     pub(crate) fn metropolis(
         &mut self,

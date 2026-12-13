@@ -19,7 +19,7 @@ use std::rc::Rc;
 
 use probrel_core::ir::Program;
 use probrel_machine::value::ModelValue;
-use probrel_machine::{Addr, Dist, RuntimeError, Value, codes};
+use probrel_machine::{Addr, Dist, RuntimeError, Stop, Value, codes};
 use probrel_syntax::Span;
 use siphasher::sip::SipHasher13;
 
@@ -168,6 +168,7 @@ pub fn infer<'p>(
         program,
         limits,
         out,
+        stop: &Stop::new(),
     }
     .dispatch(strategy, model, seed, depth, span)
 }
@@ -180,10 +181,22 @@ pub fn run_program(
     limits: &Limits,
     seed: u64,
 ) -> Result<(), RuntimeError> {
+    run_program_with(program, out, limits, seed, &Stop::new())
+}
+
+/// `run_program`, which the host can also stop from outside through `stop`.
+pub fn run_program_with(
+    program: &Program,
+    out: &mut dyn Write,
+    limits: &Limits,
+    seed: u64,
+    stop: &Stop,
+) -> Result<(), RuntimeError> {
     driver::Driver {
         program,
         limits,
         out,
+        stop,
     }
     .run_main(&program_seed(seed))
 }
