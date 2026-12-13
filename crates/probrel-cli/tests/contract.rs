@@ -74,7 +74,16 @@ fn codes(diagnostics: &[probrel::Diagnostic]) -> Vec<&'static str> {
     diagnostics.iter().map(|d| d.code).collect()
 }
 
-fn assert_human(name: &str, out: &Output, status_code: u8, output: &[String], diags: &[&str]) {
+/// The human surface: exit code, stdout, and stderr exactly as the facade renders
+/// the diagnostics (no colour off a terminal), in report order.
+fn assert_human(
+    name: &str,
+    out: &Output,
+    status_code: u8,
+    output: &[String],
+    diagnostics: &[probrel::Diagnostic],
+    source: &Source,
+) {
     assert_eq!(
         out.status.code(),
         Some(i32::from(status_code)),
@@ -82,10 +91,12 @@ fn assert_human(name: &str, out: &Output, status_code: u8, output: &[String], di
     );
     let stdout = String::from_utf8(out.stdout.clone()).expect("UTF-8 stdout");
     assert_eq!(stdout, expected_stdout(output), "{name}: human stdout");
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    for code in diags {
-        assert!(stderr.contains(code), "{name}: {code} missing in\n{stderr}");
-    }
+    let stderr = String::from_utf8(out.stderr.clone()).expect("UTF-8 stderr");
+    let rendered: String = diagnostics
+        .iter()
+        .map(|d| d.render(&source.text, false))
+        .collect();
+    assert_eq!(stderr, rendered, "{name}: human stderr");
 }
 
 /// Everything a JSON document must share with the facade's report.
@@ -106,6 +117,7 @@ fn assert_json(name: &str, doc: &Value, expected: &CliDocument) {
 #[test]
 fn rust_human_and_json_agree_on_every_example_and_golden_program() {
     let engine = Engine::new();
+    let mut with_marker = 0;
     for path in all_programs() {
         let name = path.display().to_string();
         let source = load(&path);
@@ -115,6 +127,7 @@ fn rust_human_and_json_agree_on_every_example_and_golden_program() {
 
         // The examples that are meant to fail say so.
         if let Ok(code) = std::fs::read_to_string(path.with_extension("expected-error")) {
+            with_marker += 1;
             assert!(
                 diags.contains(&code.trim()),
                 "{name}: expected {} in {diags:?}",
@@ -124,7 +137,14 @@ fn rust_human_and_json_agree_on_every_example_and_golden_program() {
         }
 
         let human = probrel_bin(&["run", &name, "--seed", "7"]);
-        assert_human(&name, &human, exit, &report.output, &diags);
+        assert_human(
+            &name,
+            &human,
+            exit,
+            &report.output,
+            &report.diagnostics,
+            &source,
+        );
 
         let json = probrel_bin(&["run", &name, "--seed", "7", "--format", "json"]);
         assert_eq!(
@@ -149,6 +169,7 @@ fn rust_human_and_json_agree_on_every_example_and_golden_program() {
         }
         assert_json(&name, &doc, &CliDocument::from_run(&source, report));
     }
+    assert!(with_marker > 0, "no program has an .expected-error marker");
 }
 
 #[test]
@@ -159,10 +180,9 @@ fn check_agrees_across_surfaces() {
         let source = load(&path);
         let report = engine.check(source.clone());
         let exit = report.status.exit_code();
-        let diags = codes(&report.diagnostics);
 
         let human = probrel_bin(&["check", &name]);
-        assert_human(&name, &human, exit, &[], &diags);
+        assert_human(&name, &human, exit, &[], &report.diagnostics, &source);
 
         let json = probrel_bin(&["check", &name, "--format", "json"]);
         assert_eq!(
@@ -216,7 +236,18 @@ fn cyber_loss_with_native_input_agrees_across_surfaces() {
     ]);
     let _ = std::fs::remove_file(&input);
 
-    assert_human(&name, &human, 0, &report.output, &[]);
+    assert_human(
+        &name,
+        &human,
+        0,
+        &report.output,
+        &report.diagnostics,
+        &source,
+    );
+    assert!(
+        human.stderr.is_empty(),
+        "cyber_loss prints nothing to stderr"
+    );
     let doc = json_doc(&json, &name);
     assert_eq!(doc["output"], json!(report.output));
     assert_eq!(doc["execution"]["input_sha256"], json!(sha));
