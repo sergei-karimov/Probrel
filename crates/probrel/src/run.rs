@@ -3,13 +3,17 @@
 
 use std::io::{self, Write};
 
+use probrel_core::lower;
 use probrel_machine::Stop;
 use serde::Serialize;
 
 use crate::cancel::CancelToken;
 use crate::diagnostic::Diagnostic;
-use crate::engine::{CompiledProgram, Engine, Source};
+use crate::engine::{
+    CompiledProgram, Engine, Source, analyze, host_status, sha256_hex, size_error,
+};
 use crate::host_codes;
+use crate::native;
 use crate::output::split_output;
 use crate::registry::Status;
 
@@ -159,20 +163,54 @@ fn limit_error(limits: &Limits) -> Option<&'static str> {
     }
 }
 
+/// A program rewritten with native input: its Core, the warnings of compiling it
+/// (spans in the user's text) and the hash of the input.
+struct WithInput {
+    core: probrel_core::Program,
+    warnings: Vec<Diagnostic>,
+    input_sha256: String,
+    map: native::SpanMap,
+}
+
 impl Engine {
     /// Runs a compiled program. Safe to call from many threads at once.
+    ///
+    /// With `native_input` the input is applied to the stored source and the result
+    /// is compiled again; errors come back with spans of the user's source.
     pub fn run(&self, program: &CompiledProgram, options: RunOptions) -> RunReport {
         let source = program.source();
-        if let Some(name) = limit_error(&options.limits) {
-            return RunReport::failed(
-                Status::UsageError,
-                vec![Diagnostic::host(
-                    host_codes::BAD_LIMIT,
-                    format!("лимит `{name}` должен быть больше нуля"),
-                    &source.name,
-                )],
-            );
+        if let Some(report) = bad_limits(&options, source) {
+            return report;
         }
+        match &options.native_input {
+            None => self.execute(
+                source,
+                program.core(),
+                &program.source_sha256,
+                None,
+                &options,
+            ),
+            Some(input) => match rewrite(source, input) {
+                Ok(rewritten) => self.execute(
+                    source,
+                    &rewritten.core,
+                    &program.source_sha256,
+                    Some((rewritten.input_sha256, rewritten.map)),
+                    &options,
+                ),
+                Err(report) => *report,
+            },
+        }
+    }
+
+    fn execute(
+        &self,
+        source: &Source,
+        core: &probrel_core::Program,
+        source_sha256: &str,
+        input: Option<(String, native::SpanMap)>,
+        options: &RunOptions,
+    ) -> RunReport {
         let stop = match &options.cancel {
             Some(token) => {
                 Stop::with_cancel(token.flag(), host_codes::CANCELLED, "выполнение отменено")
@@ -185,8 +223,7 @@ impl Engine {
             max_depth: options.limits.max_depth,
         };
         let mut out = CapturedOutput::new(&stop);
-        let result =
-            probrel_infer::run_program_with(program.core(), &mut out, &limits, options.seed, &stop);
+        let result = probrel_infer::run_program_with(core, &mut out, &limits, options.seed, &stop);
         let overflowed = out.overflowed;
         let output = out.into_lines();
         // The machine looks at the stop only now and then, so a run can end normally
@@ -203,10 +240,13 @@ impl Engine {
         } else {
             match result {
                 Ok(()) => (Status::Ok, Vec::new()),
-                Err(error) => (
-                    Status::RuntimeError,
-                    vec![Diagnostic::from_internal(&error.diagnostic(), &source.name)],
-                ),
+                Err(error) => {
+                    let mut d = Diagnostic::from_internal(&error.diagnostic(), &source.name);
+                    if let Some((_, map)) = &input {
+                        map.map_diagnostic(&mut d);
+                    }
+                    (Status::RuntimeError, vec![d])
+                }
             }
         };
         RunReport {
@@ -217,15 +257,42 @@ impl Engine {
                 seed: options.seed,
                 limits: options.limits,
                 engine_version: env!("CARGO_PKG_VERSION"),
-                source_sha256: program.source_sha256.clone(),
-                input_sha256: None,
+                source_sha256: source_sha256.to_owned(),
+                input_sha256: input.map(|(sha, _)| sha),
             }),
         }
     }
 
     /// Compiles `source` and, if it has no errors, runs it. Warnings of the
     /// compilation come first in `diagnostics`.
+    ///
+    /// With `native_input` only the rewritten program is compiled, so a placeholder
+    /// literal that is invalid on its own is fine.
     pub fn check_and_run(&self, source: Source, options: RunOptions) -> RunReport {
+        if let Some(input) = &options.native_input {
+            if let Some(report) = bad_limits(&options, &source) {
+                return report;
+            }
+            if let Some(d) = size_error(&source) {
+                return RunReport::failed(host_status(&d), vec![d]);
+            }
+            return match rewrite(&source, input) {
+                Ok(rewritten) => {
+                    let mut report = self.execute(
+                        &source,
+                        &rewritten.core,
+                        &sha256_hex(source.text.as_bytes()),
+                        Some((rewritten.input_sha256, rewritten.map)),
+                        &options,
+                    );
+                    let mut diagnostics = rewritten.warnings;
+                    diagnostics.append(&mut report.diagnostics);
+                    report.diagnostics = diagnostics;
+                    report
+                }
+                Err(report) => *report,
+            };
+        }
         let compiled = self.compile(source);
         match compiled.program {
             Some(program) => {
@@ -237,6 +304,48 @@ impl Engine {
             }
             None => RunReport::failed(compiled.status, compiled.diagnostics),
         }
+    }
+}
+
+fn bad_limits(options: &RunOptions, source: &Source) -> Option<RunReport> {
+    limit_error(&options.limits).map(|name| {
+        RunReport::failed(
+            Status::UsageError,
+            vec![Diagnostic::host(
+                host_codes::BAD_LIMIT,
+                format!("лимит `{name}` должен быть больше нуля"),
+                &source.name,
+            )],
+        )
+    })
+}
+
+/// Applies `input` to `source` and compiles the result. The error is a finished
+/// report: a usage error, or the compile diagnostics mapped to the user's text.
+fn rewrite(source: &Source, input: &serde_json::Value) -> Result<WithInput, Box<RunReport>> {
+    let (text, map) = native::apply(&source.text, input).map_err(|(code, message)| {
+        Box::new(RunReport::failed(
+            Status::UsageError,
+            vec![Diagnostic::host(code, message, &source.name)],
+        ))
+    })?;
+    // Hashing the input is cheap next to compiling; `apply` already serialized it
+    // once to enforce the size limit.
+    let input_sha256 = sha256_hex(serde_json::to_string(input).unwrap_or_default().as_bytes());
+    let analysis = analyze(&Source {
+        name: source.name.clone(),
+        text,
+    });
+    let mut diagnostics = analysis.diagnostics;
+    diagnostics.iter_mut().for_each(|d| map.map_diagnostic(d));
+    match (analysis.status, analysis.hir) {
+        (Status::Ok, Some(hir)) => Ok(WithInput {
+            core: lower(&hir),
+            warnings: diagnostics,
+            input_sha256,
+            map,
+        }),
+        (status, _) => Err(Box::new(RunReport::failed(status, diagnostics))),
     }
 }
 

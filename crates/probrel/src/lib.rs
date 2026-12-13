@@ -4,6 +4,7 @@ pub mod cancel;
 pub mod diagnostic;
 pub mod engine;
 pub mod host_codes;
+pub mod native;
 pub mod output;
 pub mod registry;
 pub mod report;

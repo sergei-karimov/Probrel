@@ -64,10 +64,10 @@ impl CompiledProgram {
 #[derive(Clone, Debug, Default)]
 pub struct Engine {}
 
-struct Analysis {
-    status: Status,
-    diagnostics: Vec<Diagnostic>,
-    hir: Option<hir::Program>,
+pub(crate) struct Analysis {
+    pub(crate) status: Status,
+    pub(crate) diagnostics: Vec<Diagnostic>,
+    pub(crate) hir: Option<hir::Program>,
 }
 
 impl Engine {
@@ -157,7 +157,7 @@ fn dump_report(
     }
 }
 
-fn size_error(source: &Source) -> Option<Diagnostic> {
+pub(crate) fn size_error(source: &Source) -> Option<Diagnostic> {
     (source.text.len() > MAX_SOURCE_BYTES).then(|| {
         Diagnostic::host(
             host_codes::SOURCE_TOO_LARGE,
@@ -170,7 +170,7 @@ fn size_error(source: &Source) -> Option<Diagnostic> {
     })
 }
 
-fn host_status(d: &Diagnostic) -> Status {
+pub(crate) fn host_status(d: &Diagnostic) -> Status {
     registry::HOST
         .iter()
         .find(|(c, _, _)| *c == d.code)
@@ -196,7 +196,7 @@ fn convert(diags: &[probrel_syntax::Diagnostic], source: &Source) -> Vec<Diagnos
 }
 
 /// Parses, then, only if parsing succeeded, checks types and effects.
-fn analyze(source: &Source) -> Analysis {
+pub(crate) fn analyze(source: &Source) -> Analysis {
     if let Some(d) = size_error(source) {
         return Analysis {
             status: host_status(&d),
@@ -219,7 +219,7 @@ fn analyze(source: &Source) -> Analysis {
     }
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
         .map(|b| format!("{b:02x}"))
