@@ -48,7 +48,8 @@ the compact `serde_json` serialization of the input. The input does not change
 A run that fails keeps what it printed before the failure: `output` holds those
 lines and `diagnostics` the error. If the output overflows its limit
 (10 000 lines or 8 MiB), `output` keeps the lines before the limit and `P9002`
-is the only diagnostic.
+replaces any runtime error, so it is the only error diagnostic; warnings of the
+compilation still come before it.
 
 ## Diagnostics
 
@@ -84,8 +85,8 @@ code `0`, even together with `--format json`.
 - Removing a field or changing its type needs `probrel.cli/v2`.
 - Numbers in the document are never `NaN` or `Infinity`.
 - Exit codes: `0` ok, `1` compile error, `2` runtime error, `64` usage error,
-  `70` internal error (a panic). On a panic stdout is empty and a short
-  message is written to stderr.
+  `70` internal error (a panic). On a panic stdout is empty, and stderr
+  carries Rust's panic message followed by a line `probrel: внутренняя ошибка: …`.
 
 Golden examples of every outcome, validated against the schema in the tests, are
 in [`crates/probrel-cli/tests/json/`](../../crates/probrel-cli/tests/json/). They

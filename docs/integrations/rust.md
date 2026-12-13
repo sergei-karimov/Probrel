@@ -50,6 +50,8 @@ program), so one compilation can serve many threads.
 ```rust
 use probrel::{Engine, RunOptions, Source, Status};
 
+const SOURCE: &str = "print(1)\n"; // any program text
+
 let engine = Engine::new();
 let compiled = engine.compile(Source::new("coin.probrel", SOURCE));
 assert_eq!(compiled.status, Status::Ok);
@@ -64,7 +66,7 @@ let outputs: Vec<Vec<String>> = (0..4u64)
 ```
 
 The same program, seed and limits give the same output.
-`CompiledProgram::source_sha256` is the sha256 of the source text.
+`program.source_sha256` is the sha256 of the source text.
 
 ## RunOptions and Limits
 
@@ -84,7 +86,7 @@ not "unlimited": the run does not start and the report has `P9008` with status
 
 The captured output is limited to 10 000 lines or 8 MiB, whichever comes first.
 The excess stops the run with `P9002` and the status `RuntimeError`; the lines
-printed before the limit stay in `report.output`, and `P9002` is the only
+printed before the limit stay in `report.output`, and `P9002` replaces any runtime error, so it is the only error
 diagnostic of that report. The limit is the same in the CLI.
 
 The source and the native input are limited to 4 MiB each (`P9001`, `P9011`).
@@ -94,6 +96,8 @@ The source and the native input are limited to 4 MiB each (`P9001`, `P9011`).
 ```rust
 use std::thread;
 use probrel::{CancelToken, Engine, RunOptions, Source};
+
+const SOURCE: &str = "print(1)\n"; // any program text
 
 let token = CancelToken::new();
 let options = RunOptions { cancel: Some(token.clone()), ..RunOptions::default() };
@@ -153,7 +157,9 @@ Rules:
 Every report has `status: Status` and `diagnostics: Vec<Diagnostic>`.
 `RunReport` adds `output: Vec<String>` (one entry per printed line) and
 `execution: Option<ExecutionMetadata>` with `seed`, `limits` and
-`input_sha256`; it is `None` when the run did not start. `DumpReport` adds
+`input_sha256`; it is `None` when the run did not start. `ExecutionMetadata` also
+has the public fields `engine_version` and `source_sha256`; they are not
+serialized (in the JSON document they are `engine_version` and `source.sha256`). `DumpReport` adds
 `stage` and `output`.
 
 `Diagnostic` has the v1 shape: `code`, `severity` (`error` or `warning`),
