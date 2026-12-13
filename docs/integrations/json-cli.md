@@ -89,6 +89,15 @@ code `0`, even together with `--format json`.
   `70` internal error (a panic). On a panic stdout is empty, and stderr
   carries Rust's panic message followed by a line `probrel: внутренняя ошибка: …`.
 
+### Known limitation: very long programs
+
+A program with very many top-level statements (about 10 000 in a debug build, a
+few tens of thousands in a release build) overflows the stack in `run` and
+`dump --stage core`. The process aborts: stdout has no document, stderr has
+Rust's `stack overflow` message and the exit code is `134` (SIGABRT), not `70`.
+`check` and the other dump stages are not affected. This will be fixed before
+the Python binding.
+
 Golden examples of every outcome, validated against the schema in the tests, are
 in [`crates/probrel-cli/tests/json/`](../../crates/probrel-cli/tests/json/). They
 use the placeholders `<engine-version>` and `<source-sha256>` for the two values

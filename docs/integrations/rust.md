@@ -196,3 +196,12 @@ codes, their phases and message keys is in
 
 `Status::exit_code()` returns the number. A panic inside the CLI exits with `70`;
 the library does not catch panics.
+
+## Known limitation: very long programs
+
+A program with very many top-level statements overflows the stack in `run`,
+`check_and_run` and `dump(source, DumpStage::Core)`: about 10 000 statements in a
+debug build, a few tens of thousands in a release build. A stack overflow is not
+a panic: the whole process aborts (exit code `134` on Unix), there is no report,
+and `catch_unwind` does not help. `check`, `compile` and the other dump stages
+are not affected. This will be fixed before the Python binding.

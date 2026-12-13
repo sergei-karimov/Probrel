@@ -119,3 +119,40 @@ fn a_host_diagnostic_has_no_span_and_renders_as_one_line() {
         "[P9004] probrel: не удалось прочитать x\n"
     );
 }
+
+#[test]
+fn the_diagnostics_doc_lists_every_registry_row() {
+    let doc = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/language/diagnostics.md"),
+    )
+    .expect("read diagnostics.md");
+    let rows: BTreeSet<String> = doc
+        .lines()
+        .filter(|l| l.starts_with("| `P"))
+        .map(|l| {
+            l.split('|')
+                .map(|c| c.trim().trim_matches('`'))
+                .filter(|c| !c.is_empty())
+                .take(3)
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect();
+    let phase = |p: Phase| {
+        serde_json::to_value(p)
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let expected: BTreeSet<String> = registry::LANGUAGE
+        .iter()
+        .map(|(c, p, k)| format!("{c} {} {k}", phase(*p)))
+        .chain(
+            registry::HOST
+                .iter()
+                .map(|(c, k, _)| format!("{c} host {k}")),
+        )
+        .collect();
+    assert_eq!(rows, expected);
+}
