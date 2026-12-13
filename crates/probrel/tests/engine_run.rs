@@ -258,3 +258,40 @@ fn parallel_runs_do_not_share_stop() {
     assert_eq!(r.diagnostics.last().unwrap().code, "P9002");
     assert_eq!(r.output.len(), 10_000);
 }
+
+#[test]
+fn a_cancelled_run_keeps_its_output_and_p9020_has_no_span() {
+    let src =
+        "print(1)\nprint(2)\nfn forever(n: Int) -> Int { forever(n + 1) }\nprint(forever(0))\n";
+    let token = CancelToken::new();
+    let t = token.clone();
+    let handle = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(50));
+        t.cancel();
+    });
+    let report = Engine::new().check_and_run(
+        Source::new("forever.probrel", src),
+        RunOptions {
+            limits: Limits {
+                fuel: u64::MAX,
+                ..Limits::default()
+            },
+            cancel: Some(token),
+            ..RunOptions::default()
+        },
+    );
+    handle.join().unwrap();
+    assert_eq!(report.status, Status::RuntimeError);
+    assert_eq!(report.output, ["1", "2"]);
+    let d = report.diagnostics.last().unwrap();
+    assert_eq!(d.code, "P9020");
+    assert_eq!(d.primary.span, None);
+    assert!(d.labels.is_empty());
+    let json = serde_json::to_value(d).unwrap();
+    assert_eq!(json["primary"]["span"], serde_json::Value::Null);
+    assert_eq!(json["phase"], "host");
+    assert_eq!(
+        d.render(src, false),
+        "[P9020] probrel: выполнение отменено\n"
+    );
+}

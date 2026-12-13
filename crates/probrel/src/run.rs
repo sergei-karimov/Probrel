@@ -8,14 +8,14 @@ use probrel_machine::Stop;
 use serde::Serialize;
 
 use crate::cancel::CancelToken;
-use crate::diagnostic::Diagnostic;
+use crate::diagnostic::{Diagnostic, Phase};
 use crate::engine::{
     CompiledProgram, Engine, Source, analyze_unchecked, host_status, sha256_hex, size_error,
 };
 use crate::host_codes;
 use crate::native;
 use crate::output::split_output;
-use crate::registry::Status;
+use crate::registry::{self, Status};
 
 /// The most lines a run may print.
 pub const MAX_OUTPUT_LINES: usize = 10_000;
@@ -241,7 +241,15 @@ impl Engine {
             match result {
                 Ok(()) => (Status::Ok, Vec::new()),
                 Err(error) => {
-                    let mut d = Diagnostic::from_internal(&error.diagnostic(), &source.name);
+                    let internal = error.diagnostic();
+                    // A host code the stop put into the machine (P9020) has no
+                    // place in the source, whatever span the machine was at.
+                    let mut d = match registry::describe(internal.code) {
+                        Some((Phase::Host, _)) => {
+                            Diagnostic::host(internal.code, internal.message, &source.name)
+                        }
+                        _ => Diagnostic::from_internal(&internal, &source.name),
+                    };
                     if let Some((_, map)) = &input {
                         map.map_diagnostic(&mut d);
                     }
