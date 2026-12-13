@@ -1,0 +1,25 @@
+{
+  "command": "run",
+  "diagnostics": [],
+  "engine_version": "<engine-version>",
+  "execution": {
+    "input_sha256": null,
+    "limits": {
+      "fuel": 100000000,
+      "max_depth": 16,
+      "max_paths": 1000000
+    },
+    "seed": 7
+  },
+  "output": [
+    "0.6678373315580723",
+    "0.666708514129076"
+  ],
+  "protocol": "probrel.cli/v1",
+  "source": {
+    "name": "coin.probrel",
+    "sha256": "<source-sha256>"
+  },
+  "stage": null,
+  "status": "ok"
+}

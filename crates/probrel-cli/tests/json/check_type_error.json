@@ -1,0 +1,40 @@
+{
+  "command": "check",
+  "diagnostics": [
+    {
+      "code": "P0201",
+      "labels": [
+        {
+          "message": "так объявлен тип",
+          "span": {
+            "end_byte": 10,
+            "start_byte": 7
+          }
+        }
+      ],
+      "message": "несовпадение типов: ожидался `Int`, найден `Bool`",
+      "message_key": "type.mismatch",
+      "notes": [],
+      "phase": "type",
+      "primary": {
+        "range": null,
+        "source": "type_error.probrel",
+        "span": {
+          "end_byte": 17,
+          "start_byte": 13
+        }
+      },
+      "severity": "error"
+    }
+  ],
+  "engine_version": "<engine-version>",
+  "execution": null,
+  "output": [],
+  "protocol": "probrel.cli/v1",
+  "source": {
+    "name": "type_error.probrel",
+    "sha256": "<source-sha256>"
+  },
+  "stage": null,
+  "status": "compile_error"
+}

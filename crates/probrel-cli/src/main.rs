@@ -3,10 +3,11 @@ use std::panic::{self, UnwindSafe};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use clap::error::ErrorKind;
 use clap::{Parser, Subcommand, ValueEnum};
 use probrel::{
-    Diagnostic, DumpStage, Engine, Limits, MAX_SOURCE_BYTES, RunOptions, Severity, Source, Status,
-    host_codes,
+    CliDocument, Diagnostic, DumpStage, Engine, Limits, MAX_SOURCE_BYTES, RunOptions, Severity,
+    Source, SourceInfo, Status, host_codes,
 };
 
 mod source_path;
@@ -42,7 +43,11 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Проверить программу: синтаксис, типы и эффекты.
-    Check { file: PathBuf },
+    Check {
+        file: PathBuf,
+        #[arg(long, value_enum, default_value_t = Format::Human)]
+        format: Format,
+    },
     /// Выполнить программу.
     Run {
         file: PathBuf,
@@ -61,13 +66,26 @@ enum Command {
         /// Предел вложенности `infer`.
         #[arg(long, default_value_t = DEFAULT_MAX_DEPTH)]
         max_depth: u32,
+        #[arg(long, value_enum, default_value_t = Format::Human)]
+        format: Format,
     },
     /// Показать промежуточное представление.
     Dump {
         file: PathBuf,
         #[arg(long, value_enum)]
         stage: Stage,
+        #[arg(long, value_enum, default_value_t = Format::Human)]
+        format: Format,
     },
+}
+
+/// How a command reports its outcome.
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum Format {
+    /// Text for people: diagnostics on stderr, program output on stdout.
+    Human,
+    /// One `probrel.cli/v1` document on stdout.
+    Json,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -92,18 +110,58 @@ impl From<Stage> for DumpStage {
 fn main() -> ExitCode {
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,
-        Err(err) => {
-            // --help / --version are "errors" printed to stdout with success.
-            let code = if err.use_stderr() {
-                Status::UsageError.exit_code()
-            } else {
-                0
-            };
-            let _ = err.print();
-            return ExitCode::from(code);
-        }
+        Err(err) => return ExitCode::from(report_parse_error(&err)),
     };
     ExitCode::from(exit_on_panic(|| execute(cli.command)))
+}
+
+/// Prints a clap error and returns the exit code. In JSON mode it is a `P9009`
+/// document; `--help` and `--version` always stay human text.
+fn report_parse_error(err: &clap::Error) -> u8 {
+    let informational = matches!(
+        err.kind(),
+        ErrorKind::DisplayHelp | ErrorKind::DisplayVersion
+    );
+    if !informational {
+        let args: Vec<String> = std::env::args_os()
+            .skip(1)
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        if json_requested(&args) {
+            let rendered = err.render().to_string();
+            let first = rendered.lines().next().unwrap_or_default();
+            let message = first.strip_prefix("error: ").unwrap_or(first);
+            let command = args
+                .first()
+                .and_then(|a| ["check", "run", "dump"].into_iter().find(|c| c == a));
+            let diagnostic = Diagnostic::host(host_codes::BAD_ARGUMENTS, message, "<arguments>");
+            return emit(&CliDocument::usage(command, diagnostic));
+        }
+    }
+    // --help / --version are "errors" printed to stdout with success.
+    let code = if err.use_stderr() {
+        Status::UsageError.exit_code()
+    } else {
+        0
+    };
+    let _ = err.print();
+    code
+}
+
+/// Whether the raw arguments ask for `--format json`.
+fn json_requested(args: &[String]) -> bool {
+    let args = args.split(|a| a == "--").next().unwrap_or_default();
+    args.iter().enumerate().any(|(i, a)| {
+        a == "--format=json" || (a == "--format" && args.get(i + 1).is_some_and(|v| v == "json"))
+    })
+}
+
+/// Prints the one JSON document of a command and returns its exit code.
+fn emit(document: &CliDocument) -> u8 {
+    let mut out = std::io::stdout().lock();
+    let _ = out.write_all(document.to_line().as_bytes());
+    let _ = out.flush();
+    document.status.exit_code()
 }
 
 /// Runs `f`; a panic becomes a message on stderr and exit code 70.
@@ -125,13 +183,23 @@ fn exit_on_panic(f: impl FnOnce() -> u8 + UnwindSafe) -> u8 {
 fn execute(command: Command) -> u8 {
     let engine = Engine::new();
     match command {
-        Command::Check { file } => with_source(&file, |source| {
+        Command::Check { file, format } => with_source(&file, format, "check", |source| {
             let report = engine.check(source.clone());
+            if format == Format::Json {
+                return emit(&CliDocument::from_check(source, report));
+            }
             print_diags(&source.text, &report.diagnostics);
             report.status.exit_code()
         }),
-        Command::Dump { file, stage } => with_source(&file, |source| {
+        Command::Dump {
+            file,
+            stage,
+            format,
+        } => with_source(&file, format, "dump", |source| {
             let report = engine.dump(source.clone(), stage.into());
+            if format == Format::Json {
+                return emit(&CliDocument::from_dump(source, report));
+            }
             print_stdout(&report.output);
             print_diags(&source.text, &report.diagnostics);
             report.status.exit_code()
@@ -143,13 +211,11 @@ fn execute(command: Command) -> u8 {
             seed,
             max_paths,
             max_depth,
-        } => with_source(&file, |source| {
+            format,
+        } => with_source(&file, format, "run", |source| {
             let native_input = match input.as_deref().map(read_input).transpose() {
                 Ok(value) => value,
-                Err(d) => {
-                    print_diags("", &[*d]);
-                    return Status::UsageError.exit_code();
-                }
+                Err(d) => return fail(format, "run", SourceInfo::of(source), *d),
             };
             let options = RunOptions {
                 seed,
@@ -162,6 +228,9 @@ fn execute(command: Command) -> u8 {
                 cancel: None,
             };
             let report = engine.check_and_run(source.clone(), options);
+            if format == Format::Json {
+                return emit(&CliDocument::from_run(source, report));
+            }
             // Warnings, then the program output, then the error.
             let (errors, warnings): (Vec<_>, Vec<_>) = report
                 .diagnostics
@@ -175,13 +244,29 @@ fn execute(command: Command) -> u8 {
     }
 }
 
+/// A usage error of the host: a document in JSON mode, stderr text otherwise.
+fn fail(format: Format, command: &'static str, source: SourceInfo, d: Diagnostic) -> u8 {
+    match format {
+        Format::Json => emit(&CliDocument::host_failure(command, source, d)),
+        Format::Human => {
+            print_diags("", &[d]);
+            Status::UsageError.exit_code()
+        }
+    }
+}
+
 /// Reads the source as bytes (the engine checks its size, the CLI its UTF-8).
-fn with_source(path: &Path, run: impl FnOnce(&Source) -> u8) -> u8 {
+fn with_source(
+    path: &Path,
+    format: Format,
+    command: &'static str,
+    run: impl FnOnce(&Source) -> u8,
+) -> u8 {
     match load_source(path) {
         Ok(source) => run(&source),
         Err(d) => {
-            print_diags("", &[*d]);
-            Status::UsageError.exit_code()
+            let source = SourceInfo::unread(d.primary.source.clone());
+            fail(format, command, source, *d)
         }
     }
 }

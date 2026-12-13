@@ -1,0 +1,32 @@
+{
+  "command": "check",
+  "diagnostics": [
+    {
+      "code": "P0010",
+      "labels": [],
+      "message": "ожидалось: выражение, найдено: конец файла",
+      "message_key": "parse.expected",
+      "notes": [],
+      "phase": "parse",
+      "primary": {
+        "range": null,
+        "source": "syntax_error.probrel",
+        "span": {
+          "end_byte": 10,
+          "start_byte": 10
+        }
+      },
+      "severity": "error"
+    }
+  ],
+  "engine_version": "<engine-version>",
+  "execution": null,
+  "output": [],
+  "protocol": "probrel.cli/v1",
+  "source": {
+    "name": "syntax_error.probrel",
+    "sha256": "<source-sha256>"
+  },
+  "stage": null,
+  "status": "compile_error"
+}

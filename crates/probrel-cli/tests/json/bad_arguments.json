@@ -1,0 +1,26 @@
+{
+  "command": "run",
+  "diagnostics": [
+    {
+      "code": "P9009",
+      "labels": [],
+      "message": "the following required arguments were not provided:",
+      "message_key": "host.bad_arguments",
+      "notes": [],
+      "phase": "host",
+      "primary": {
+        "range": null,
+        "source": "<arguments>",
+        "span": null
+      },
+      "severity": "error"
+    }
+  ],
+  "engine_version": "<engine-version>",
+  "execution": null,
+  "output": [],
+  "protocol": "probrel.cli/v1",
+  "source": null,
+  "stage": null,
+  "status": "usage_error"
+}

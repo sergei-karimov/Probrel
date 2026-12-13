@@ -1,0 +1,29 @@
+{
+  "command": "run",
+  "diagnostics": [
+    {
+      "code": "P9004",
+      "labels": [],
+      "message": "не удалось прочитать missing.probrel: No such file or directory (os error 2)",
+      "message_key": "host.source_unreadable",
+      "notes": [],
+      "phase": "host",
+      "primary": {
+        "range": null,
+        "source": "missing.probrel",
+        "span": null
+      },
+      "severity": "error"
+    }
+  ],
+  "engine_version": "<engine-version>",
+  "execution": null,
+  "output": [],
+  "protocol": "probrel.cli/v1",
+  "source": {
+    "name": "missing.probrel",
+    "sha256": null
+  },
+  "stage": null,
+  "status": "usage_error"
+}

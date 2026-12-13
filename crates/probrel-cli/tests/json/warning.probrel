@@ -1,0 +1,4 @@
+enum R { A, B }
+let x = A
+let n = match x { _ => 1, A => 2 }
+print(n)
