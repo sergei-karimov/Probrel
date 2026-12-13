@@ -19,7 +19,7 @@
 - Отмена и лимит вывода проверяются машиной не реже раза в 1024 шага и при каждом входе в `run_with_stop`.
 - `Status` → exit code: `Ok` 0, `CompileError` 1, `RuntimeError` 2, `UsageError` 64; panic в CLI — exit 70.
 - Фазы, `message_key` и host-коды — дословно из spec § 6.1–6.3; `P0511` не используется, `P9003` и `P9019` не выдаются.
-- Host diagnostic в human CLI печатается как `[P9xxx] probrel: <сообщение>`; текст `.ksr`-подсказки не меняется (аудит поверхности считает его литерал: ровно 1 раз в `crates/probrel-cli/src/main.rs`).
+- Host diagnostic в human CLI печатается как `[P9xxx] probrel: <сообщение>`; текст подсказки о прежнем расширении не меняется (аудит поверхности считает его литерал: ровно 1 раз в `crates/probrel-cli/src/main.rs`).
 - JSON envelope v1 всегда содержит поля `protocol`, `command`, `status`, `engine_version`, `source`, `stage`, `diagnostics`, `output`, `execution`; неприменимые — `null` или `[]`.
 - `output` = текст, разбитый `split_inclusive('\n')` с отрезанием `\n` у каждого элемента.
 - spans всех диагностик — в байтах исходника пользователя, полуоткрытые.
@@ -383,7 +383,7 @@
 - Consumes: Tasks 3–5.
 - Produces:
   - Флаг `run --max-depth <N>` (default 16).
-  - CLI-коды: нечитаемый файл `P9004` («не удалось прочитать {path}: {err}»), не UTF-8 `P9005` («{path}: исходный текст не в UTF-8»), расширение `P9006` (прежний текст), `.ksr` `P9007` (прежний текст), `--input`: нечитаемый `P9010`, больше 4 MiB `P9011`, не JSON `P9012`.
+  - CLI-коды: нечитаемый файл `P9004` («не удалось прочитать {path}: {err}»), не UTF-8 `P9005` («{path}: исходный текст не в UTF-8»), расширение `P9006` (прежний текст), прежнее расширение `P9007` (прежний текст), `--input`: нечитаемый `P9010`, больше 4 MiB `P9011`, не JSON `P9012`.
   - `fn exit_on_panic(f: impl FnOnce() -> ExitCode + UnwindSafe) -> ExitCode` в `main.rs`: panic → stderr `probrel: внутренняя ошибка: {payload}` и `ExitCode::from(70)`.
   - Порядок в stderr/stdout: warnings → stdout (`output` построчно с `\n`) → ошибка.
 
@@ -408,7 +408,7 @@
   Run: `cargo test -p probrel-cli`
   Expected: FAIL только у новых тестов.
 
-- [ ] **Step 3: Переписать `main.rs` на facade.** Файл читается как байты: размер проверяет facade (`P9001`), UTF-8 — CLI (`P9005`). Литерал `.ksr`-подсказки остаётся ровно один раз в `main.rs`.
+- [ ] **Step 3: Переписать `main.rs` на facade.** Файл читается как байты: размер проверяет facade (`P9001`), UTF-8 — CLI (`P9005`). Литерал подсказки о прежнем расширении остаётся ровно один раз в `main.rs`.
 
 - [ ] **Step 4: Прогнать.**
 

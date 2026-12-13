@@ -14,7 +14,7 @@ probrel_syntax::codes! {
     SOURCE_NOT_UTF8 = "P9005";
     /// The extension is not `.probrel`.
     SOURCE_EXTENSION = "P9006";
-    /// The legacy `.ksr` extension.
+    /// The legacy source extension of the previous product name.
     LEGACY_EXTENSION = "P9007";
     /// A limit equal to `0`.
     BAD_LIMIT = "P9008";
