@@ -54,6 +54,7 @@ pub struct RunOptions {
 
 /// What a run was executed with.
 #[derive(Clone, Debug, Serialize)]
+#[non_exhaustive]
 pub struct ExecutionMetadata {
     pub seed: u64,
     pub limits: Limits,
@@ -64,7 +65,9 @@ pub struct ExecutionMetadata {
     pub input_sha256: Option<String>,
 }
 
+/// The result of `Engine::run` and `Engine::check_and_run`.
 #[derive(Clone, Debug, Serialize)]
+#[non_exhaustive]
 pub struct RunReport {
     pub status: Status,
     pub diagnostics: Vec<Diagnostic>,
@@ -186,7 +189,7 @@ impl Engine {
             None => self.execute(
                 source,
                 program.core(),
-                &program.source_sha256,
+                program.source_sha256(),
                 None,
                 &options,
             ),
@@ -194,7 +197,7 @@ impl Engine {
                 Ok(rewritten) => self.execute(
                     source,
                     &rewritten.core,
-                    &program.source_sha256,
+                    program.source_sha256(),
                     Some((rewritten.input_sha256, rewritten.map)),
                     &options,
                 ),

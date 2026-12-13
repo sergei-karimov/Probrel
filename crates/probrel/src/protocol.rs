@@ -14,6 +14,7 @@ pub const PROTOCOL: &str = "probrel.cli/v1";
 
 /// The source a command worked on. `sha256` is `null` when its text was not read.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
 pub struct SourceInfo {
     pub name: String,
     pub sha256: Option<String>,
@@ -39,6 +40,7 @@ impl SourceInfo {
 
 /// The one document a JSON-mode command prints.
 #[derive(Clone, Debug, Serialize)]
+#[non_exhaustive]
 pub struct CliDocument {
     pub protocol: &'static str,
     pub command: Option<&'static str>,

@@ -39,8 +39,13 @@ fn run_captures_output_and_metadata() {
     let report = Engine::new().check_and_run(Source::new("coin.probrel", COIN), opts(7));
     assert_eq!(report.status, Status::Ok, "{:?}", report.diagnostics);
     let mut expected = Vec::new();
+    // The same program, lowered without the facade.
+    let parsed = probrel_syntax::parse(COIN);
+    let hir = probrel_types::check(&parsed.program)
+        .hir
+        .expect("coin checks");
     probrel_infer::run_program(
-        compile("coin.probrel", COIN).core(),
+        &probrel_core::lower(&hir),
         &mut expected,
         &probrel_infer::Limits::default(),
         7,
@@ -54,6 +59,10 @@ fn run_captures_output_and_metadata() {
     assert_eq!(e.seed, 7);
     assert_eq!(e.limits, Limits::default());
     assert_eq!(e.source_sha256, sha256_hex_of(COIN));
+    assert_eq!(
+        e.source_sha256,
+        compile("coin.probrel", COIN).source_sha256()
+    );
     assert_eq!(e.source_sha256.len(), 64);
     assert_eq!(e.engine_version, env!("CARGO_PKG_VERSION"));
     assert!(e.input_sha256.is_none());

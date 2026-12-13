@@ -48,7 +48,7 @@ struct Inner {
 #[derive(Clone, Debug)]
 pub struct CompiledProgram {
     inner: Arc<Inner>,
-    pub source_sha256: String,
+    source_sha256: String,
 }
 
 impl CompiledProgram {
@@ -56,7 +56,12 @@ impl CompiledProgram {
         &self.inner.source
     }
 
-    pub fn core(&self) -> &probrel_core::Program {
+    /// The sha256 of the source text, lowercase hex.
+    pub fn source_sha256(&self) -> &str {
+        &self.source_sha256
+    }
+
+    pub(crate) fn core(&self) -> &probrel_core::Program {
         &self.inner.program
     }
 }

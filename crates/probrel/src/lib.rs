@@ -1,15 +1,15 @@
 //! The Probrel facade: the v1 diagnostic model, the code registries and the engine.
 
-pub mod cancel;
-pub mod diagnostic;
-pub mod engine;
+mod cancel;
+mod diagnostic;
+mod engine;
 pub mod host_codes;
 pub(crate) mod native;
 pub mod output;
 pub mod protocol;
 pub mod registry;
-pub mod report;
-pub mod run;
+mod report;
+mod run;
 
 pub use cancel::CancelToken;
 pub use diagnostic::{Diagnostic, Label, Phase, Position, Primary, Severity, SourceRange, Span};

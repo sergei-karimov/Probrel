@@ -66,7 +66,7 @@ let outputs: Vec<Vec<String>> = (0..4u64)
 ```
 
 The same program, seed and limits give the same output.
-`program.source_sha256` is the sha256 of the source text.
+`program.source_sha256()` is the sha256 of the source text.
 
 ## RunOptions and Limits
 
@@ -163,6 +163,19 @@ Every report has `status: Status` and `diagnostics: Vec<Diagnostic>`.
 also has the public fields `engine_version` and `source_sha256`; they are not
 serialized (in the JSON document they are `engine_version` and `source.sha256`).
 `DumpReport` adds `stage` and `output`.
+
+The reports, `Diagnostic`, `Primary`, `Label`, `Span`, `Position`,
+`SourceRange`, `ExecutionMetadata`, `CliDocument` and `SourceInfo` are built by
+the engine and are `#[non_exhaustive]`: read their fields, but do not build them
+with a struct literal or match them exhaustively, because fields may be added in
+0.3.x. A host diagnostic of your own is `Diagnostic::host(code, message,
+source)`. `RunOptions` and `Limits` are plain structs you fill in yourself.
+
+Everything is imported from the crate root (`probrel::Engine`,
+`probrel::RunReport` and so on). Three modules stay public as namespaces:
+`probrel::registry` (the code tables), `probrel::host_codes` (the `P9xxx`
+constants) and `probrel::protocol` (the JSON envelope); `probrel::output` holds
+`split_output`.
 
 `Diagnostic` has the v1 shape: `code`, `severity` (`error` or `warning`),
 `phase`, `message_key`, `message`, `primary` (`source`, `span` in bytes,

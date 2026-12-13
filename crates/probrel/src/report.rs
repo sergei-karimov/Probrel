@@ -16,13 +16,17 @@ pub enum DumpStage {
     Core,
 }
 
+/// The result of `Engine::check`.
 #[derive(Clone, Debug, Serialize)]
+#[non_exhaustive]
 pub struct CheckReport {
     pub status: Status,
     pub diagnostics: Vec<Diagnostic>,
 }
 
+/// The result of `Engine::compile`.
 #[derive(Clone, Debug, Serialize)]
+#[non_exhaustive]
 pub struct CompileReport {
     pub status: Status,
     pub diagnostics: Vec<Diagnostic>,
@@ -30,7 +34,9 @@ pub struct CompileReport {
     pub program: Option<CompiledProgram>,
 }
 
+/// The result of `Engine::dump`.
 #[derive(Clone, Debug, Serialize)]
+#[non_exhaustive]
 pub struct DumpReport {
     pub status: Status,
     pub diagnostics: Vec<Diagnostic>,

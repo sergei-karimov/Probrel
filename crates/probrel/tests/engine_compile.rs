@@ -54,10 +54,10 @@ fn compile_gives_a_program_only_without_errors() {
     let ok = engine.compile(Source::new("coin.probrel", COIN));
     assert_eq!(ok.status, Status::Ok);
     let program = ok.program.expect("program");
-    assert_eq!(program.source_sha256.len(), 64);
+    assert_eq!(program.source_sha256().len(), 64);
     assert!(
         program
-            .source_sha256
+            .source_sha256()
             .chars()
             .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
     );

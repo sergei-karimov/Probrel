@@ -6,6 +6,7 @@ use crate::registry;
 
 /// Half-open byte range `[start_byte, end_byte)` in the text the user passed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
 pub struct Span {
     pub start_byte: usize,
     pub end_byte: usize,
@@ -13,12 +14,15 @@ pub struct Span {
 
 /// A zero-based line/character position (filled from stage 4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
 pub struct Position {
     pub line: u32,
     pub character: u32,
 }
 
+/// A line/character range (filled from stage 4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
 pub struct SourceRange {
     pub start: Position,
     pub end: Position,
@@ -44,20 +48,27 @@ pub enum Phase {
     Host,
 }
 
+/// Where a diagnostic points: the source name and, unless it is a host
+/// diagnostic, a span.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
 pub struct Primary {
     pub source: String,
     pub span: Option<Span>,
     pub range: Option<SourceRange>,
 }
 
+/// A secondary span with its own message.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
 pub struct Label {
     pub message: String,
     pub span: Span,
 }
 
+/// A diagnostic in the v1 shape.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
 pub struct Diagnostic {
     pub code: &'static str,
     pub severity: Severity,
@@ -80,7 +91,7 @@ impl Diagnostic {
     /// Converts an internal diagnostic; `source` is the name shown as `primary.source`.
     ///
     /// Panics on a code with no registry row; the registry test rules that out.
-    pub fn from_internal(d: &probrel_syntax::Diagnostic, source: &str) -> Diagnostic {
+    pub(crate) fn from_internal(d: &probrel_syntax::Diagnostic, source: &str) -> Diagnostic {
         let (phase, message_key) = registry::describe(d.code)
             .unwrap_or_else(|| panic!("diagnostic code {} has no registry row", d.code));
         Diagnostic {
@@ -159,5 +170,44 @@ impl Diagnostic {
             }
             None => format!("[{}] probrel: {}\n", self.code, self.message),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_diagnostic_serializes_to_the_v1_shape() {
+        let mut internal = probrel_syntax::Diagnostic::new(
+            probrel_types::codes::TYPE_MISMATCH,
+            "ожидался Int, получен String",
+            probrel_syntax::Span::new(41, 44),
+        );
+        internal.labels.push((
+            probrel_syntax::Span::new(41, 44),
+            "это выражение имеет тип String".to_owned(),
+        ));
+        let d = Diagnostic::from_internal(&internal, "model.probrel");
+        assert_eq!(
+            serde_json::to_value(&d).unwrap(),
+            serde_json::json!({
+                "code": "P0201",
+                "severity": "error",
+                "phase": "type",
+                "message_key": "type.mismatch",
+                "message": "ожидался Int, получен String",
+                "primary": {
+                    "source": "model.probrel",
+                    "span": { "start_byte": 41, "end_byte": 44 },
+                    "range": null
+                },
+                "labels": [
+                    { "message": "это выражение имеет тип String",
+                      "span": { "start_byte": 41, "end_byte": 44 } }
+                ],
+                "notes": []
+            })
+        );
     }
 }

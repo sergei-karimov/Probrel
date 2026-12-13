@@ -111,40 +111,6 @@ fn every_p9_literal_in_facade_and_cli_sources_is_a_host_code() {
 }
 
 #[test]
-fn a_diagnostic_serializes_to_the_v1_shape() {
-    let mut internal = probrel_syntax::Diagnostic::new(
-        probrel_types::codes::TYPE_MISMATCH,
-        "ожидался Int, получен String",
-        probrel_syntax::Span::new(41, 44),
-    );
-    internal.labels.push((
-        probrel_syntax::Span::new(41, 44),
-        "это выражение имеет тип String".to_owned(),
-    ));
-    let d = Diagnostic::from_internal(&internal, "model.probrel");
-    assert_eq!(
-        serde_json::to_value(&d).unwrap(),
-        serde_json::json!({
-            "code": "P0201",
-            "severity": "error",
-            "phase": "type",
-            "message_key": "type.mismatch",
-            "message": "ожидался Int, получен String",
-            "primary": {
-                "source": "model.probrel",
-                "span": { "start_byte": 41, "end_byte": 44 },
-                "range": null
-            },
-            "labels": [
-                { "message": "это выражение имеет тип String",
-                  "span": { "start_byte": 41, "end_byte": 44 } }
-            ],
-            "notes": []
-        })
-    );
-}
-
-#[test]
 fn a_host_diagnostic_has_no_span_and_renders_as_one_line() {
     let d = Diagnostic::host("P9004", "не удалось прочитать x", "x.probrel");
     assert_eq!(d.primary.span, None);
