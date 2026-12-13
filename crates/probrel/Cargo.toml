@@ -1,0 +1,17 @@
+[package]
+name = "probrel"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description.workspace = true
+
+[dependencies]
+probrel-syntax.workspace = true
+probrel-types.workspace = true
+probrel-core.workspace = true
+probrel-machine.workspace = true
+probrel-infer.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true

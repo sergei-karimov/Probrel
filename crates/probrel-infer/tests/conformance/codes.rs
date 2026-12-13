@@ -84,6 +84,11 @@ fn every_code_in_the_sources_is_in_a_registry() {
     let registered = registered();
     let mut unregistered: Vec<String> = Vec::new();
     for (code, path) in literals_in_sources() {
+        // Host codes (P9xxx) are not language codes; the facade's own registry test
+        // checks them against `probrel::host_codes`.
+        if code.starts_with("P9") {
+            continue;
+        }
         if !registered.contains(code.as_str()) {
             unregistered.push(format!("{code} в {}", path.display()));
         }
