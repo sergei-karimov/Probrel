@@ -781,3 +781,49 @@ fn input_errors_have_host_codes_in_the_cli() {
         "{stderr}"
     );
 }
+
+#[test]
+fn i64_min_input_reaches_the_program_through_the_cli() {
+    let program = source_file(
+        "int_min.probrel",
+        "record R { n: Int }\nlet r = R { // native-input: r\n    n: 0\n}\nprint(r.n)\n",
+    );
+    let input = source_file("int_min.json", r#"{"n":-9223372036854775808}"#);
+    let out = probrel(&[
+        "run",
+        program.to_str().unwrap(),
+        "--input",
+        input.to_str().unwrap(),
+    ]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap(),
+        "-9223372036854775808\n"
+    );
+}
+
+#[test]
+fn an_error_inside_a_multibyte_placeholder_renders_without_a_panic() {
+    // The commented declaration is read first, so the built literal has a type
+    // error inside the replaced region; the placeholder holds multi-byte text.
+    let program = source_file(
+        "multibyte_placeholder.probrel",
+        "// record C { name: String }\nrecord C { name: Int }\nlet c = C { // native-input: c\n    // ёжик в тумане\n    name: 1\n}\nprint(c.name)\n",
+    );
+    let input = source_file("multibyte_placeholder.json", r#"{"name":"ёёёёёёёёёёёё"}"#);
+    let out = probrel(&[
+        "run",
+        program.to_str().unwrap(),
+        "--input",
+        input.to_str().unwrap(),
+    ]);
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("P0201"), "{stderr}");
+    assert!(!stderr.contains("panicked"), "{stderr}");
+}

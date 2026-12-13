@@ -20,20 +20,35 @@ pub struct SpanMap {
 }
 
 impl SpanMap {
-    /// Maps a byte offset of the rewritten text to the user's text.
+    /// Maps a byte offset outside the replaced region of the rewritten text to the
+    /// user's text. An offset inside the region maps to its start.
     pub fn map(&self, byte: usize) -> usize {
         if byte < self.start {
             byte
         } else if byte >= self.new_end {
             byte - self.new_end + self.old_end
         } else {
-            self.start + (byte - self.start).min(self.old_end - self.start)
+            self.start
         }
     }
 
+    /// A span that touches the replaced region covers the whole original region
+    /// `[start, old_end)`, so no mapped span ends inside a character the user wrote.
     fn map_span(&self, span: &mut Span) {
-        span.start_byte = self.map(span.start_byte);
-        span.end_byte = self.map(span.end_byte);
+        let (a, b) = (span.start_byte, span.end_byte);
+        let inside = |x: usize| (self.start..self.new_end).contains(&x);
+        let touches = (a < self.new_end && b > self.start) || (a == b && inside(a));
+        if touches {
+            span.start_byte = a.min(self.start);
+            span.end_byte = if b > self.new_end {
+                self.map(b)
+            } else {
+                self.old_end
+            };
+        } else {
+            span.start_byte = self.map(a);
+            span.end_byte = self.map(b);
+        }
     }
 
     /// Maps the primary span and every label of `d`.
@@ -217,7 +232,7 @@ fn int_literal(value: &serde_json::Value, field: &str) -> Result<String, NativeE
         )
     };
     if let Some(x) = value.as_i64() {
-        return Ok(x.to_string());
+        return Ok(int_text(x));
     }
     if value.as_u64().is_some() {
         return Err(out_of_range());
@@ -226,12 +241,23 @@ fn int_literal(value: &serde_json::Value, field: &str) -> Result<String, NativeE
         Some(f) if f.is_finite() && f.fract() == 0.0 => {
             // 2^63 is exactly representable; i64 covers [-2^63, 2^63).
             if (-9_223_372_036_854_775_808.0..9_223_372_036_854_775_808.0).contains(&f) {
-                Ok((f as i64).to_string())
+                Ok(int_text(f as i64))
             } else {
                 Err(out_of_range())
             }
         }
         _ => Err(wrong_type(format!("поле `{field}` должно быть целым"))),
+    }
+}
+
+/// Source text of an `Int`. A negative literal is unary minus applied to a positive
+/// literal, and `9223372036854775808` overflows, so `i64::MIN` is written as an
+/// expression.
+fn int_text(x: i64) -> String {
+    if x == i64::MIN {
+        format!("({} - 1)", i64::MIN + 1)
+    } else {
+        x.to_string()
     }
 }
 
@@ -249,22 +275,100 @@ mod tests {
     use super::*;
 
     #[test]
-    fn span_map_maps_around_the_replacement() {
+    fn offsets_outside_the_region_shift() {
         let m = SpanMap {
             start: 10,
             old_end: 30,
             new_end: 15,
         };
         assert_eq!(m.map(4), 4);
-        assert_eq!(m.map(12), 12);
+        assert_eq!(m.map(10), 10);
+        assert_eq!(m.map(12), 10);
         assert_eq!(m.map(15), 30);
         assert_eq!(m.map(20), 35);
+    }
+
+    fn mapped(m: &SpanMap, start_byte: usize, end_byte: usize) -> (usize, usize) {
+        let mut span = Span {
+            start_byte,
+            end_byte,
+        };
+        m.map_span(&mut span);
+        (span.start_byte, span.end_byte)
+    }
+
+    #[test]
+    fn spans_touching_the_region_cover_all_of_it() {
+        // The region grew: [10, 14) of the user's text is [10, 20) here.
         let m = SpanMap {
             start: 10,
             old_end: 14,
             new_end: 20,
         };
-        assert_eq!(m.map(18), 14);
-        assert_eq!(m.map(20), 14);
+        assert_eq!(mapped(&m, 2, 8), (2, 8));
+        assert_eq!(mapped(&m, 2, 10), (2, 10));
+        assert_eq!(mapped(&m, 20, 25), (14, 19));
+        assert_eq!(mapped(&m, 12, 18), (10, 14));
+        assert_eq!(mapped(&m, 15, 15), (10, 14));
+        assert_eq!(mapped(&m, 18, 22), (10, 16));
+        assert_eq!(mapped(&m, 5, 12), (5, 14));
+        assert_eq!(mapped(&m, 5, 25), (5, 19));
+        // The region shrank: [10, 30) is [10, 15) here.
+        let m = SpanMap {
+            start: 10,
+            old_end: 30,
+            new_end: 15,
+        };
+        assert_eq!(mapped(&m, 11, 12), (10, 30));
+        assert_eq!(mapped(&m, 14, 40), (10, 55));
+    }
+
+    #[test]
+    fn a_label_straddling_the_region_is_widened() {
+        let m = SpanMap {
+            start: 10,
+            old_end: 14,
+            new_end: 20,
+        };
+        let mut d = Diagnostic::host(host_codes::INPUT_MARKER, "x", "p.probrel");
+        d.primary.span = Some(Span {
+            start_byte: 21,
+            end_byte: 23,
+        });
+        d.labels.push(crate::diagnostic::Label {
+            message: "label".to_owned(),
+            span: Span {
+                start_byte: 4,
+                end_byte: 16,
+            },
+        });
+        m.map_diagnostic(&mut d);
+        assert_eq!(
+            d.primary.span,
+            Some(Span {
+                start_byte: 15,
+                end_byte: 17
+            })
+        );
+        assert_eq!(
+            d.labels[0].span,
+            Span {
+                start_byte: 4,
+                end_byte: 14
+            }
+        );
+    }
+
+    #[test]
+    fn i64_min_is_an_expression() {
+        assert_eq!(
+            int_literal(&serde_json::json!(i64::MIN), "x").unwrap(),
+            "(-9223372036854775807 - 1)"
+        );
+        assert_eq!(int_literal(&serde_json::json!(-5), "x").unwrap(), "-5");
+        assert_eq!(
+            int_literal(&serde_json::json!(i64::MIN as f64), "x").unwrap(),
+            "(-9223372036854775807 - 1)"
+        );
     }
 }

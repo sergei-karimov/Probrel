@@ -161,3 +161,37 @@ fn string_fields_with_escapes_and_unicode_reach_the_program() {
     assert_eq!(r.status, Status::Ok, "{:?}", r.diagnostics.first());
     assert_eq!(r.output, vec![format!("{name:?}")]);
 }
+
+#[test]
+fn i64_min_reaches_the_program() {
+    let src = SRC.replace("company.size / 0", "company.size");
+    for size in [i64::MIN, i64::MAX, -1] {
+        let r = run(&src, Some(json!({"name": "x", "size": size})));
+        assert_eq!(r.status, Status::Ok, "{size}: {:?}", r.diagnostics);
+        assert_eq!(r.output, vec![size.to_string()]);
+    }
+}
+
+/// The record declaration the rewriter reads first is the commented one, so the
+/// literal it builds has a `String` where the program wants an `Int`: a compile
+/// error inside the replaced literal. The placeholder holds multi-byte text.
+const MULTIBYTE_PLACEHOLDER: &str = "// record C { name: String }\nrecord C { name: Int }\nlet c = C { // native-input: c\n    // ёжик в тумане\n    name: 1\n}\nprint(c.name)\n";
+
+#[test]
+fn an_error_inside_the_literal_covers_the_whole_placeholder() {
+    let src = MULTIBYTE_PLACEHOLDER;
+    let r = run(src, Some(json!({"name": "ёёёёёёёёёёёёёёёёёёёёёёёё"})));
+    assert_eq!(r.status, Status::CompileError, "{:?}", r.diagnostics);
+    let start = src.find("let c").unwrap();
+    let end = src.rfind('}').unwrap() + 1;
+    for d in &r.diagnostics {
+        let s = d.primary.span.expect("span");
+        assert_eq!((s.start_byte, s.end_byte), (start, end), "{d:?}");
+        for label in &d.labels {
+            assert!(src.is_char_boundary(label.span.start_byte), "{d:?}");
+            assert!(src.is_char_boundary(label.span.end_byte), "{d:?}");
+        }
+        // Rendering slices the user's text at the span: it must not panic.
+        assert!(d.render(src, false).contains(d.code));
+    }
+}
