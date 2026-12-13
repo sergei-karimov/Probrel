@@ -189,22 +189,25 @@ impl Engine {
             probrel_infer::run_program_with(program.core(), &mut out, &limits, options.seed, &stop);
         let overflowed = out.overflowed;
         let output = out.into_lines();
-        let (status, diagnostics) = match result {
-            // The machine looks at the stop only now and then, so a short run can
-            // end normally after its output was already cut.
-            Ok(()) if overflowed => (
+        // The machine looks at the stop only now and then, so a run can end normally
+        // or fail otherwise after its output was already cut. P9002 explains the cut.
+        let (status, diagnostics) = if overflowed {
+            (
                 Status::RuntimeError,
                 vec![Diagnostic::host(
                     host_codes::OUTPUT_LIMIT,
                     OUTPUT_LIMIT_MESSAGE,
                     &source.name,
                 )],
-            ),
-            Ok(()) => (Status::Ok, Vec::new()),
-            Err(error) => (
-                Status::RuntimeError,
-                vec![Diagnostic::from_internal(&error.diagnostic(), &source.name)],
-            ),
+            )
+        } else {
+            match result {
+                Ok(()) => (Status::Ok, Vec::new()),
+                Err(error) => (
+                    Status::RuntimeError,
+                    vec![Diagnostic::from_internal(&error.diagnostic(), &source.name)],
+                ),
+            }
         };
         RunReport {
             status,

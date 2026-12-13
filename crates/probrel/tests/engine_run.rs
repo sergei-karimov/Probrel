@@ -199,22 +199,62 @@ fn compile_once_run_many_with_seeds_is_deterministic() {
 }
 
 #[test]
+fn overflow_then_another_error_still_reports_p9002() {
+    let text = format!("{}print(1 / 0)\n", printing(10_001));
+    let report = Engine::new().check_and_run(Source::new("o.probrel", text), opts(1));
+    assert_eq!(report.status, Status::RuntimeError);
+    assert_eq!(report.diagnostics.len(), 1);
+    assert_eq!(report.diagnostics[0].code, "P9002");
+    assert_eq!(report.output.len(), 10_000);
+}
+
+#[test]
 fn parallel_runs_do_not_share_stop() {
+    use std::sync::Barrier;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
     let program = Arc::new(compile("coin.probrel", COIN));
     let over = Arc::new(compile("over.probrel", &printing(10_001)));
     let reference = Engine::new().run(&program, opts(7)).output;
+    let barrier = Arc::new(Barrier::new(9));
+    let overflow_done = Arc::new(AtomicBool::new(false));
     let mut handles = Vec::new();
     for _ in 0..8 {
-        let p = Arc::clone(&program);
-        handles.push(std::thread::spawn(move || Engine::new().run(&p, opts(7))));
+        let (p, b, d, r) = (
+            Arc::clone(&program),
+            Arc::clone(&barrier),
+            Arc::clone(&overflow_done),
+            reference.clone(),
+        );
+        handles.push(std::thread::spawn(move || {
+            b.wait();
+            // Keep running until the overflowing run is over, so the runs overlap.
+            loop {
+                let report = Engine::new().run(&p, opts(7));
+                assert_eq!(report.status, Status::Ok);
+                assert_eq!(report.output, r);
+                if d.load(Ordering::SeqCst) {
+                    break;
+                }
+            }
+        }));
     }
-    let o = Arc::clone(&over);
-    let overflow = std::thread::spawn(move || Engine::new().run(&o, opts(1)));
-    for h in handles {
-        let r = h.join().unwrap();
-        assert_eq!(r.status, Status::Ok);
-        assert_eq!(r.output, reference);
-    }
+    let (o, b, d) = (
+        Arc::clone(&over),
+        Arc::clone(&barrier),
+        Arc::clone(&overflow_done),
+    );
+    let overflow = std::thread::spawn(move || {
+        b.wait();
+        let report = Engine::new().run(&o, opts(1));
+        d.store(true, Ordering::SeqCst);
+        report
+    });
     let r = overflow.join().unwrap();
+    for h in handles {
+        h.join().unwrap();
+    }
+    assert_eq!(r.status, Status::RuntimeError);
     assert_eq!(r.diagnostics.last().unwrap().code, "P9002");
+    assert_eq!(r.output.len(), 10_000);
 }
