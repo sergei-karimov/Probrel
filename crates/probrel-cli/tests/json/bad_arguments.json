@@ -6,7 +6,9 @@
       "labels": [],
       "message": "the following required arguments were not provided:",
       "message_key": "host.bad_arguments",
-      "notes": [],
+      "notes": [
+        "<FILE>"
+      ],
       "phase": "host",
       "primary": {
         "range": null,

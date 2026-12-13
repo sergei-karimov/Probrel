@@ -14,6 +14,7 @@ mod run;
 pub use cancel::CancelToken;
 pub use diagnostic::{Diagnostic, Label, Phase, Position, Primary, Severity, SourceRange, Span};
 pub use engine::{CompiledProgram, Engine, MAX_SOURCE_BYTES, Source};
+pub use native::MAX_INPUT_BYTES;
 pub use protocol::{CliDocument, SourceInfo};
 pub use registry::Status;
 pub use report::{CheckReport, CompileReport, DumpReport, DumpStage};

@@ -849,3 +849,51 @@ fn input_floats_parse_exactly() {
         "985.6906946328695\n"
     );
 }
+
+#[test]
+fn an_oversized_input_file_is_rejected_before_it_is_read() {
+    let program = source_file("sparse_input.probrel", "print(1)\n");
+    let input = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("sparse_input.json");
+    // A sparse 4 GiB file: reading it whole would take seconds and gigabytes.
+    let file = std::fs::File::create(&input).unwrap();
+    file.set_len(4 << 30).unwrap();
+    drop(file);
+    let start = std::time::Instant::now();
+    let out = probrel(&[
+        "run",
+        program.to_str().unwrap(),
+        "--input",
+        input.to_str().unwrap(),
+    ]);
+    let _ = std::fs::remove_file(&input);
+    assert_eq!(out.status.code(), Some(64));
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(stderr.starts_with("[P9011] probrel: "), "{stderr}");
+    assert!(start.elapsed() < std::time::Duration::from_secs(2));
+}
+
+#[test]
+fn zero_fuel_exits_64_with_and_without_input() {
+    let program = source_file(
+        "zero_fuel_input.probrel",
+        "record R { n: Int }\nlet r = R { // native-input: r\n    n: 0\n}\nlet z: Int = \"s\"\nprint(r.n)\n",
+    );
+    let input = source_file("zero_fuel_input.json", r#"{"n":1}"#);
+    let path = program.to_str().unwrap();
+    for args in [
+        vec!["run", path, "--fuel", "0"],
+        vec![
+            "run",
+            path,
+            "--fuel",
+            "0",
+            "--input",
+            input.to_str().unwrap(),
+        ],
+    ] {
+        let out = probrel(&args);
+        assert_eq!(out.status.code(), Some(64), "{args:?}");
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert!(stderr.starts_with("[P9008] probrel: "), "{stderr}");
+    }
+}

@@ -5,7 +5,7 @@
 use crate::diagnostic::{Diagnostic, Span};
 use crate::host_codes;
 
-/// The most bytes of serialized input.
+/// The most bytes of native input, serialized canonically.
 pub const MAX_INPUT_BYTES: usize = 4 * 1024 * 1024;
 
 const MARKER: &str = "// native-input:";
@@ -75,7 +75,7 @@ pub fn serialize_input(input: &serde_json::Value) -> Result<String, NativeError>
         return Err((
             host_codes::INPUT_TOO_LARGE,
             format!(
-                "input is {} bytes, the limit is {MAX_INPUT_BYTES}",
+                "вход занимает {} байт, предел {MAX_INPUT_BYTES}",
                 serialized.len()
             ),
         ));

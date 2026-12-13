@@ -76,7 +76,9 @@ Argument errors in JSON mode (an unknown flag, a missing argument, a value that
 does not parse) give one `P9009` document. It has no source, so `source` is
 `null`, `command` is the command if it was recognized, and
 `diagnostics[0].primary.source` is the sentinel string `"<arguments>"`, with
-`span` and `range` `null`. `--help` and `--version` stay human text with exit
+`span` and `range` `null`. `message` is the first line of clap's error; its
+other non-empty lines, trimmed and without the `Usage:` and `--help` footer, are
+in `notes` (for a missing file, `["<FILE>"]`). `--help` and `--version` stay human text with exit
 code `0`, even together with `--format json`.
 
 ## Rules of v1
@@ -117,7 +119,7 @@ Errors of the environment around a program have codes `P9001` to `P9020`, phase
 | `P9005` | `host.source_not_utf8` | `usage_error` | the source is not UTF-8 |
 | `P9006` | `host.source_extension` | `usage_error` | the extension is not `.probrel` |
 | `P9007` | `host.legacy_extension` | `usage_error` | the extension of the previous product name |
-| `P9008` | `host.bad_limit` | `usage_error` | a limit equal to `0` |
+| `P9008` | `host.bad_limit` | `usage_error` | a limit equal to `0`; checked before the source is compiled and the input applied |
 | `P9009` | `host.bad_arguments` | `usage_error` | the CLI arguments did not parse |
 | `P9010` | `host.input_unreadable` | `usage_error` | the `--input` file could not be read |
 | `P9011` | `host.input_too_large` | `usage_error` | the input is over 4 MiB |
@@ -127,7 +129,7 @@ Errors of the environment around a program have codes `P9001` to `P9020`, phase
 | `P9015` | `host.input_missing_field` | `usage_error` | a record field is missing from the input |
 | `P9016` | `host.input_extra_field` | `usage_error` | the input has an extra field |
 | `P9017` | `host.input_wrong_type` | `usage_error` | a field has the wrong or an unsupported type |
-| `P9018` | `host.input_unrepresentable` | `usage_error` | a number is not a valid `Int` or `Float` |
+| `P9018` | `host.input_unrepresentable` | `usage_error` | a number is not a valid `Int` or `Float`, including a number in the `--input` file that does not fit a `Float` (`1e400`) |
 | `P9020` | `host.cancelled` | `runtime_error` | the run was cancelled through `CancelToken` (library only) |
 
 `P9019` is unused. Language codes `P0001` to `P0514` are in

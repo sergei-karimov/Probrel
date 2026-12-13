@@ -1,4 +1,4 @@
-use std::io::{IsTerminal, Write};
+use std::io::{IsTerminal, Read, Write};
 use std::panic::{self, UnwindSafe};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -6,7 +6,7 @@ use std::process::ExitCode;
 use clap::error::ErrorKind;
 use clap::{Parser, Subcommand, ValueEnum};
 use probrel::{
-    CliDocument, Diagnostic, DumpStage, Engine, Limits, MAX_SOURCE_BYTES, RunOptions, Severity,
+    CliDocument, Diagnostic, DumpStage, Engine, Limits, MAX_INPUT_BYTES, RunOptions, Severity,
     Source, SourceInfo, Status, host_codes,
 };
 
@@ -16,15 +16,6 @@ use source_path::SourcePathError;
 
 /// Exit code of an internal error (a panic).
 const EXIT_INTERNAL: u8 = 70;
-
-/// Default step limit of `run` (spec § 8).
-const DEFAULT_FUEL: u64 = 100_000_000;
-
-/// Default limit on the paths `Enumerate` may complete (spec § 7.6).
-const DEFAULT_MAX_PATHS: u64 = 1_000_000;
-
-/// Default depth of nested `infer` (spec § 7.6).
-const DEFAULT_MAX_DEPTH: u32 = 16;
 
 const LEGACY_EXTENSION_MESSAGE: &str =
     "probrel: расширение `.ksr` принадлежит прежнему имени Kestrel; переименуйте файл в `.probrel`";
@@ -55,16 +46,16 @@ enum Command {
         #[arg(long)]
         input: Option<PathBuf>,
         /// Предел числа шагов машины на одно выполнение.
-        #[arg(long, default_value_t = DEFAULT_FUEL)]
+        #[arg(long, default_value_t = Limits::default().fuel)]
         fuel: u64,
         /// Seed генератора: один и тот же seed даёт тот же вывод.
         #[arg(long, default_value_t = 0)]
         seed: u64,
         /// Предел числа путей, которые перебирает `Enumerate`.
-        #[arg(long, default_value_t = DEFAULT_MAX_PATHS)]
+        #[arg(long, default_value_t = Limits::default().max_paths)]
         max_paths: u64,
         /// Предел вложенности `infer`.
-        #[arg(long, default_value_t = DEFAULT_MAX_DEPTH)]
+        #[arg(long, default_value_t = Limits::default().max_depth)]
         max_depth: u32,
         #[arg(long, value_enum, default_value_t = Format::Human)]
         format: Format,
@@ -129,12 +120,13 @@ fn report_parse_error(err: &clap::Error) -> u8 {
             .collect();
         if json_requested(&args) {
             let rendered = err.render().to_string();
-            let first = rendered.lines().next().unwrap_or_default();
-            let message = first.strip_prefix("error: ").unwrap_or(first);
+            let (message, notes) = clap_message(&rendered);
             let command = args
                 .first()
                 .and_then(|a| ["check", "run", "dump"].into_iter().find(|c| c == a));
-            let diagnostic = Diagnostic::host(host_codes::BAD_ARGUMENTS, message, "<arguments>");
+            let mut diagnostic =
+                Diagnostic::host(host_codes::BAD_ARGUMENTS, message, "<arguments>");
+            diagnostic.notes = notes;
             return emit(&CliDocument::usage(command, diagnostic));
         }
     }
@@ -146,6 +138,23 @@ fn report_parse_error(err: &clap::Error) -> u8 {
     };
     let _ = err.print();
     code
+}
+
+/// Splits a rendered clap error into the message (its first line, without
+/// `error: `) and notes: the other non-empty lines, trimmed, without the usage
+/// and `--help` footer.
+fn clap_message(rendered: &str) -> (String, Vec<String>) {
+    let mut lines = rendered.lines();
+    let first = lines.next().unwrap_or_default();
+    let message = first.strip_prefix("error: ").unwrap_or(first).to_owned();
+    let notes = lines
+        .map(str::trim)
+        .filter(|l| {
+            !l.is_empty() && !l.starts_with("Usage:") && !l.starts_with("For more information")
+        })
+        .map(str::to_owned)
+        .collect();
+    (message, notes)
 }
 
 /// Whether the raw arguments ask for `--format json`.
@@ -304,32 +313,57 @@ fn load_source(path: &Path) -> Result<Source, Box<Diagnostic>> {
     Ok(Source::new(name, text))
 }
 
-/// Reads the `--input` file as JSON; the engine checks what the JSON holds.
+/// Reads the `--input` file as JSON; the engine checks what the JSON holds. The
+/// size is checked before the file is read whole.
 fn read_input(path: &Path) -> Result<serde_json::Value, Box<Diagnostic>> {
     let name = path.display().to_string();
-    let bytes = std::fs::read(path).map_err(|err| {
+    let unreadable = |err: std::io::Error| {
         Box::new(Diagnostic::host(
             host_codes::INPUT_UNREADABLE,
             format!("Native input: не удалось прочитать {name}: {err}"),
             &name,
         ))
-    })?;
-    if bytes.len() > MAX_SOURCE_BYTES {
-        return Err(Box::new(Diagnostic::host(
-            host_codes::INPUT_TOO_LARGE,
-            format!(
-                "Native input: файл {name} занимает {} байт, предел {MAX_SOURCE_BYTES}",
-                bytes.len()
-            ),
-            &name,
-        )));
-    }
-    serde_json::from_slice(&bytes).map_err(|err| {
+    };
+    let too_large = || {
         Box::new(Diagnostic::host(
-            host_codes::INPUT_INVALID_JSON,
-            format!("Native input: некорректный JSON: {err}"),
+            host_codes::INPUT_TOO_LARGE,
+            format!("Native input: файл {name} больше предела в {MAX_INPUT_BYTES} байт"),
             &name,
         ))
+    };
+    let file = std::fs::File::open(path).map_err(unreadable)?;
+    let limit = MAX_INPUT_BYTES as u64;
+    if file
+        .metadata()
+        .is_ok_and(|meta| meta.is_file() && meta.len() > limit)
+    {
+        return Err(too_large());
+    }
+    // A pipe or a file that grew has no trustworthy length: read one byte past
+    // the limit at most.
+    let mut bytes = Vec::new();
+    file.take(limit + 1)
+        .read_to_end(&mut bytes)
+        .map_err(unreadable)?;
+    if bytes.len() as u64 > limit {
+        return Err(too_large());
+    }
+    serde_json::from_slice(&bytes).map_err(|err| {
+        // serde_json has no public error code for a number that does not fit an
+        // f64 (`1e400`); spec § 6.3 makes it P9018, not invalid JSON.
+        Box::new(if err.to_string().starts_with("number out of range") {
+            Diagnostic::host(
+                host_codes::INPUT_UNREPRESENTABLE,
+                format!("число в JSON не представимо допустимым Int или Float: {err}"),
+                &name,
+            )
+        } else {
+            Diagnostic::host(
+                host_codes::INPUT_INVALID_JSON,
+                format!("Native input: некорректный JSON: {err}"),
+                &name,
+            )
+        })
     })
 }
 

@@ -275,15 +275,18 @@ impl Engine {
     }
 
     /// Compiles `source` and, if it has no errors, runs it. Warnings of the
-    /// compilation come first in `diagnostics`.
+    /// compilation come first in `diagnostics`. A zero limit is reported before
+    /// the source is compiled.
     ///
     /// With `native_input` only the rewritten program is compiled, so a placeholder
     /// literal that is invalid on its own is fine.
     pub fn check_and_run(&self, source: Source, options: RunOptions) -> RunReport {
+        // Limits first on both paths: a zero limit is P9008 whatever the source
+        // and the input hold.
+        if let Some(report) = bad_limits(&options, &source) {
+            return report;
+        }
         if let Some(input) = &options.native_input {
-            if let Some(report) = bad_limits(&options, &source) {
-                return report;
-            }
             if let Some(d) = size_error(&source) {
                 return RunReport::failed(host_status(&d), vec![d]);
             }

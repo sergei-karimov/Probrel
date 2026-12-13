@@ -167,7 +167,7 @@ pub(crate) fn size_error(source: &Source) -> Option<Diagnostic> {
         Diagnostic::host(
             host_codes::SOURCE_TOO_LARGE,
             format!(
-                "source is {} bytes, the limit is {MAX_SOURCE_BYTES}",
+                "исходник занимает {} байт, предел {MAX_SOURCE_BYTES}",
                 source.text.len()
             ),
             &source.name,

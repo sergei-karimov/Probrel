@@ -45,6 +45,13 @@ fn oversized_source_is_p9001() {
     assert_eq!(report.status, Status::UsageError);
     assert_eq!(report.diagnostics.len(), 1);
     assert_eq!(report.diagnostics[0].code, "P9001");
+    assert_eq!(
+        report.diagnostics[0].message,
+        format!(
+            "исходник занимает {} байт, предел {MAX_SOURCE_BYTES}",
+            MAX_SOURCE_BYTES + 1
+        )
+    );
     assert_eq!(report.diagnostics[0].phase, Phase::Host);
 }
 

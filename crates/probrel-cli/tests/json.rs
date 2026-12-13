@@ -1,6 +1,7 @@
 //! The JSON CLI protocol (spec § 7): every outcome is one schema-valid document
 //! equal to a golden file. Run with `UPDATE_GOLDEN=1` to rewrite the goldens.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -204,6 +205,14 @@ fn bad_arguments_in_json_mode_are_a_document() {
             !message.is_empty() && !message.contains('\n'),
             "{message:?}"
         );
+        for note in doc["diagnostics"][0]["notes"].as_array().unwrap() {
+            let note = note.as_str().unwrap();
+            assert!(!note.is_empty() && note.trim() == note, "{note:?}");
+            assert!(
+                !note.starts_with("Usage:") && !note.starts_with("For more information"),
+                "{note:?}"
+            );
+        }
     }
     let doc = normalize(document(&probrel(&["run", "--format", "json"]), 64), None);
     assert_golden("bad_arguments", &doc);
@@ -223,6 +232,18 @@ fn help_and_version_stay_human_in_json_mode() {
     assert!(String::from_utf8(out.stdout).unwrap().contains("Usage:"));
 }
 
+const ENVELOPE_FIELDS: [&str; 9] = [
+    "protocol",
+    "command",
+    "status",
+    "engine_version",
+    "source",
+    "stage",
+    "diagnostics",
+    "output",
+    "execution",
+];
+
 #[test]
 fn all_envelope_fields_are_always_present() {
     let mut checked = 0;
@@ -230,8 +251,13 @@ fn all_envelope_fields_are_always_present() {
         let path = entry.unwrap().path();
         if path.extension().is_some_and(|e| e == "json") {
             let doc: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-            let keys: Vec<&String> = doc.as_object().unwrap().keys().collect();
-            assert_eq!(keys.len(), 9, "{}: {keys:?}", path.display());
+            let keys: BTreeSet<&str> = doc
+                .as_object()
+                .unwrap()
+                .keys()
+                .map(String::as_str)
+                .collect();
+            assert_eq!(keys, ENVELOPE_FIELDS.into(), "{}", path.display());
             checked += 1;
         }
     }
@@ -263,4 +289,30 @@ fn host_failures_with_a_known_source_keep_its_name() {
     assert_eq!(doc["diagnostics"][0]["code"], "P9006");
     assert_eq!(doc["source"]["name"], "notes.txt");
     assert_eq!(doc["source"]["sha256"], Value::Null);
+}
+
+#[test]
+fn a_number_out_of_range_in_the_input_is_p9018() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    let program = dir.join("json_huge_number.probrel");
+    std::fs::write(
+        &program,
+        "record R { rate: Float }\nlet r = R { // native-input: r\n    rate: 0.0\n}\nprint(r.rate)\n",
+    )
+    .unwrap();
+    let input = dir.join("json_huge_number.json");
+    std::fs::write(&input, r#"{"rate":1e400}"#).unwrap();
+    let doc = document(
+        &probrel(&[
+            "run",
+            program.to_str().unwrap(),
+            "--input",
+            input.to_str().unwrap(),
+            "--format",
+            "json",
+        ]),
+        64,
+    );
+    assert_eq!(doc["diagnostics"][0]["code"], "P9018");
+    assert_eq!(doc["diagnostics"][0]["primary"]["span"], Value::Null);
 }

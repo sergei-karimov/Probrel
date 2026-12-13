@@ -82,7 +82,8 @@ The same program, seed and limits give the same output.
 `Limits { fuel, max_paths, max_depth }` defaults to `100_000_000` machine steps,
 `1_000_000` paths of `Enumerate` and nested `infer` depth `16`. A zero value is
 not "unlimited": the run does not start and the report has `P9008` with status
-`UsageError`.
+`UsageError`. `check_and_run` checks the limits before it compiles the source or
+applies the input, so `P9008` is then the only diagnostic.
 
 The captured output is limited to 10 000 lines or 8 MiB, whichever comes first.
 The excess stops the run with `P9002` and the status `RuntimeError`; the lines

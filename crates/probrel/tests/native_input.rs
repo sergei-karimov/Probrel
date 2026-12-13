@@ -136,6 +136,11 @@ fn oversized_input_is_p9011() {
     );
     assert_eq!(r.status, Status::UsageError);
     assert_eq!(r.diagnostics[0].code, "P9011");
+    assert!(
+        r.diagnostics[0].message.starts_with("вход занимает "),
+        "{}",
+        r.diagnostics[0].message
+    );
 }
 
 #[test]
@@ -217,4 +222,25 @@ fn input_sha256_hashes_sorted_compact_json() {
         .map(|b| format!("{b:02x}"))
         .collect();
     assert_eq!(r.execution.unwrap().input_sha256, Some(expected));
+}
+
+#[test]
+fn a_zero_limit_comes_before_compiling_with_or_without_input() {
+    let bad = format!("{SRC}let z: Int = \"s\"\n");
+    for input in [None, Some(json!({"name": "x", "size": 1}))] {
+        let r = Engine::new().check_and_run(
+            Source::new("p.probrel", bad.clone()),
+            RunOptions {
+                limits: probrel::Limits {
+                    fuel: 0,
+                    ..probrel::Limits::default()
+                },
+                native_input: input.clone(),
+                ..RunOptions::default()
+            },
+        );
+        assert_eq!(r.status, Status::UsageError, "{input:?}");
+        assert_eq!(r.diagnostics.len(), 1, "{input:?}: {:?}", r.diagnostics);
+        assert_eq!(r.diagnostics[0].code, "P9008");
+    }
 }

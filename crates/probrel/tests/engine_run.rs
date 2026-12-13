@@ -304,3 +304,15 @@ fn a_cancelled_run_keeps_its_output_and_p9020_has_no_span() {
         "[P9020] probrel: выполнение отменено\n"
     );
 }
+
+#[test]
+fn limits_default_to_the_documented_values() {
+    assert_eq!(
+        Limits::default(),
+        Limits {
+            fuel: 100_000_000,
+            max_paths: 1_000_000,
+            max_depth: 16,
+        }
+    );
+}
