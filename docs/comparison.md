@@ -13,7 +13,7 @@ nothing here has been measured by a published benchmark.
 | Turing.jl | 0.49.0 | <https://turinglang.org/docs/> |
 | Gen.jl | 0.4.9 | <https://www.gen.dev/docs/> |
 | WebPPL | 0.9.15 | <http://docs.webppl.org/> |
-| Probrel | 0.2.1 | [`README.md`](../README.md) |
+| Probrel | 0.3.0 | [`README.md`](../README.md) |
 
 ## When to use which
 

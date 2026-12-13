@@ -625,7 +625,7 @@ fn help_shows_the_short_description_and_version() {
     let version = probrel(&["--version"]);
     assert_eq!(
         String::from_utf8_lossy(&version.stdout).trim(),
-        "probrel 0.2.1"
+        "probrel 0.3.0"
     );
 }
 
