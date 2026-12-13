@@ -358,11 +358,7 @@ name = "probrel-cli"
 version = "0.2.1"
 dependencies = [
  "clap",
- "probrel-core",
- "probrel-infer",
- "probrel-machine",
- "probrel-syntax",
- "probrel-types",
+ "probrel",
  "serde_json",
 ]
 

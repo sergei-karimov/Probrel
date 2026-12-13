@@ -9,12 +9,9 @@ description.workspace = true
 [[bin]]
 name = "probrel"
 path = "src/main.rs"
+doc = false
 
 [dependencies]
-probrel-syntax.workspace = true
-probrel-types.workspace = true
-probrel-core.workspace = true
-probrel-machine.workspace = true
-probrel-infer.workspace = true
+probrel.workspace = true
 serde_json.workspace = true
 clap.workspace = true

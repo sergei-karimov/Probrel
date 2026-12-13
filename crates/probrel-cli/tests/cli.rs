@@ -37,7 +37,7 @@ fn source_extension_rejects_legacy_ksr_with_the_migration_message() {
     assert_eq!(out.status.code(), Some(64));
     assert_eq!(
         String::from_utf8(out.stderr).unwrap(),
-        LEGACY_EXTENSION_MESSAGE
+        format!("[P9007] {LEGACY_EXTENSION_MESSAGE}")
     );
 }
 
@@ -82,7 +82,7 @@ fn source_extension_reports_legacy_before_a_missing_file() {
     assert_eq!(out.status.code(), Some(64));
     assert_eq!(
         String::from_utf8(out.stderr).unwrap(),
-        LEGACY_EXTENSION_MESSAGE
+        format!("[P9007] {LEGACY_EXTENSION_MESSAGE}")
     );
 }
 
@@ -626,5 +626,158 @@ fn help_shows_the_short_description_and_version() {
     assert_eq!(
         String::from_utf8_lossy(&version.stdout).trim(),
         "probrel 0.2.1"
+    );
+}
+
+#[test]
+fn missing_file_is_p9004() {
+    let out = probrel(&["check", "/definitely/missing.probrel"]);
+    assert_eq!(out.status.code(), Some(64));
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        stderr.starts_with("[P9004] probrel: не удалось прочитать"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn non_utf8_source_is_p9005() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    let path = dir.join("non_utf8.probrel");
+    std::fs::write(&path, [0x6c, 0x65, 0x74, 0xff, 0xfe]).unwrap();
+    let out = probrel(&["check", path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(64));
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(stderr.starts_with("[P9005] probrel: "), "{stderr}");
+    assert!(stderr.contains("исходный текст не в UTF-8"), "{stderr}");
+}
+
+#[test]
+fn legacy_extension_keeps_its_message_with_p9007() {
+    let path = source_file(concat!("legacy_p9007.", "ksr"), "let x = 1\n");
+    let out = probrel(&["run", path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(64));
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(stderr.starts_with("[P9007] "), "{stderr}");
+    assert!(stderr.contains(LEGACY_EXTENSION_MESSAGE), "{stderr}");
+}
+
+#[test]
+fn wrong_extension_is_p9006() {
+    let path = source_file("wrong_p9006.txt", "let x = 1\n");
+    let out = probrel(&["check", path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(64));
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(stderr.starts_with("[P9006] probrel: "), "{stderr}");
+}
+
+#[test]
+fn zero_fuel_is_p9008() {
+    let path = source_file("zero_fuel.probrel", "print(1)\n");
+    let out = probrel(&["run", path.to_str().unwrap(), "--fuel", "0"]);
+    assert_eq!(out.status.code(), Some(64));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("[P9008]"));
+}
+
+#[test]
+fn max_depth_flag_limits_nesting() {
+    let program =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/nested_agents.probrel");
+    let out = probrel(&["run", program.to_str().unwrap(), "--max-depth", "1"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("P0509"));
+    let ok = probrel(&["run", program.to_str().unwrap()]);
+    assert_eq!(ok.status.code(), Some(0));
+    let zero = probrel(&["run", program.to_str().unwrap(), "--max-depth", "0"]);
+    assert_eq!(zero.status.code(), Some(64));
+}
+
+#[test]
+fn human_output_limit_is_p9002() {
+    let path = source_file(
+        "many_lines.probrel",
+        "fn go(n: Int) -> Int {\n    if n == 0 { 0 } else {\n        print(n)\n        go(n - 1)\n    }\n}\nprint(go(10001))\n",
+    );
+    let out = probrel(&["run", path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(out.stdout.iter().filter(|b| **b == b'\n').count(), 10_000);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("P9002"));
+}
+
+#[test]
+fn output_is_printed_after_the_run_with_warnings_first() {
+    let path = source_file("order.probrel", "print(1)\nprint(1 / 0)\n");
+    let out = probrel(&["run", path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), "1\n");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("P0501"));
+}
+
+#[test]
+fn native_input_span_regression_through_the_cli() {
+    let program = source_file(
+        "span_regression.probrel",
+        "record Company { name: String, size: Int }\n\nlet company = Company { // native-input: company\n    name: \"x\",\n    size: 1\n}\n\nprint(company.size / 0)\n",
+    );
+    let input = source_file(
+        "span_regression.json",
+        r#"{"name":"a much longer name","size":12345}"#,
+    );
+    let out = probrel(&[
+        "run",
+        program.to_str().unwrap(),
+        "--input",
+        input.to_str().unwrap(),
+    ]);
+    assert_eq!(out.status.code(), Some(2));
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(stderr.contains(":8:7"), "{stderr}");
+}
+
+#[test]
+fn input_errors_have_host_codes_in_the_cli() {
+    let program = source_file("input_codes.probrel", "print(1)\n");
+    let bad = source_file("input_bad.json", "not json");
+    let out = probrel(&[
+        "run",
+        program.to_str().unwrap(),
+        "--input",
+        bad.to_str().unwrap(),
+    ]);
+    assert_eq!(out.status.code(), Some(64));
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        stderr.starts_with("[P9012] probrel: Native input:"),
+        "{stderr}"
+    );
+
+    let out = probrel(&[
+        "run",
+        program.to_str().unwrap(),
+        "--input",
+        "/definitely/missing.json",
+    ]);
+    assert_eq!(out.status.code(), Some(64));
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        stderr.starts_with("[P9010] probrel: Native input:"),
+        "{stderr}"
+    );
+
+    let big = source_file(
+        "input_big.json",
+        &format!("\"{}\"", "a".repeat(4 * 1024 * 1024)),
+    );
+    let out = probrel(&[
+        "run",
+        program.to_str().unwrap(),
+        "--input",
+        big.to_str().unwrap(),
+    ]);
+    assert_eq!(out.status.code(), Some(64));
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        stderr.starts_with("[P9011] probrel: Native input:"),
+        "{stderr}"
     );
 }
