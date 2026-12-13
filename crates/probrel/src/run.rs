@@ -10,7 +10,7 @@ use serde::Serialize;
 use crate::cancel::CancelToken;
 use crate::diagnostic::Diagnostic;
 use crate::engine::{
-    CompiledProgram, Engine, Source, analyze, host_status, sha256_hex, size_error,
+    CompiledProgram, Engine, Source, analyze_unchecked, host_status, sha256_hex, size_error,
 };
 use crate::host_codes;
 use crate::native;
@@ -323,16 +323,18 @@ fn bad_limits(options: &RunOptions, source: &Source) -> Option<RunReport> {
 /// Applies `input` to `source` and compiles the result. The error is a finished
 /// report: a usage error, or the compile diagnostics mapped to the user's text.
 fn rewrite(source: &Source, input: &serde_json::Value) -> Result<WithInput, Box<RunReport>> {
-    let (text, map) = native::apply(&source.text, input).map_err(|(code, message)| {
+    let fail = |(code, message): (&'static str, String)| {
         Box::new(RunReport::failed(
             Status::UsageError,
             vec![Diagnostic::host(code, message, &source.name)],
         ))
-    })?;
-    // Hashing the input is cheap next to compiling; `apply` already serialized it
-    // once to enforce the size limit.
-    let input_sha256 = sha256_hex(serde_json::to_string(input).unwrap_or_default().as_bytes());
-    let analysis = analyze(&Source {
+    };
+    let serialized = native::serialize_input(input).map_err(fail)?;
+    let (text, map) = native::apply(&source.text, input).map_err(fail)?;
+    let input_sha256 = sha256_hex(serialized.as_bytes());
+    // The rewritten text is not size-checked: source and input were limited on
+    // their own, and escaping may grow the text.
+    let analysis = analyze_unchecked(&Source {
         name: source.name.clone(),
         text,
     });

@@ -53,8 +53,8 @@ fn marker_error(message: impl Into<String>) -> NativeError {
     (host_codes::INPUT_MARKER, message.into())
 }
 
-/// Replaces the marked record literal of `src` by one built from `input`.
-pub fn apply(src: &str, input: &serde_json::Value) -> Result<(String, SpanMap), NativeError> {
+/// Serializes `input` canonically (the text that is hashed) and enforces the size limit.
+pub fn serialize_input(input: &serde_json::Value) -> Result<String, NativeError> {
     let serialized = serde_json::to_string(input).map_err(|e| {
         (
             host_codes::INPUT_INVALID_JSON,
@@ -70,6 +70,11 @@ pub fn apply(src: &str, input: &serde_json::Value) -> Result<(String, SpanMap), 
             ),
         ));
     }
+    Ok(serialized)
+}
+
+/// Replaces the marked record literal of `src` by one built from `input`.
+pub fn apply(src: &str, input: &serde_json::Value) -> Result<(String, SpanMap), NativeError> {
     let marker = src
         .find(MARKER)
         .ok_or_else(|| marker_error("программа не содержит Native-маркера записи"))?;
@@ -170,7 +175,7 @@ fn native_value(value: &serde_json::Value, ty: &str, field: &str) -> Result<Stri
     match ty {
         "String" => value
             .as_str()
-            .map(|x| format!("{x:?}"))
+            .map(string_literal)
             .ok_or_else(|| wrong_type(format!("поле `{field}` должно быть строкой"))),
         "Int" => int_literal(value, field),
         "Float" => value
@@ -185,6 +190,23 @@ fn native_value(value: &serde_json::Value, ty: &str, field: &str) -> Result<Stri
             "тип Native-поля `{field}` не поддерживается: `{other}`"
         ))),
     }
+}
+
+/// A string literal with only the escapes the lexer knows; everything else is raw.
+fn string_literal(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    for c in text.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\t' => out.push_str("\\t"),
+            other => out.push(other),
+        }
+    }
+    out.push('"');
+    out
 }
 
 fn int_literal(value: &serde_json::Value, field: &str) -> Result<String, NativeError> {
@@ -219,5 +241,30 @@ fn float_literal(value: f64) -> String {
         text
     } else {
         format!("{text}.0")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn span_map_maps_around_the_replacement() {
+        let m = SpanMap {
+            start: 10,
+            old_end: 30,
+            new_end: 15,
+        };
+        assert_eq!(m.map(4), 4);
+        assert_eq!(m.map(12), 12);
+        assert_eq!(m.map(15), 30);
+        assert_eq!(m.map(20), 35);
+        let m = SpanMap {
+            start: 10,
+            old_end: 14,
+            new_end: 20,
+        };
+        assert_eq!(m.map(18), 14);
+        assert_eq!(m.map(20), 14);
     }
 }

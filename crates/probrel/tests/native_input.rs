@@ -1,4 +1,3 @@
-use probrel::native::SpanMap;
 use probrel::{Engine, RunOptions, Source, Status};
 use serde_json::json;
 
@@ -140,21 +139,25 @@ fn oversized_input_is_p9011() {
 }
 
 #[test]
-fn span_map_maps_around_the_replacement() {
-    let m = SpanMap {
-        start: 10,
-        old_end: 30,
-        new_end: 15,
-    };
-    assert_eq!(m.map(4), 4);
-    assert_eq!(m.map(12), 12);
-    assert_eq!(m.map(15), 30);
-    assert_eq!(m.map(20), 35);
-    let m = SpanMap {
-        start: 10,
-        old_end: 14,
-        new_end: 20,
-    };
-    assert_eq!(m.map(18), 14);
-    assert_eq!(m.map(20), 14);
+fn source_plus_input_may_exceed_the_source_limit() {
+    // Each part is under 4 MiB; the rewritten text is over it.
+    let comment = format!("// {}\n", "c".repeat(3 * 1024 * 1024));
+    let src = format!(
+        "{comment}{}",
+        SRC.replace("company.size / 0", "company.size")
+    );
+    assert!(src.len() < probrel::MAX_SOURCE_BYTES);
+    let name = "n".repeat(2 * 1024 * 1024);
+    let r = run(&src, Some(json!({"name": name, "size": 3})));
+    assert_eq!(r.status, Status::Ok, "{:?}", r.diagnostics.first());
+    assert_eq!(r.output, vec!["3".to_owned()]);
+}
+
+#[test]
+fn string_fields_with_escapes_and_unicode_reach_the_program() {
+    let src = SRC.replace("company.size / 0", "company.name");
+    let name = "q\"\\ \u{301} \u{1F600}\tend";
+    let r = run(&src, Some(json!({"name": name, "size": 1})));
+    assert_eq!(r.status, Status::Ok, "{:?}", r.diagnostics.first());
+    assert_eq!(r.output, vec![format!("{name:?}")]);
 }

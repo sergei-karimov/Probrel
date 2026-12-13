@@ -204,6 +204,11 @@ pub(crate) fn analyze(source: &Source) -> Analysis {
             hir: None,
         };
     }
+    analyze_unchecked(source)
+}
+
+/// `analyze` without the source size limit, for text the engine built itself.
+pub(crate) fn analyze_unchecked(source: &Source) -> Analysis {
     let parsed = parse(&source.text);
     let (hir, internal) = if parsed.diagnostics.is_empty() {
         let checked = check(&parsed.program);
