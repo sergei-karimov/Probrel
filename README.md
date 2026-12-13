@@ -56,12 +56,14 @@ cargo run -p probrel-cli -- dump examples/coin.probrel --stage core
 | `probrel run FILE.probrel` | runs the program: output to stdout, diagnostics to stderr |
 | `probrel dump FILE.probrel --stage tokens\|ast\|hir\|core` | prints an intermediate representation |
 
-`run` takes `--seed` (default `0`), `--fuel` — the machine step limit (10⁸) —
-and `--max-paths` — the `Enumerate` path limit (10⁶). The same seed on one
-platform and the pinned toolchain prints the same output. Exit codes: `0`
-success, `1` compile error, `2` runtime error, `64` bad arguments or an
-unreadable file. Every compile and runtime error has a stable `Pdddd` code and a
-source span; diagnostic messages are in Russian.
+`run` takes `--seed` (default `0`), `--fuel` (the machine step limit, 10⁸),
+`--max-paths` (the `Enumerate` path limit, 10⁶) and `--max-depth` (the nested
+`infer` depth limit, 16). The same seed on one platform and the pinned
+toolchain prints the same output. Exit codes: `0` success, `1` compile error,
+`2` runtime error, `64` bad arguments or an unreadable file, `70` an internal
+error. Every error has a stable `Pdddd` code; compile and runtime errors also
+have a source span; diagnostic messages are in Russian. Add `--format json` to
+get one machine-readable document instead of text.
 
 ## Why Probrel
 
@@ -105,14 +107,16 @@ prototype and a RabbitMQ feature stream — are in [`docs/demos/`](docs/demos/cy
 
 - [`docs/language/`](docs/language/README.md) — syntax, types, effects, built-in functions; [diagnostics](docs/language/diagnostics.md);
 - [`docs/inference/`](docs/inference/README.md) — inference strategies and when each applies;
+- [`docs/integrations/`](docs/integrations/rust.md) — using Probrel from [Rust](docs/integrations/rust.md) and through the [JSON CLI](docs/integrations/json-cli.md);
 - [`docs/architecture.md`](docs/architecture.md) — how the compiler and the machine are built;
 - [`docs/conformance.md`](docs/conformance.md) — what the conformance framework checks;
 - [`CONTRIBUTING.md`](CONTRIBUTING.md) — checks and development rules;
+- [`docs/migration/0.3.md`](docs/migration/0.3.md) — what changed in 0.3.0 (in Russian);
 - [`docs/migration/0.2-rename.md`](docs/migration/0.2-rename.md) — the move to the Probrel name.
 
 ## Status
 
-Version 0.2.1. Types and `fn`/`model` effects, ten distributions, five inference
+Version 0.3.0. Types and `fn`/`model` effects, ten distributions, five inference
 strategies — `Forward`, `Enumerate`, `Importance`, `MH`, `SMC` — and nested
 `infer` work. The language, inference and architecture guides under `docs/`
 are in Russian.

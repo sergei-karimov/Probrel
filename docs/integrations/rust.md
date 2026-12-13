@@ -1,0 +1,177 @@
+# Using Probrel from Rust
+
+The `probrel` crate (`crates/probrel`) is the facade over the compiler and the
+machine. It checks, compiles, runs and dumps a program given as a string: no
+files are involved. The CLI, the JSON protocol and this API share one engine, so
+a program gives the same diagnostics, output and limits everywhere.
+
+The crate lives in this workspace at version 0.3.0; it is not published on
+crates.io. Depend on it by path or by git:
+
+```toml
+[dependencies]
+probrel = { path = "crates/probrel" }
+serde_json = "1"
+```
+
+## Run a program from a string
+
+```rust
+use probrel::{Engine, RunOptions, Source, Status};
+
+let engine = Engine::new();
+let source = Source::new("", "print(1 + 2)\n"); // an empty name becomes `<memory>`
+let report = engine.check_and_run(source, RunOptions::default());
+
+assert_eq!(report.status, Status::Ok);
+assert_eq!(report.output, ["3"]);
+```
+
+`Engine` has six methods:
+
+| method | result | what it does |
+|---|---|---|
+| `Engine::new()` | `Engine` | creates an engine; it holds no state |
+| `check(source)` | `CheckReport` | parsing, types and effects |
+| `compile(source)` | `CompileReport` | `check`, then lowering; `program` is `Some(CompiledProgram)` when there are no errors |
+| `run(&program, options)` | `RunReport` | runs a compiled program |
+| `check_and_run(source, options)` | `RunReport` | compiles and runs; warnings come first in `diagnostics` |
+| `dump(source, stage)` | `DumpReport` | prints `Tokens`, `Ast`, `Hir` or `Core` as lines of `output` |
+
+Syntax, type and runtime problems and host problems (a source that is too large,
+a zero limit, bad native input) are never panics or `Err` values: they come back
+in `report.diagnostics` with `report.status` set.
+
+## Compile once, run with many seeds
+
+`CompiledProgram` is `Send + Sync` and cheap to clone (it shares the compiled
+program), so one compilation can serve many threads.
+
+```rust
+use probrel::{Engine, RunOptions, Source, Status};
+
+let engine = Engine::new();
+let compiled = engine.compile(Source::new("coin.probrel", SOURCE));
+assert_eq!(compiled.status, Status::Ok);
+let program = compiled.program.expect("no errors, so a program");
+
+let outputs: Vec<Vec<String>> = (0..4u64)
+    .map(|seed| {
+        let options = RunOptions { seed, ..RunOptions::default() };
+        engine.run(&program, options).output
+    })
+    .collect();
+```
+
+The same program, seed and limits give the same output.
+`CompiledProgram::source_sha256` is the sha256 of the source text.
+
+## RunOptions and Limits
+
+`RunOptions` is passed by value:
+
+| field | type | default |
+|---|---|---|
+| `seed` | `u64` | `0` |
+| `limits` | `Limits` | see below |
+| `native_input` | `Option<serde_json::Value>` | `None` |
+| `cancel` | `Option<CancelToken>` | `None` |
+
+`Limits { fuel, max_paths, max_depth }` defaults to `100_000_000` machine steps,
+`1_000_000` paths of `Enumerate` and nested `infer` depth `16`. A zero value is
+not "unlimited": the run does not start and the report has `P9008` with status
+`UsageError`.
+
+The captured output is limited to 10 000 lines or 8 MiB, whichever comes first.
+The excess stops the run with `P9002` and the status `RuntimeError`; the lines
+printed before the limit stay in `report.output`, and `P9002` is the only
+diagnostic of that report. The limit is the same in the CLI.
+
+The source and the native input are limited to 4 MiB each (`P9001`, `P9011`).
+
+## Cancellation
+
+```rust
+use std::thread;
+use probrel::{CancelToken, Engine, RunOptions, Source};
+
+let token = CancelToken::new();
+let options = RunOptions { cancel: Some(token.clone()), ..RunOptions::default() };
+
+let canceller = token.clone();
+thread::spawn(move || canceller.cancel());
+
+let report = Engine::new().check_and_run(Source::new("", SOURCE), options);
+// A cancelled run ends with `P9020` and `Status::RuntimeError`;
+// the output printed so far is kept.
+```
+
+Clones of a `CancelToken` share one flag, and `cancel()` is safe to call from
+any thread. The machine looks at the flag every so often, so a run stops soon,
+not instantly. A run that finishes before it notices the flag is a normal run.
+
+## Native input
+
+`RunOptions::native_input` is the library form of `probrel run --input`. The
+program marks one record literal with `// native-input: <variable>`, and the JSON
+object replaces the literal:
+
+```rust
+use probrel::{Engine, RunOptions, Source};
+use serde_json::json;
+
+const SRC: &str = "record Company { name: String, size: Int }\n\
+let company = Company { // native-input: company\n    name: \"x\",\n    size: 1\n}\n\
+print(company.size)\n";
+
+let options = RunOptions {
+    native_input: Some(json!({ "name": "Acme", "size": 42 })),
+    ..RunOptions::default()
+};
+let report = Engine::new().check_and_run(Source::new("", SRC), options);
+assert_eq!(report.output, ["42"]);
+```
+
+Rules:
+
+- The root is an object; supported fields are `String`, `Int`, `Float`, `Bool`.
+  A missing field, an extra field, a wrong type and a number that is not a valid
+  `Int` or `Float` are `P9015` to `P9018`. A field of an unsupported type is
+  `P9017`. No marker is `P9014`. The messages of `P9013` to `P9018` no longer
+  carry the old `Native input:` prefix.
+- `check_and_run` with input compiles only the rewritten program, so a
+  placeholder literal that is invalid on its own is fine.
+- `compile` followed by `run` needs the original source to compile on its own;
+  `run` with input then recompiles from the stored source.
+- Spans of diagnostics always point into the source you passed, not into the
+  rewritten text.
+- `report.execution.input_sha256` is the sha256 of the compact `serde_json`
+  serialization of the input; the input does not change `source_sha256`.
+
+## Reports and diagnostics
+
+Every report has `status: Status` and `diagnostics: Vec<Diagnostic>`.
+`RunReport` adds `output: Vec<String>` (one entry per printed line) and
+`execution: Option<ExecutionMetadata>` with `seed`, `limits` and
+`input_sha256`; it is `None` when the run did not start. `DumpReport` adds
+`stage` and `output`.
+
+`Diagnostic` has the v1 shape: `code`, `severity` (`error` or `warning`),
+`phase`, `message_key`, `message`, `primary` (`source`, `span` in bytes,
+`range`), `labels` and `notes`. A host diagnostic has no span. The full list of
+codes, their phases and message keys is in
+[`docs/language/diagnostics.md`](../language/diagnostics.md); host codes
+`P9001` to `P9020` are in the table in [`json-cli.md`](json-cli.md).
+`Diagnostic::render` gives the human text of one diagnostic.
+
+## Status and exit codes
+
+| `Status` | exit code of the CLI | meaning |
+|---|---|---|
+| `Ok` | `0` | success; warnings may be present |
+| `CompileError` | `1` | syntax, name, type, effect or pattern error |
+| `RuntimeError` | `2` | the program failed, hit a limit, overflowed the output or was cancelled |
+| `UsageError` | `64` | bad arguments, unreadable source, bad limit or bad native input |
+
+`Status::exit_code()` returns the number. A panic inside the CLI exits with `70`;
+the library does not catch panics.
