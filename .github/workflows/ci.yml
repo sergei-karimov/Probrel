@@ -21,8 +21,16 @@ env:
 
 jobs:
   check:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+    name: check (${{ matrix.os }})
+    # Тесты идут на Linux и macOS: часть чисел закреплена на macOS aarch64, а host-граница
+    # (пути, кодировки, stdout) зависит от ОС. Лицензии и аудит поверхности от ОС не
+    # зависят и идут один раз, на Linux.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       # Toolchain — из `rust-toolchain.toml`, единственного места, где записана версия
@@ -33,10 +41,12 @@ jobs:
         run: rustup toolchain install --no-self-update && rustc --version
       - uses: Swatinem/rust-cache@v2
       - name: Лицензии зависимостей
+        if: runner.os == 'Linux'
         uses: EmbarkStudios/cargo-deny-action@v2
         with:
           command: check licenses
       - name: Публичная поверхность Probrel
+        if: runner.os == 'Linux'
         run: |
           python3 scripts/test_check_probrel_surface.py
           python3 scripts/check_probrel_surface.py

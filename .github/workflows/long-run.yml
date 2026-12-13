@@ -18,8 +18,12 @@ env:
 
 jobs:
   statistical:
-    name: Статистическая валидация § 10
-    runs-on: ubuntu-latest
+    name: Статистическая валидация § 10 (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
