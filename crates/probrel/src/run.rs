@@ -1,0 +1,252 @@
+//! `Engine::run`: execute a compiled program with limits, captured output and
+//! cancellation (spec § 5).
+
+use std::io::{self, Write};
+
+use probrel_machine::Stop;
+use serde::Serialize;
+
+use crate::cancel::CancelToken;
+use crate::diagnostic::Diagnostic;
+use crate::engine::{CompiledProgram, Engine, Source};
+use crate::host_codes;
+use crate::output::split_output;
+use crate::registry::Status;
+
+/// The most lines a run may print.
+pub const MAX_OUTPUT_LINES: usize = 10_000;
+/// The most bytes a run may print.
+pub const MAX_OUTPUT_BYTES: usize = 8 * 1024 * 1024;
+
+const OUTPUT_LIMIT_MESSAGE: &str = "вывод программы превысил лимит: 10 000 строк или 8 MiB";
+
+/// Limits of one run; every one must be positive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Limits {
+    pub fuel: u64,
+    pub max_paths: u64,
+    pub max_depth: u32,
+}
+
+impl Default for Limits {
+    fn default() -> Limits {
+        let d = probrel_infer::Limits::default();
+        Limits {
+            fuel: d.fuel,
+            max_paths: d.max_paths,
+            max_depth: d.max_depth,
+        }
+    }
+}
+
+/// Everything a run takes besides the program.
+#[derive(Clone, Debug, Default)]
+pub struct RunOptions {
+    pub seed: u64,
+    pub limits: Limits,
+    pub native_input: Option<serde_json::Value>,
+    pub cancel: Option<CancelToken>,
+}
+
+/// What a run was executed with.
+#[derive(Clone, Debug, Serialize)]
+pub struct ExecutionMetadata {
+    pub seed: u64,
+    pub limits: Limits,
+    #[serde(skip_serializing)]
+    pub engine_version: &'static str,
+    #[serde(skip_serializing)]
+    pub source_sha256: String,
+    pub input_sha256: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct RunReport {
+    pub status: Status,
+    pub diagnostics: Vec<Diagnostic>,
+    pub output: Vec<String>,
+    pub execution: Option<ExecutionMetadata>,
+}
+
+impl RunReport {
+    fn failed(status: Status, diagnostics: Vec<Diagnostic>) -> RunReport {
+        RunReport {
+            status,
+            diagnostics,
+            output: Vec::new(),
+            execution: None,
+        }
+    }
+}
+
+/// Collects output by whole lines; a line that would pass a limit is dropped and
+/// the run is stopped with `P9002`.
+struct CapturedOutput<'a> {
+    done: Vec<u8>,
+    pending: Vec<u8>,
+    lines: usize,
+    stop: &'a Stop,
+    overflowed: bool,
+}
+
+impl<'a> CapturedOutput<'a> {
+    fn new(stop: &'a Stop) -> CapturedOutput<'a> {
+        CapturedOutput {
+            done: Vec::new(),
+            pending: Vec::new(),
+            lines: 0,
+            stop,
+            overflowed: false,
+        }
+    }
+
+    fn overflow(&mut self) {
+        self.overflowed = true;
+        self.pending.clear();
+        self.stop
+            .request(host_codes::OUTPUT_LIMIT, OUTPUT_LIMIT_MESSAGE);
+    }
+
+    fn into_lines(mut self) -> Vec<String> {
+        if !self.overflowed {
+            self.done.append(&mut self.pending);
+        }
+        split_output(&String::from_utf8_lossy(&self.done))
+    }
+}
+
+impl Write for CapturedOutput<'_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if self.overflowed {
+            return Ok(buf.len());
+        }
+        let mut rest = buf;
+        while !rest.is_empty() {
+            let (chunk, ends_line) = match rest.iter().position(|b| *b == b'\n') {
+                Some(i) => (&rest[..=i], true),
+                None => (rest, false),
+            };
+            rest = &rest[chunk.len()..];
+            if self.done.len() + self.pending.len() + chunk.len() > MAX_OUTPUT_BYTES
+                || (ends_line && self.lines + 1 > MAX_OUTPUT_LINES)
+            {
+                self.overflow();
+                break;
+            }
+            self.pending.extend_from_slice(chunk);
+            if ends_line {
+                self.done.append(&mut self.pending);
+                self.lines += 1;
+            }
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn limit_error(limits: &Limits) -> Option<&'static str> {
+    if limits.fuel == 0 {
+        Some("fuel")
+    } else if limits.max_paths == 0 {
+        Some("max-paths")
+    } else if limits.max_depth == 0 {
+        Some("max-depth")
+    } else {
+        None
+    }
+}
+
+impl Engine {
+    /// Runs a compiled program. Safe to call from many threads at once.
+    pub fn run(&self, program: &CompiledProgram, options: RunOptions) -> RunReport {
+        let source = program.source();
+        if let Some(name) = limit_error(&options.limits) {
+            return RunReport::failed(
+                Status::UsageError,
+                vec![Diagnostic::host(
+                    host_codes::BAD_LIMIT,
+                    format!("лимит `{name}` должен быть больше нуля"),
+                    &source.name,
+                )],
+            );
+        }
+        let stop = match &options.cancel {
+            Some(token) => {
+                Stop::with_cancel(token.flag(), host_codes::CANCELLED, "выполнение отменено")
+            }
+            None => Stop::new(),
+        };
+        let limits = probrel_infer::Limits {
+            fuel: options.limits.fuel,
+            max_paths: options.limits.max_paths,
+            max_depth: options.limits.max_depth,
+        };
+        let mut out = CapturedOutput::new(&stop);
+        let result =
+            probrel_infer::run_program_with(program.core(), &mut out, &limits, options.seed, &stop);
+        let overflowed = out.overflowed;
+        let output = out.into_lines();
+        let (status, diagnostics) = match result {
+            // The machine looks at the stop only now and then, so a short run can
+            // end normally after its output was already cut.
+            Ok(()) if overflowed => (
+                Status::RuntimeError,
+                vec![Diagnostic::host(
+                    host_codes::OUTPUT_LIMIT,
+                    OUTPUT_LIMIT_MESSAGE,
+                    &source.name,
+                )],
+            ),
+            Ok(()) => (Status::Ok, Vec::new()),
+            Err(error) => (
+                Status::RuntimeError,
+                vec![Diagnostic::from_internal(&error.diagnostic(), &source.name)],
+            ),
+        };
+        RunReport {
+            status,
+            diagnostics,
+            output,
+            execution: Some(ExecutionMetadata {
+                seed: options.seed,
+                limits: options.limits,
+                engine_version: env!("CARGO_PKG_VERSION"),
+                source_sha256: program.source_sha256.clone(),
+                input_sha256: None,
+            }),
+        }
+    }
+
+    /// Compiles `source` and, if it has no errors, runs it. Warnings of the
+    /// compilation come first in `diagnostics`.
+    pub fn check_and_run(&self, source: Source, options: RunOptions) -> RunReport {
+        let compiled = self.compile(source);
+        match compiled.program {
+            Some(program) => {
+                let mut report = self.run(&program, options);
+                let mut diagnostics = compiled.diagnostics;
+                diagnostics.append(&mut report.diagnostics);
+                report.diagnostics = diagnostics;
+                report
+            }
+            None => RunReport::failed(compiled.status, compiled.diagnostics),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn split_writes_are_one_line() {
+        let stop = Stop::new();
+        let mut out = CapturedOutput::new(&stop);
+        out.write_all(b"ab").unwrap();
+        out.write_all(b"c\nd").unwrap();
+        assert_eq!(out.into_lines(), vec!["abc".to_owned(), "d".to_owned()]);
+    }
+}
