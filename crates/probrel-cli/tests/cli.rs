@@ -827,3 +827,25 @@ fn an_error_inside_a_multibyte_placeholder_renders_without_a_panic() {
     assert!(stderr.contains("P0201"), "{stderr}");
     assert!(!stderr.contains("panicked"), "{stderr}");
 }
+
+#[test]
+fn input_floats_parse_exactly() {
+    // Without `serde_json/float_roundtrip` this parses one ulp off and prints
+    // 985.6906946328696.
+    let program = source_file(
+        "float_rate.probrel",
+        "record R { rate: Float }\nlet r = R { // native-input: r\n    rate: 0.0\n}\nprint(r.rate)\n",
+    );
+    let input = source_file("float_rate.json", r#"{"rate":985.6906946328695}"#);
+    let out = probrel(&[
+        "run",
+        program.to_str().unwrap(),
+        "--input",
+        input.to_str().unwrap(),
+    ]);
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap(),
+        "985.6906946328695\n"
+    );
+}

@@ -24,7 +24,7 @@ rand_core = "0.10"
 rand_chacha = "0.10"
 siphasher = "1.0"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1.0"
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
 sha2 = "0.11"
 # Transcendental functions in pure Rust, the same code on every platform (stage 2
 # spec § 5). Exact version and no `arch` feature: the guarantee is the code, not

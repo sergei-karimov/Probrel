@@ -195,3 +195,12 @@ fn an_error_inside_the_literal_covers_the_whole_placeholder() {
         assert!(d.render(src, false).contains(d.code));
     }
 }
+
+#[test]
+fn input_floats_parse_exactly() {
+    let src = "record R { rate: Float }\nlet r = R { // native-input: r\n    rate: 0.0\n}\nprint(r.rate)\n";
+    let input: serde_json::Value = serde_json::from_str(r#"{"rate":985.6906946328695}"#).unwrap();
+    let r = run(src, Some(input));
+    assert_eq!(r.status, Status::Ok, "{:?}", r.diagnostics);
+    assert_eq!(r.output, vec!["985.6906946328695".to_owned()]);
+}
