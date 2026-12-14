@@ -1,31 +1,24 @@
-use std::fs;
-use std::io::IsTerminal;
+use std::io::{IsTerminal, Read, Write};
+use std::panic::{self, UnwindSafe};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use clap::error::ErrorKind;
 use clap::{Parser, Subcommand, ValueEnum};
-use probrel_core::{lower, program_to_text};
-use probrel_infer::{Limits, run_program};
-use probrel_syntax::{Diagnostic, TokenKind, lex, parse, program_to_sexpr};
-use probrel_types::{check, hir, hir_print};
+use probrel::{
+    CliDocument, Diagnostic, DumpStage, Engine, Limits, MAX_INPUT_BYTES, RunOptions, Severity,
+    Source, SourceInfo, Status, host_codes,
+};
 
 mod source_path;
 
 use source_path::SourcePathError;
 
-/// Exit codes (spec § 9).
-const EXIT_COMPILE_ERROR: u8 = 1;
-const EXIT_RUNTIME_ERROR: u8 = 2;
-const EXIT_USAGE: u8 = 64;
+/// Exit code of an internal error (a panic).
+const EXIT_INTERNAL: u8 = 70;
 
-/// Default step limit of `run` (spec § 8).
-const DEFAULT_FUEL: u64 = 100_000_000;
-
-/// Default limit on the paths `Enumerate` may complete (spec § 7.6).
-const DEFAULT_MAX_PATHS: u64 = 1_000_000;
-
-/// How deeply `infer` may nest (spec § 7.6).
-const MAX_DEPTH: u32 = 16;
+const LEGACY_EXTENSION_MESSAGE: &str =
+    "probrel: расширение `.ksr` принадлежит прежнему имени Kestrel; переименуйте файл в `.probrel`";
 
 #[derive(Parser)]
 #[command(
@@ -41,7 +34,11 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Проверить программу: синтаксис, типы и эффекты.
-    Check { file: PathBuf },
+    Check {
+        file: PathBuf,
+        #[arg(long, value_enum, default_value_t = Format::Human)]
+        format: Format,
+    },
     /// Выполнить программу.
     Run {
         file: PathBuf,
@@ -49,21 +46,37 @@ enum Command {
         #[arg(long)]
         input: Option<PathBuf>,
         /// Предел числа шагов машины на одно выполнение.
-        #[arg(long, default_value_t = DEFAULT_FUEL)]
+        #[arg(long, default_value_t = Limits::default().fuel)]
         fuel: u64,
         /// Seed генератора: один и тот же seed даёт тот же вывод.
         #[arg(long, default_value_t = 0)]
         seed: u64,
         /// Предел числа путей, которые перебирает `Enumerate`.
-        #[arg(long, default_value_t = DEFAULT_MAX_PATHS)]
+        #[arg(long, default_value_t = Limits::default().max_paths)]
         max_paths: u64,
+        /// Предел вложенности `infer`.
+        #[arg(long, default_value_t = Limits::default().max_depth)]
+        max_depth: u32,
+        #[arg(long, value_enum, default_value_t = Format::Human)]
+        format: Format,
     },
     /// Показать промежуточное представление.
     Dump {
         file: PathBuf,
         #[arg(long, value_enum)]
         stage: Stage,
+        #[arg(long, value_enum, default_value_t = Format::Human)]
+        format: Format,
     },
+}
+
+/// How a command reports its outcome.
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum Format {
+    /// Text for people: diagnostics on stderr, program output on stdout.
+    Human,
+    /// One `probrel.cli/v1` document on stdout.
+    Json,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -74,60 +87,131 @@ enum Stage {
     Core,
 }
 
+impl From<Stage> for DumpStage {
+    fn from(stage: Stage) -> DumpStage {
+        match stage {
+            Stage::Tokens => DumpStage::Tokens,
+            Stage::Ast => DumpStage::Ast,
+            Stage::Hir => DumpStage::Hir,
+            Stage::Core => DumpStage::Core,
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,
-        Err(err) => {
-            // --help / --version are "errors" printed to stdout with success.
-            let code = if err.use_stderr() { EXIT_USAGE } else { 0 };
-            let _ = err.print();
-            return ExitCode::from(code);
-        }
+        Err(err) => return ExitCode::from(report_parse_error(&err)),
     };
-    match cli.command {
-        Command::Check { file } => with_source(&file, |name, src| {
-            let (_, diags) = parse_and_check(src);
-            report(name, src, &diags)
+    ExitCode::from(exit_on_panic(|| execute(cli.command)))
+}
+
+/// Prints a clap error and returns the exit code. In JSON mode it is a `P9009`
+/// document; `--help` and `--version` always stay human text.
+fn report_parse_error(err: &clap::Error) -> u8 {
+    let informational = matches!(
+        err.kind(),
+        ErrorKind::DisplayHelp | ErrorKind::DisplayVersion
+    );
+    if !informational {
+        let args: Vec<String> = std::env::args_os()
+            .skip(1)
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        if json_requested(&args) {
+            let rendered = err.render().to_string();
+            let (message, notes) = clap_message(&rendered);
+            let command = args
+                .first()
+                .and_then(|a| ["check", "run", "dump"].into_iter().find(|c| c == a));
+            let mut diagnostic =
+                Diagnostic::host(host_codes::BAD_ARGUMENTS, message, "<arguments>");
+            diagnostic.notes = notes;
+            return emit(&CliDocument::usage(command, diagnostic));
+        }
+    }
+    // --help / --version are "errors" printed to stdout with success.
+    let code = if err.use_stderr() {
+        Status::UsageError.exit_code()
+    } else {
+        0
+    };
+    let _ = err.print();
+    code
+}
+
+/// Splits a rendered clap error into the message (its first line, without
+/// `error: `) and notes: the other non-empty lines, trimmed, without the usage
+/// and `--help` footer.
+fn clap_message(rendered: &str) -> (String, Vec<String>) {
+    let mut lines = rendered.lines();
+    let first = lines.next().unwrap_or_default();
+    let message = first.strip_prefix("error: ").unwrap_or(first).to_owned();
+    let notes = lines
+        .map(str::trim)
+        .filter(|l| {
+            !l.is_empty() && !l.starts_with("Usage:") && !l.starts_with("For more information")
+        })
+        .map(str::to_owned)
+        .collect();
+    (message, notes)
+}
+
+/// Whether the raw arguments ask for `--format json`.
+fn json_requested(args: &[String]) -> bool {
+    let args = args.split(|a| a == "--").next().unwrap_or_default();
+    args.iter().enumerate().any(|(i, a)| {
+        a == "--format=json" || (a == "--format" && args.get(i + 1).is_some_and(|v| v == "json"))
+    })
+}
+
+/// Prints the one JSON document of a command and returns its exit code.
+fn emit(document: &CliDocument) -> u8 {
+    let mut out = std::io::stdout().lock();
+    let _ = out.write_all(document.to_line().as_bytes());
+    let _ = out.flush();
+    document.status.exit_code()
+}
+
+/// Runs `f`; a panic becomes a message on stderr and exit code 70.
+fn exit_on_panic(f: impl FnOnce() -> u8 + UnwindSafe) -> u8 {
+    match panic::catch_unwind(f) {
+        Ok(code) => code,
+        Err(payload) => {
+            let message = payload
+                .downcast_ref::<&str>()
+                .map(|s| (*s).to_owned())
+                .or_else(|| payload.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "неизвестная ошибка".to_owned());
+            eprintln!("probrel: внутренняя ошибка: {message}");
+            EXIT_INTERNAL
+        }
+    }
+}
+
+fn execute(command: Command) -> u8 {
+    let engine = Engine::new();
+    match command {
+        Command::Check { file, format } => with_source(&file, format, "check", |source| {
+            let report = engine.check(source.clone());
+            if format == Format::Json {
+                return emit(&CliDocument::from_check(source, report));
+            }
+            print_diags(&source.text, &report.diagnostics);
+            report.status.exit_code()
         }),
         Command::Dump {
             file,
-            stage: Stage::Tokens,
-        } => with_source(&file, |name, src| {
-            let (tokens, diags) = lex(src);
-            for t in tokens.iter().filter(|t| t.kind != TokenKind::Eof) {
-                println!("{}..{} {:?}", t.span.start, t.span.end, t.kind);
+            stage,
+            format,
+        } => with_source(&file, format, "dump", |source| {
+            let report = engine.dump(source.clone(), stage.into());
+            if format == Format::Json {
+                return emit(&CliDocument::from_dump(source, report));
             }
-            report(name, src, &diags)
-        }),
-        Command::Dump {
-            file,
-            stage: Stage::Ast,
-        } => with_source(&file, |name, src| {
-            let result = parse(src);
-            if result.diagnostics.is_empty() {
-                println!("{}", program_to_sexpr(&result.program));
-            }
-            report(name, src, &result.diagnostics)
-        }),
-        Command::Dump {
-            file,
-            stage: Stage::Hir,
-        } => with_source(&file, |name, src| {
-            let (hir, diags) = parse_and_check(src);
-            if let Some(hir) = hir {
-                println!("{}", hir_print::program_to_sexpr(&hir));
-            }
-            report(name, src, &diags)
-        }),
-        Command::Dump {
-            file,
-            stage: Stage::Core,
-        } => with_source(&file, |name, src| {
-            let (hir, diags) = parse_and_check(src);
-            if let Some(hir) = hir {
-                print!("{}", program_to_text(&lower(&hir)));
-            }
-            report(name, src, &diags)
+            print_stdout(&report.output);
+            print_diags(&source.text, &report.diagnostics);
+            report.status.exit_code()
         }),
         Command::Run {
             file,
@@ -135,226 +219,180 @@ fn main() -> ExitCode {
             fuel,
             seed,
             max_paths,
-        } => with_native_source(&file, input.as_deref(), |name, src| {
-            let (hir, diags) = parse_and_check(src);
-            let Some(hir) = hir else {
-                return report(name, src, &diags);
+            max_depth,
+            format,
+        } => with_source(&file, format, "run", |source| {
+            let native_input = match input.as_deref().map(read_input).transpose() {
+                Ok(value) => value,
+                Err(d) => return fail(format, "run", SourceInfo::of(source), *d),
             };
-            // Warnings are printed before the program runs.
-            print_diags(name, src, &diags);
-            let program = lower(&hir);
-            let limits = Limits {
-                fuel,
-                max_paths,
-                max_depth: MAX_DEPTH,
+            let options = RunOptions {
+                seed,
+                limits: Limits {
+                    fuel,
+                    max_paths,
+                    max_depth,
+                },
+                native_input,
+                cancel: None,
             };
-            let mut stdout = std::io::stdout().lock();
-            match run_program(&program, &mut stdout, &limits, seed) {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(error) => {
-                    drop(stdout);
-                    print_diags(name, src, &[error.diagnostic()]);
-                    ExitCode::from(EXIT_RUNTIME_ERROR)
-                }
+            let report = engine.check_and_run(source.clone(), options);
+            if format == Format::Json {
+                return emit(&CliDocument::from_run(source, report));
             }
+            // Warnings, then the program output, then the error.
+            let (errors, warnings): (Vec<_>, Vec<_>) = report
+                .diagnostics
+                .into_iter()
+                .partition(|d| d.severity == Severity::Error);
+            print_diags(&source.text, &warnings);
+            print_stdout(&report.output);
+            print_diags(&source.text, &errors);
+            report.status.exit_code()
         }),
     }
 }
 
-/// Parses, then — only if parsing succeeded — checks types and effects.
-fn parse_and_check(src: &str) -> (Option<hir::Program>, Vec<Diagnostic>) {
-    let parsed = parse(src);
-    if !parsed.diagnostics.is_empty() {
-        return (None, parsed.diagnostics);
-    }
-    let checked = check(&parsed.program);
-    (checked.hir, checked.diagnostics)
-}
-
-fn with_source(path: &Path, run: impl FnOnce(&str, &str) -> ExitCode) -> ExitCode {
-    if let Err(error) = source_path::validate(path) {
-        return report_source_path_error(error);
-    }
-    match std::fs::read_to_string(path) {
-        Ok(src) => run(&path.display().to_string(), &src),
-        Err(err) => {
-            eprintln!("probrel: не удалось прочитать {}: {err}", path.display());
-            ExitCode::from(EXIT_USAGE)
+/// A usage error of the host: a document in JSON mode, stderr text otherwise.
+fn fail(format: Format, command: &'static str, source: SourceInfo, d: Diagnostic) -> u8 {
+    match format {
+        Format::Json => emit(&CliDocument::host_failure(command, source, d)),
+        Format::Human => {
+            print_diags("", &[d]);
+            Status::UsageError.exit_code()
         }
     }
 }
 
-fn with_native_source(
+/// Reads the source as bytes (the engine checks its size, the CLI its UTF-8).
+fn with_source(
     path: &Path,
-    input: Option<&Path>,
-    run: impl FnOnce(&str, &str) -> ExitCode,
-) -> ExitCode {
+    format: Format,
+    command: &'static str,
+    run: impl FnOnce(&Source) -> u8,
+) -> u8 {
+    match load_source(path) {
+        Ok(source) => run(&source),
+        Err(d) => {
+            let source = SourceInfo::unread(d.primary.source.clone());
+            fail(format, command, source, *d)
+        }
+    }
+}
+
+fn load_source(path: &Path) -> Result<Source, Box<Diagnostic>> {
+    let name = path.display().to_string();
     if let Err(error) = source_path::validate(path) {
-        return report_source_path_error(error);
+        return Err(Box::new(match error {
+            SourcePathError::LegacyKsr => Diagnostic::host(
+                host_codes::LEGACY_EXTENSION,
+                LEGACY_EXTENSION_MESSAGE.trim_start_matches("probrel: "),
+                &name,
+            ),
+            SourcePathError::Unsupported => Diagnostic::host(
+                host_codes::SOURCE_EXTENSION,
+                "исходный файл должен иметь расширение `.probrel`",
+                &name,
+            ),
+        }));
     }
-    let src = match fs::read_to_string(path) {
-        Ok(src) => src,
-        Err(err) => {
-            eprintln!("probrel: не удалось прочитать {}: {err}", path.display());
-            return ExitCode::from(EXIT_USAGE);
-        }
-    };
-    let Some(input) = input else {
-        return run(&path.display().to_string(), &src);
-    };
-    match native_input_source(&src, input) {
-        Ok(src) => run(&path.display().to_string(), &src),
-        Err(message) => {
-            eprintln!("probrel: Native input: {message}");
-            ExitCode::from(EXIT_USAGE)
-        }
-    }
+    let bytes = std::fs::read(path).map_err(|err| {
+        Box::new(Diagnostic::host(
+            host_codes::SOURCE_UNREADABLE,
+            format!("не удалось прочитать {name}: {err}"),
+            &name,
+        ))
+    })?;
+    let text = String::from_utf8(bytes).map_err(|_| {
+        Box::new(Diagnostic::host(
+            host_codes::SOURCE_NOT_UTF8,
+            format!("{name}: исходный текст не в UTF-8"),
+            &name,
+        ))
+    })?;
+    Ok(Source::new(name, text))
 }
 
-fn report_source_path_error(error: SourcePathError) -> ExitCode {
-    match error {
-        SourcePathError::LegacyKsr => eprintln!(
-            "probrel: расширение `.ksr` принадлежит прежнему имени Kestrel; переименуйте файл в `.probrel`"
-        ),
-        SourcePathError::Unsupported => {
-            eprintln!("probrel: исходный файл должен иметь расширение `.probrel`")
-        }
-    }
-    ExitCode::from(EXIT_USAGE)
-}
-
-fn native_input_source(src: &str, input: &Path) -> Result<String, String> {
-    let text = fs::read_to_string(input)
-        .map_err(|e| format!("не удалось прочитать {}: {e}", input.display()))?;
-    let value: serde_json::Value =
-        serde_json::from_str(&text).map_err(|e| format!("некорректный JSON: {e}"))?;
-    let marker = src
-        .find("// native-input:")
-        .ok_or("программа не содержит Native-маркера записи")?;
-    let var = src[marker + "// native-input:".len()..]
-        .lines()
-        .next()
-        .unwrap_or("")
-        .trim();
-    if var.is_empty() {
-        return Err("пустое имя Native-маркера".into());
-    }
-    let start = src[..marker]
-        .rfind("let ")
-        .ok_or("Native-маркер должен стоять в let-записи")?;
-    let header_end = src[start..]
-        .find('{')
-        .ok_or("повреждён Native-маркер записи")?
-        + start;
-    let header = &src[start..header_end];
-    let prefix = header
-        .strip_prefix("let ")
-        .ok_or("повреждён Native-заголовок")?;
-    let (name, ty) = prefix
-        .split_once(" = ")
-        .ok_or("ожидалось `let name = Record {`")?;
-    if name.trim() != var {
-        return Err(format!(
-            "маркер `{var}` не совпадает с переменной `{}`",
-            name.trim()
-        ));
-    }
-    let end = src[header_end..]
-        .find('}')
-        .ok_or("повреждён Native-маркер записи")?
-        + header_end
-        + 1;
-    let record_header = format!("record {} {{", ty.trim());
-    let record_start = src
-        .find(&record_header)
-        .ok_or_else(|| format!("не найдено объявление записи `{}`", ty.trim()))?;
-    let record_end = src[record_start..]
-        .find('}')
-        .ok_or("повреждено объявление записи")?
-        + record_start;
-    let body = &src[record_start + record_header.len()..record_end];
-    let fields = body
-        .split(',')
-        .filter_map(|part| part.split_once(':'))
-        .map(|(name, ty)| (name.trim().to_string(), ty.trim().to_string()))
-        .filter(|(name, _)| !name.is_empty())
-        .collect::<Vec<_>>();
-    let object = value
-        .as_object()
-        .ok_or("корень JSON должен быть объектом")?;
-    let mut rendered = Vec::new();
-    for (name, ty) in &fields {
-        let value = object
-            .get(name)
-            .ok_or_else(|| format!("отсутствует поле `{name}`"))?;
-        rendered.push(format!("{name}: {}", native_value(value, ty, name)?));
-    }
-    if let Some(extra) = object
-        .keys()
-        .find(|key| !fields.iter().any(|(name, _)| name == *key))
+/// Reads the `--input` file as JSON; the engine checks what the JSON holds. The
+/// size is checked before the file is read whole.
+fn read_input(path: &Path) -> Result<serde_json::Value, Box<Diagnostic>> {
+    let name = path.display().to_string();
+    let unreadable = |err: std::io::Error| {
+        Box::new(Diagnostic::host(
+            host_codes::INPUT_UNREADABLE,
+            format!("Native input: не удалось прочитать {name}: {err}"),
+            &name,
+        ))
+    };
+    let too_large = || {
+        Box::new(Diagnostic::host(
+            host_codes::INPUT_TOO_LARGE,
+            format!("Native input: файл {name} больше предела в {MAX_INPUT_BYTES} байт"),
+            &name,
+        ))
+    };
+    let file = std::fs::File::open(path).map_err(unreadable)?;
+    let limit = MAX_INPUT_BYTES as u64;
+    if file
+        .metadata()
+        .is_ok_and(|meta| meta.is_file() && meta.len() > limit)
     {
-        return Err(format!("неизвестное поле `{extra}`"));
+        return Err(too_large());
     }
-    let literal = format!(
-        "let {} = {} {{ {} }}",
-        name.trim(),
-        ty.trim(),
-        rendered.join(", ")
-    );
-    let mut result = String::with_capacity(src.len());
-    result.push_str(&src[..start]);
-    result.push_str(&literal);
-    result.push_str(&src[end..]);
-    Ok(result)
+    // A pipe or a file that grew has no trustworthy length: read one byte past
+    // the limit at most.
+    let mut bytes = Vec::new();
+    file.take(limit + 1)
+        .read_to_end(&mut bytes)
+        .map_err(unreadable)?;
+    if bytes.len() as u64 > limit {
+        return Err(too_large());
+    }
+    serde_json::from_slice(&bytes).map_err(|err| {
+        // serde_json has no public error code for a number that does not fit an
+        // f64 (`1e400`); spec § 6.3 makes it P9018, not invalid JSON.
+        Box::new(if err.to_string().starts_with("number out of range") {
+            Diagnostic::host(
+                host_codes::INPUT_UNREPRESENTABLE,
+                format!("число в JSON не представимо допустимым Int или Float: {err}"),
+                &name,
+            )
+        } else {
+            Diagnostic::host(
+                host_codes::INPUT_INVALID_JSON,
+                format!("Native input: некорректный JSON: {err}"),
+                &name,
+            )
+        })
+    })
 }
 
-fn native_value(value: &serde_json::Value, ty: &str, field: &str) -> Result<String, String> {
-    match ty {
-        "String" => value
-            .as_str()
-            .map(|x| format!("{x:?}"))
-            .ok_or_else(|| format!("поле `{field}` должно быть строкой")),
-        "Int" => value
-            .as_i64()
-            .map(|x| x.to_string())
-            .ok_or_else(|| format!("поле `{field}` должно быть целым")),
-        "Float" => value
-            .as_f64()
-            .map(float_literal)
-            .ok_or_else(|| format!("поле `{field}` должно быть числом")),
-        "Bool" => value
-            .as_bool()
-            .map(|x| x.to_string())
-            .ok_or_else(|| format!("поле `{field}` должно быть логическим")),
-        other => Err(format!(
-            "тип Native-поля `{field}` не поддерживается: `{other}`"
-        )),
+fn print_stdout(lines: &[String]) {
+    let mut out = std::io::stdout().lock();
+    for line in lines {
+        let _ = writeln!(out, "{line}");
     }
+    let _ = out.flush();
 }
 
-fn float_literal(value: f64) -> String {
-    let text = value.to_string();
-    if text.contains('.') || text.contains('e') || text.contains('E') {
-        text
-    } else {
-        format!("{text}.0")
-    }
-}
-
-fn print_diags(file: &str, src: &str, diags: &[Diagnostic]) {
+fn print_diags(src: &str, diags: &[Diagnostic]) {
     let color = std::io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none();
     for d in diags {
-        eprint!("{}", d.render(file, src, color));
+        eprint!("{}", d.render(src, color));
     }
 }
 
-/// Prints diagnostics to stderr; fails only if one of them is an error
-/// (warnings alone keep exit code 0).
-fn report(file: &str, src: &str, diags: &[Diagnostic]) -> ExitCode {
-    print_diags(file, src, diags);
-    if diags.iter().any(Diagnostic::is_error) {
-        ExitCode::from(EXIT_COMPILE_ERROR)
-    } else {
-        ExitCode::SUCCESS
+#[cfg(test)]
+mod tests {
+    use super::exit_on_panic;
+
+    #[test]
+    fn a_panic_exits_with_70() {
+        assert_eq!(exit_on_panic(|| panic!("boom")), 70);
+    }
+
+    #[test]
+    fn a_normal_exit_code_passes_through() {
+        assert_eq!(exit_on_panic(|| 2), 2);
     }
 }

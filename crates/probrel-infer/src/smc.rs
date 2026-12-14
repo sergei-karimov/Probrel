@@ -33,7 +33,7 @@ impl<'p> Particle<'p> {
     }
 }
 
-impl<'p> Driver<'p, '_, '_> {
+impl<'p> Driver<'p, '_, '_, '_> {
     /// `SMC(n)`: `n` particles, advanced barrier by barrier, resampled when they
     /// degenerate. Returns their values with the weights they ended with, and the
     /// evidence accumulated along the way.

@@ -1,0 +1,29 @@
+{
+  "command": "run",
+  "diagnostics": [
+    {
+      "code": "P9008",
+      "labels": [],
+      "message": "лимит `fuel` должен быть больше нуля",
+      "message_key": "host.bad_limit",
+      "notes": [],
+      "phase": "host",
+      "primary": {
+        "range": null,
+        "source": "coin.probrel",
+        "span": null
+      },
+      "severity": "error"
+    }
+  ],
+  "engine_version": "<engine-version>",
+  "execution": null,
+  "output": [],
+  "protocol": "probrel.cli/v1",
+  "source": {
+    "name": "coin.probrel",
+    "sha256": "<source-sha256>"
+  },
+  "stage": null,
+  "status": "usage_error"
+}

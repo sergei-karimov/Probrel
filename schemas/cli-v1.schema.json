@@ -1,0 +1,144 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://probrel.dev/schemas/cli-v1.schema.json",
+  "title": "probrel.cli/v1",
+  "description": "The document `probrel check|run|dump --format json` prints. Consumers must ignore unknown fields.",
+  "type": "object",
+  "additionalProperties": true,
+  "required": [
+    "protocol",
+    "command",
+    "status",
+    "engine_version",
+    "source",
+    "stage",
+    "diagnostics",
+    "output",
+    "execution"
+  ],
+  "properties": {
+    "protocol": { "const": "probrel.cli/v1" },
+    "command": { "enum": ["check", "run", "dump", null] },
+    "status": { "enum": ["ok", "compile_error", "runtime_error", "usage_error"] },
+    "engine_version": { "type": "string" },
+    "source": {
+      "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/source" }]
+    },
+    "stage": { "enum": ["tokens", "ast", "hir", "core", null] },
+    "diagnostics": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/diagnostic" }
+    },
+    "output": { "type": "array", "items": { "type": "string" } },
+    "execution": {
+      "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/execution" }]
+    }
+  },
+  "$defs": {
+    "source": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["name", "sha256"],
+      "properties": {
+        "name": { "type": "string" },
+        "sha256": {
+          "oneOf": [{ "type": "null" }, { "type": "string", "pattern": "^[0-9a-f]{64}$" }]
+        }
+      }
+    },
+    "span": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["start_byte", "end_byte"],
+      "properties": {
+        "start_byte": { "type": "integer", "minimum": 0 },
+        "end_byte": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "position": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["line", "character"],
+      "properties": {
+        "line": { "type": "integer", "minimum": 0 },
+        "character": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "range": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["start", "end"],
+      "properties": {
+        "start": { "$ref": "#/$defs/position" },
+        "end": { "$ref": "#/$defs/position" }
+      }
+    },
+    "diagnostic": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "code",
+        "severity",
+        "phase",
+        "message_key",
+        "message",
+        "primary",
+        "labels",
+        "notes"
+      ],
+      "properties": {
+        "code": { "type": "string", "pattern": "^P\\d{4}$" },
+        "severity": { "enum": ["error", "warning"] },
+        "phase": {
+          "enum": ["lex", "parse", "name", "type", "effect", "pattern", "runtime", "host"]
+        },
+        "message_key": { "type": "string" },
+        "message": { "type": "string" },
+        "primary": {
+          "type": "object",
+          "additionalProperties": true,
+          "required": ["source", "span", "range"],
+          "properties": {
+            "source": { "type": "string" },
+            "span": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/span" }] },
+            "range": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/range" }] }
+          }
+        },
+        "labels": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": true,
+            "required": ["message", "span"],
+            "properties": {
+              "message": { "type": "string" },
+              "span": { "$ref": "#/$defs/span" }
+            }
+          }
+        },
+        "notes": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "execution": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["seed", "limits", "input_sha256"],
+      "properties": {
+        "seed": { "type": "integer", "minimum": 0 },
+        "limits": {
+          "type": "object",
+          "additionalProperties": true,
+          "required": ["fuel", "max_paths", "max_depth"],
+          "properties": {
+            "fuel": { "type": "integer", "minimum": 1 },
+            "max_paths": { "type": "integer", "minimum": 1 },
+            "max_depth": { "type": "integer", "minimum": 1 }
+          }
+        },
+        "input_sha256": {
+          "oneOf": [{ "type": "null" }, { "type": "string", "pattern": "^[0-9a-f]{64}$" }]
+        }
+      }
+    }
+  }
+}

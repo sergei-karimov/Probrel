@@ -1,0 +1,32 @@
+{
+  "command": "check",
+  "diagnostics": [
+    {
+      "code": "P0402",
+      "labels": [],
+      "message": "ветка никогда не выполнится: предыдущие ветки покрывают все её значения",
+      "message_key": "pattern.unreachable_arm",
+      "notes": [],
+      "phase": "pattern",
+      "primary": {
+        "range": null,
+        "source": "warning.probrel",
+        "span": {
+          "end_byte": 53,
+          "start_byte": 52
+        }
+      },
+      "severity": "warning"
+    }
+  ],
+  "engine_version": "<engine-version>",
+  "execution": null,
+  "output": [],
+  "protocol": "probrel.cli/v1",
+  "source": {
+    "name": "warning.probrel",
+    "sha256": "<source-sha256>"
+  },
+  "stage": null,
+  "status": "ok"
+}

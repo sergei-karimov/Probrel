@@ -3,13 +3,14 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.2.1"
+version = "0.3.0"
 description = "Typed probabilistic models with explicit inference."
 edition = "2024"
 rust-version = "1.85"
 license = "Apache-2.0"
 
 [workspace.dependencies]
+probrel = { path = "crates/probrel" }
 probrel-syntax = { path = "crates/probrel-syntax" }
 probrel-types = { path = "crates/probrel-types" }
 probrel-core = { path = "crates/probrel-core" }
@@ -22,7 +23,9 @@ insta = "1.48"
 rand_core = "0.10"
 rand_chacha = "0.10"
 siphasher = "1.0"
-serde_json = "1.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
+sha2 = "0.11"
 # Transcendental functions in pure Rust, the same code on every platform (stage 2
 # spec § 5). Exact version and no `arch` feature: the guarantee is the code, not
 # the crate name.

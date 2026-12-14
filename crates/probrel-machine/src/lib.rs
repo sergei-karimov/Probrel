@@ -13,10 +13,12 @@ mod list;
 mod machine;
 pub mod num;
 mod prim;
+pub mod stop;
 pub mod value;
 
 pub use addr::Addr;
 pub use dist::{Builtin, Dist};
 pub use error::{RuntimeError, codes};
-pub use machine::{Machine, Resume, Step, run, run_program};
+pub use machine::{Machine, Resume, Step, run, run_program, run_with_stop};
+pub use stop::Stop;
 pub use value::{Closure, ModelValue, Value, print_value};
