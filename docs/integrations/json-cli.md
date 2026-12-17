@@ -28,7 +28,7 @@ empty array; it is never omitted.
 | `protocol` | string | always `"probrel.cli/v1"` |
 | `command` | `"check"`, `"run"`, `"dump"` or `null` | the command; `null` when it could not be recognized |
 | `status` | string | `ok`, `compile_error`, `runtime_error` or `usage_error` |
-| `engine_version` | string | the version of the engine that produced the document, for example `0.3.0` |
+| `engine_version` | string | the version of the engine that produced the document, for example `0.3.1` |
 | `source` | object or `null` | `{ "name", "sha256" }` of the source; `null` when there is none (bad arguments). `sha256` is `null` when the text was not read |
 | `stage` | string or `null` | `tokens`, `ast`, `hir` or `core` for `dump`; otherwise `null` |
 | `diagnostics` | array | diagnostics in the v1 shape, below |
@@ -38,7 +38,7 @@ empty array; it is never omitted.
 A successful run:
 
 ```json
-{"protocol":"probrel.cli/v1","command":"run","status":"ok","engine_version":"0.3.0","source":{"name":"coin.probrel","sha256":"..."},"stage":null,"diagnostics":[],"output":["0.6678373315580723","0.666708514129076"],"execution":{"seed":7,"limits":{"fuel":100000000,"max_paths":1000000,"max_depth":16},"input_sha256":null}}
+{"protocol":"probrel.cli/v1","command":"run","status":"ok","engine_version":"0.3.1","source":{"name":"coin.probrel","sha256":"..."},"stage":null,"diagnostics":[],"output":["0.6678373315580723","0.666708514129076"],"execution":{"seed":7,"limits":{"fuel":100000000,"max_paths":1000000,"max_depth":16},"input_sha256":null}}
 ```
 
 `execution.input_sha256` is `null` without `--input`, otherwise the sha256 of
@@ -96,12 +96,12 @@ code `0`, even together with `--format json`.
 On a stack overflow the process aborts: stdout has no document, stderr has
 Rust's `stack overflow` message and the exit code is `134` (SIGABRT), not `70`.
 
-The length of a program does not cause one. The v0.3.0 release aborted in `run`
+The length of a program does not cause one. Version 0.3.0 aborted in `run`
 and `dump --stage core` from about 4 000 statements in a debug build and 26 000
-in a release build; that is fixed. `dump --stage core` of a long program can
-still end the process in another way: its text grows with the square of the
-program's length (100 MB for 10 000 statements), and the process aborts when
-memory runs out.
+in a release build; version 0.3.1 fixes that. `dump --stage core` of a long
+program can still end the process in another way: its text grows with the
+square of the program's length (100 MB for 10 000 statements), and the process
+aborts when memory runs out.
 
 Other inputs still overflow the stack, some of them a few dozen bytes long.
 They are listed in the

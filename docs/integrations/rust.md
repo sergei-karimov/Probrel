@@ -5,7 +5,7 @@ machine. It checks, compiles, runs and dumps a program given as a string: no
 files are involved. The CLI, the JSON protocol and this API share one engine, so
 a program gives the same diagnostics, output and limits everywhere.
 
-The crate lives in this workspace at version 0.3.0; it is not published on
+The crate lives in this workspace at version 0.3.1; it is not published on
 crates.io. Depend on it by path or by git:
 
 ```toml
@@ -205,10 +205,10 @@ Unix), there is no report, and `catch_unwind` does not help.
 
 The length of a program does not cause one. A sequence of statements of any
 length within the source limit is lowered, run and destroyed in loops, and a
-`CompiledProgram` may be dropped on a thread with a small stack. The v0.3.0
-release aborted in `compile`, `run`, `check_and_run` and
+`CompiledProgram` may be dropped on a thread with a small stack. Version 0.3.0
+aborted in `compile`, `run`, `check_and_run` and
 `dump(source, DumpStage::Core)` from about 4 000 statements in a debug build and
-26 000 in a release build; the fix came after that release.
+26 000 in a release build; version 0.3.1 fixes that.
 
 These inputs still abort:
 

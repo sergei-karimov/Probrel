@@ -31,7 +31,7 @@ RabbitMQ, DB, сетевые коннекторы, CSV, regex и UI не раз�
 это не-цели позиционирования. Поток признаков через RabbitMQ остаётся
 integration demo ([`docs/demos/feature-stream.md`](demos/feature-stream.md)).
 
-## Что уже реализовано (версия 0.3.0)
+## Что уже реализовано (версия 0.3.1)
 
 - лексер, парсер, диагностика со стабильными кодами `Pdddd`;
 - вывод типов, эффекты `fn`/`model`, полнота образцов, HIR;
@@ -56,7 +56,9 @@ integration demo ([`docs/demos/feature-stream.md`](demos/feature-stream.md)).
 - ветка `probrel-stage-2-spec-review` — stage 2: позиционирование, английский
   README и `README.ru.md`, новые примеры, контракт позиционирования, 0.2.1;
 - ветка `probrel-stage-3-spec-review` — stage 3a: facade crate, host-коды,
-  JSON-протокол CLI, 0.3.0.
+  JSON-протокол CLI, 0.3.0 (тег `v0.3.0`);
+- ветка `fix/long-program-stack-overflow` — длинная программа больше не
+  переполняет стек, 0.3.1.
 
 ## Порядок работ
 

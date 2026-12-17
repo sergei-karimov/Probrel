@@ -3,7 +3,7 @@
 **Дата:** 2026-11-22
 **Статус:** утверждена пользователем 2026-12-09 — решения review в § 14
 **Зависимости:** stage 1 — публичные имена; stage 2 — границы продукта
-**Версия продукта:** stage 3a — Probrel 0.3.0; stage 3b — Probrel 0.3.1
+**Версия продукта:** stage 3a — Probrel 0.3.0; stage 3b — Probrel 0.3.2
 **Разблокирует:** LSP, benchmark harness и AI evaluation
 
 ## 1. Цель
@@ -29,7 +29,7 @@ Pure Core не получает файловый, сетевой или Python A
 | подэтап | версия | содержание |
 |---|---|---|
 | **3a** | 0.3.0 | facade crate и Rust API (§ 3–5), diagnostics v1 и реестры кодов (§ 6), JSON CLI protocol и schema (§ 7), native input (§ 8), лимиты и отмена в engine (§ 10), CI на Linux и macOS, `docs/integrations/rust.md` и `docs/integrations/json-cli.md` |
-| **3b** | 0.3.1 | Python binding (§ 9), отмена по Ctrl-C, сборка wheels в CI, `docs/integrations/python.md`, Python в contract suite |
+| **3b** | 0.3.2 | Python binding (§ 9), отмена по Ctrl-C, сборка wheels в CI, `docs/integrations/python.md`, Python в contract suite |
 
 3b начинается только после merge 3a и не меняет форму Rust API и protocol v1,
 кроме добавления полей, разрешённого § 7.
@@ -527,7 +527,8 @@ diagnostics и resource semantics.
    `docs/migration/0.3.md` (§ 10).
 5. У `run` появляется `--max-depth` (§ 7).
 6. CI прогоняет тесты на Linux и macOS (§ 11).
-7. Этап разбит на 3a (0.3.0) и 3b (0.3.1) (§ 1.1).
+7. Этап разбит на 3a (0.3.0) и 3b (0.3.2) (§ 1.1). Номер 0.3.1 занят
+   исправлениями между этапами.
 8. Spans с native input относятся к исходнику пользователя; регрессионный тест
    обязателен (§ 8).
 9. Реестр host-кодов `P9001`–`P9020` со статусами (§ 6.3).
