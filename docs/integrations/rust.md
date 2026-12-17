@@ -198,11 +198,37 @@ codes, their phases and message keys is in
 `Status::exit_code()` returns the number. A panic inside the CLI exits with `70`;
 the library does not catch panics.
 
-## Known limitation: very long programs
+## Known limitations: inputs that abort the process
 
-A program with very many top-level statements overflows the stack in `run`,
-`check_and_run` and `dump(source, DumpStage::Core)`: about 10 000 statements in a
-debug build, a few tens of thousands in a release build. A stack overflow is not
-a panic: the whole process aborts (exit code `134` on Unix), there is no report,
-and `catch_unwind` does not help. `check`, `compile` and the other dump stages
-are not affected. This will be fixed before the Python binding.
+A stack overflow is not a panic: the whole process aborts (exit code `134` on
+Unix), there is no report, and `catch_unwind` does not help.
+
+The length of a program does not cause one. A sequence of statements of any
+length within the source limit is lowered, run and destroyed in loops, and a
+`CompiledProgram` may be dropped on a thread with a small stack. The v0.3.0
+release aborted in `compile`, `run`, `check_and_run` and
+`dump(source, DumpStage::Core)` from about 4 000 statements in a debug build and
+26 000 in a release build; the fix came after that release.
+
+These inputs still abort:
+
+- An expression that puts an operator, call or field chain inside the
+  parenthesised first operand of another chain, many times over. The nesting
+  limit `P0012` counts each chain on its own, so the tree gets deeper than the
+  limit. A 4 KB source of this shape aborts `check` in a debug build, a 34 KB
+  one in a release build.
+- A value that nests deeply at run time, such as a recursive enum built in a
+  loop. Printing, comparing and destroying it take a stack frame per level:
+  `print` of a chain of 30 000 constructors aborts in a release build, and a
+  program of about 65 bytes builds one.
+- A tuple pattern with tens of thousands of elements: the exhaustiveness check
+  takes a stack frame per element. `check` aborts from about 13 000 elements in
+  a debug build and 35 000 in a release build; in a `let` it takes gigabytes of
+  memory before that.
+- In a debug build only: a string literal or a line comment with ten to twenty
+  thousand non-ASCII characters.
+
+`dump(source, DumpStage::Core)` of a long program can end the process for lack
+of memory. Its text is indented by nesting level, so its size grows with the
+square of the program's length: 100 MB for 10 000 statements, 400 MB for
+20 000. A failed allocation aborts the process as a stack overflow does.
