@@ -1,0 +1,66 @@
+// Record update: what the base is. Every update here copies two fields or
+// more, so the base is read again after other values were bound.
+record R { a: Int, b: Int, c: Int }
+record Outer { first: R, tag: Int, second: R }
+
+fn make(n: Int) -> R {
+    print("make")
+    R { a: n, b: n + 1, c: n + 2 }
+}
+
+fn from_parameter(x: Int, o: R, p: R, q: R) -> R {
+    R { ..p, b: x }
+}
+
+fn from_field(o: Outer) -> R {
+    R { ..o.second, a: o.tag }
+}
+
+let r0 = R { a: 100, b: 200, c: 300 }
+let r1 = R { a: 1, b: 2, c: 3 }
+let r2 = R { a: 10, b: 20, c: 30 }
+let flag = true
+
+print("a local")
+print(R { ..r1, c: 5 })
+
+print("a parameter")
+print(from_parameter(7, r0, r1, r2))
+
+print("a top-level binding read inside a lambda")
+let with_c = |n| R { ..r1, c: n }
+print(with_c(5))
+
+print("a field of another record")
+let o = Outer { first: r2, tag: 7, second: r1 }
+print(R { ..o.second, c: 5 })
+print(from_field(o))
+
+print("a call result")
+print(R { ..make(1), c: 5 })
+
+print("an if, a match, a block")
+print(R { ..if flag { r1 } else { r2 }, c: 5 })
+print(R { ..if !flag { r1 } else { r2 }, c: 5 })
+print(R { ..match o.tag {
+    7 => r1
+    _ => r2
+}, c: 5 })
+print(R { ..{
+    let k = r2
+    r1
+}, c: 5 })
+
+print("another update")
+print(R { ..R { ..r1, a: 7 }, c: 5 })
+print(R { ..R { ..R { ..r1 }, b: 8 } })
+
+print("the result shadows the base")
+let r = r1
+let r = R { ..r, a: 7 }
+let r = R { ..r, b: 8 }
+let r = R { ..r }
+print(r)
+
+print("a given field reads the base and its neighbours")
+print(R { ..r1, c: r1.a + r2.b + r0.c })

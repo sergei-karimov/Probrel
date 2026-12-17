@@ -1,0 +1,24 @@
+"a local"
+R { a: 1, b: 2, c: 5 }
+"a parameter"
+R { a: 1, b: 7, c: 3 }
+"a top-level binding read inside a lambda"
+R { a: 1, b: 2, c: 5 }
+"a field of another record"
+R { a: 1, b: 2, c: 5 }
+R { a: 7, b: 2, c: 3 }
+"a call result"
+"make"
+R { a: 1, b: 2, c: 5 }
+"an if, a match, a block"
+R { a: 1, b: 2, c: 5 }
+R { a: 10, b: 20, c: 5 }
+R { a: 1, b: 2, c: 5 }
+R { a: 1, b: 2, c: 5 }
+"another update"
+R { a: 7, b: 2, c: 5 }
+R { a: 1, b: 8, c: 3 }
+"the result shadows the base"
+R { a: 7, b: 8, c: 3 }
+"a given field reads the base and its neighbours"
+R { a: 1, b: 2, c: 321 }

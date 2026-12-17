@@ -1,0 +1,68 @@
+// Record update: where the update stands, with other records of the same
+// type bound before and after the base.
+record R { a: Int, b: Int, c: Int }
+
+fn in_function(p: R, q: R) -> R {
+    let before = R { a: 100, b: 200, c: 300 }
+    let local = R { ..q, a: 4 }
+    let after = R { a: 1000, b: 2000, c: 3000 }
+    let t = R { ..local, c: 5 }
+    R { ..t, b: p.b + before.b + after.b }
+}
+
+fn in_branch(p: R, q: R, n: Int) -> R {
+    if n > 0 {
+        R { ..p, a: n }
+    } else {
+        match n {
+            0 => R { ..q, c: n }
+            k => R { ..q, b: k }
+        }
+    }
+}
+
+fn in_recursion(p: R, n: Int) -> R {
+    if n == 0 {
+        p
+    } else {
+        in_recursion(R { ..p, c: p.c + 1 }, n - 1)
+    }
+}
+
+model in_model(p: R) -> R {
+    let heads = sample(Bernoulli(0.5))
+    let n = if heads { 1 } else { 0 }
+    let q = R { ..p, a: n }
+    R { ..q, c: n + 5 }
+}
+
+let r0 = R { a: 100, b: 200, c: 300 }
+let r1 = R { a: 1, b: 2, c: 3 }
+let r2 = R { a: 10, b: 20, c: 30 }
+
+print("a function")
+print(in_function(r1, r2))
+print(in_branch(r1, r2, 7))
+print(in_branch(r1, r2, 0))
+print(in_branch(r1, r2, -4))
+print(in_recursion(r1, 4))
+
+print("a lambda")
+let set_b = |p: R, n: Int| R { ..p, b: n }
+print(set_b(r1, 8))
+print(map([r1, r2], |x| R { ..x, a: x.b + r0.a }))
+print(fold([4, 5, 6], r1, |acc, n| R { ..acc, c: acc.c + n }))
+
+print("a loop")
+for i in [4, 5] {
+    let t = R { ..r1, b: i }
+    for (j, x) in zip([6, 7], [r1, r2]) {
+        print((R { ..x, c: j }, R { ..t, a: j }))
+    }
+}
+
+print("a model body")
+print(infer(Enumerate, in_model(r1)))
+
+print("several updates in one expression")
+print((R { ..r1, c: 5 }, R { ..r2, a: 7 }, R { ..r0, b: R { ..r1 }.c }))
