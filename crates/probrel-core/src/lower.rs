@@ -28,6 +28,27 @@ enum Ref {
 /// Bindings to wrap around an expression, outermost first.
 type Binds = Vec<(String, Comp)>;
 
+/// A statement lowered as far as it goes without the rest of its block.
+enum Pending {
+    /// `let x = e` and an expression statement: the rest goes under the bindings.
+    Binds(Binds),
+    /// `let pattern = e`: the rest is the body of the single arm, under the
+    /// pattern's `binds` bindings.
+    Pattern {
+        out: Binds,
+        scrutinee: Atom,
+        pat: Pat,
+        binds: usize,
+    },
+    /// `for`: the rest runs after the loop.
+    For {
+        out: Binds,
+        list: Atom,
+        name: String,
+        body: Expr,
+    },
+}
+
 /// How a built-in function lowers.
 enum Lowering {
     /// One primitive for every type.
@@ -554,14 +575,34 @@ impl<'a> Lowerer<'a> {
         self.stmts(&b.stmts, b.tail.as_deref())
     }
 
+    /// Lowers a statement sequence in a loop: a block may hold any number of
+    /// statements, and each of them adds a level to the Core chain, so the
+    /// depth of this function must not depend on their count.
+    ///
+    /// The statements are lowered front to back, which fixes the scope, the
+    /// temporaries and the sites; what each of them wraps around the rest of
+    /// the block waits in `pending` until the tail is lowered, and is then
+    /// applied back to front.
     fn stmts(&mut self, stmts: &[hir::Stmt], tail: Option<&hir::Expr>) -> Expr {
-        let Some((first, rest)) = stmts.split_first() else {
-            return match tail {
-                Some(e) => self.tail(e),
-                None => Expr::Ret(Atom::Lit(Lit::Unit)),
-            };
+        let mut pending = Vec::with_capacity(stmts.len());
+        for stmt in stmts {
+            pending.push(self.stmt(stmt));
+        }
+        let mut rest = match tail {
+            Some(e) => self.tail(e),
+            None => Expr::Ret(Atom::Lit(Lit::Unit)),
         };
-        match first {
+        while let Some(stmt) = pending.pop() {
+            rest = self.close(stmt, rest);
+        }
+        rest
+    }
+
+    /// Lowers one statement up to the point where the rest of its block is
+    /// needed, leaving its bindings in scope for the statements that follow.
+    fn stmt(&mut self, stmt: &hir::Stmt) -> Pending {
+        let mut out = Binds::new();
+        match stmt {
             hir::Stmt::Let {
                 pat:
                     hir::Pattern {
@@ -570,35 +611,32 @@ impl<'a> Lowerer<'a> {
                     },
                 value,
             } => {
-                let mut out = Binds::new();
                 let comp = self.comp(value, &mut out);
                 let name = self.local_name(*id);
                 self.bind(name, comp, &mut out, Some(*id));
-                let body = self.stmts(rest, tail);
-                self.wrap(out, body)
+                Pending::Binds(out)
             }
             hir::Stmt::Let { pat, value } => {
                 // An irrefutable pattern (plan 2 reports P0403 otherwise):
                 // one `match` arm destructures it.
-                let mut out = Binds::new();
                 let v = self.ref_of(value, &mut out);
-                let v = self.resolve(v);
+                let scrutinee = self.resolve(v);
                 let mut ids = Vec::new();
                 collect_binds(pat, &mut ids);
-                let core_pat = self.pat(pat);
-                let body = self.under_pattern(&ids, |this| this.stmts(rest, tail));
-                let node = Expr::Match(
-                    v,
-                    vec![Arm {
-                        pat: core_pat,
-                        binds: ids.len() as u32,
-                        body,
-                    }],
-                );
-                self.wrap(out, node)
+                let pat = self.pat(pat);
+                // The pattern's bindings enter in reverse, so the first one is
+                // `Local(0)`; `close` drops them again.
+                for &id in ids.iter().rev() {
+                    self.scope.push(Some(id));
+                }
+                Pending::Pattern {
+                    out,
+                    scrutinee,
+                    pat,
+                    binds: ids.len(),
+                }
             }
             hir::Stmt::For { pat, iter, body } => {
-                let mut out = Binds::new();
                 let list = self.ref_of(iter, &mut out);
                 let list = self.resolve(list);
                 let (name, id) = match &pat.kind {
@@ -625,22 +663,57 @@ impl<'a> Lowerer<'a> {
                     )
                 };
                 self.scope.pop();
-                let rest = self.stmts(rest, tail);
-                let node = Expr::For {
+                Pending::For {
+                    out,
                     list,
                     name,
-                    body: Box::new(loop_body),
-                    rest: Box::new(rest),
-                };
-                self.wrap(out, node)
+                    body: loop_body,
+                }
             }
             hir::Stmt::Expr(e) => {
-                let mut out = Binds::new();
                 let comp = self.comp(e, &mut out);
                 let name = self.temp();
                 self.bind(name, comp, &mut out, None);
-                let body = self.stmts(rest, tail);
-                self.wrap(out, body)
+                Pending::Binds(out)
+            }
+        }
+    }
+
+    /// Wraps a lowered statement around the rest of its block and takes its
+    /// bindings out of scope.
+    fn close(&mut self, stmt: Pending, rest: Expr) -> Expr {
+        match stmt {
+            Pending::Binds(out) => self.wrap(out, rest),
+            Pending::Pattern {
+                out,
+                scrutinee,
+                pat,
+                binds,
+            } => {
+                self.scope.truncate(self.depth() - binds);
+                let node = Expr::Match(
+                    scrutinee,
+                    vec![Arm {
+                        pat,
+                        binds: binds as u32,
+                        body: rest,
+                    }],
+                );
+                self.wrap(out, node)
+            }
+            Pending::For {
+                out,
+                list,
+                name,
+                body,
+            } => {
+                let node = Expr::For {
+                    list,
+                    name,
+                    body: Box::new(body),
+                    rest: Box::new(rest),
+                };
+                self.wrap(out, node)
             }
         }
     }

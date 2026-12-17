@@ -96,6 +96,65 @@ pub enum Expr {
     },
 }
 
+/// Destroys the tree in a loop. A block of N statements is a chain N levels
+/// deep, and the destructor the compiler would generate needs a stack frame per
+/// level: on the thread of whoever drops the last handle to a compiled program,
+/// which may have a small stack.
+impl Drop for Expr {
+    fn drop(&mut self) {
+        let mut pending = Vec::new();
+        detach(self, &mut pending);
+        while let Some(mut e) = pending.pop() {
+            detach(&mut e, &mut pending);
+            // `e` has only leaves left, so its own destructor ends at once.
+        }
+    }
+}
+
+/// Moves the expressions directly inside `e` to `pending`, leaving leaves.
+///
+/// `pending` is taken from its end, so the rest of the block goes in first and
+/// the statement's own expression after it: that one is destroyed at once, and
+/// the list does not collect a node per statement while the chain is walked.
+fn detach(e: &mut Expr, pending: &mut Vec<Expr>) {
+    match e {
+        Expr::Ret(_) => {}
+        Expr::Tail(comp) => detach_comp(comp, pending),
+        Expr::Let { comp, body, .. } => {
+            take(body, pending);
+            detach_comp(comp, pending);
+        }
+        Expr::If(_, then, else_) => {
+            // An `else if` chain continues in the `else` branch.
+            take(else_, pending);
+            take(then, pending);
+        }
+        Expr::Match(_, arms) => {
+            for arm in arms {
+                take(&mut arm.body, pending);
+            }
+        }
+        Expr::For { body, rest, .. } => {
+            take(rest, pending);
+            take(body, pending);
+        }
+    }
+}
+
+fn detach_comp(comp: &mut Comp, pending: &mut Vec<Expr>) {
+    match &mut comp.kind {
+        CompKind::Lam(lam) => take(&mut lam.body, pending),
+        CompKind::Nested(e) => take(e, pending),
+        _ => {}
+    }
+}
+
+fn take(slot: &mut Expr, pending: &mut Vec<Expr>) {
+    if !matches!(slot, Expr::Ret(_)) {
+        pending.push(std::mem::replace(slot, Expr::Ret(Atom::Local(0))));
+    }
+}
+
 #[derive(Debug)]
 pub struct Arm {
     pub pat: Pat,
