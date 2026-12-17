@@ -38,17 +38,27 @@ impl Source {
     }
 }
 
-#[derive(Debug)]
 struct Inner {
     source: Source,
     program: probrel_core::Program,
 }
 
 /// A checked and lowered program; cheap to clone and shareable between threads.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct CompiledProgram {
     inner: Arc<Inner>,
     source_sha256: String,
+}
+
+/// Names the program instead of printing it: the lowered tree is as deep as
+/// the program is long, and the text of the source may be megabytes.
+impl std::fmt::Debug for CompiledProgram {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CompiledProgram")
+            .field("source", &self.inner.source.name)
+            .field("source_sha256", &self.source_sha256)
+            .finish_non_exhaustive()
+    }
 }
 
 impl CompiledProgram {

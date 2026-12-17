@@ -332,6 +332,79 @@ fn run_prints_to_stdout_and_exits_zero() {
     assert!(out.stderr.is_empty());
 }
 
+/// A program of `statements` plain `let`s that prints the last of them.
+fn long_program(statements: usize) -> String {
+    let mut src: String = (0..statements)
+        .map(|i| format!("let x{i} = {i}\n"))
+        .collect();
+    src.push_str(&format!("print(x{})\n", statements - 1));
+    src
+}
+
+/// Enough statements to overflow the 8 MiB stack of the main thread in the
+/// destructor of the lowered program, were it to take a frame per statement;
+/// the lowering itself gave up long before (0.3.0: SIGABRT, exit code 134, no
+/// report).
+const LONG: usize = 150_000;
+
+#[test]
+fn run_executes_a_long_program() {
+    let path = source_file("long.probrel", &long_program(LONG));
+    let out = probrel(&["run", path.to_str().unwrap()]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), "149999\n");
+    assert!(out.stderr.is_empty());
+}
+
+#[test]
+fn run_reports_a_long_program_as_json() {
+    let path = source_file("long_json.probrel", &long_program(LONG));
+    let out = probrel(&["run", path.to_str().unwrap(), "--format", "json"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let document: serde_json::Value =
+        serde_json::from_slice(&out.stdout).expect("one JSON document");
+    assert_eq!(document["status"], "ok");
+    assert_eq!(document["output"], serde_json::json!(["149999"]));
+}
+
+/// The dump indents by nesting level, so its size grows with the square of
+/// the chain: 5 000 statements are 25 MB of text, and more than the lowering
+/// of 0.3.0 survived in a debug build. (What the printer alone survives is
+/// pinned by its unit tests: a dump long enough to show it here would be
+/// hundreds of megabytes.)
+#[test]
+fn dump_core_prints_a_long_program() {
+    const DUMPED: usize = 5_000;
+    let path = source_file("long_core.probrel", &long_program(DUMPED));
+    let out = probrel(&["dump", path.to_str().unwrap(), "--stage", "core"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let core = String::from_utf8(out.stdout).unwrap();
+    let lets = core
+        .lines()
+        .filter(|line| line.trim_start().starts_with("(let x"))
+        .count();
+    assert_eq!(lets, DUMPED);
+    // The innermost form, then one parenthesis per `let`, the `let` of the
+    // `print` and `main`.
+    let end = format!("(ret ()){}\n", ")".repeat(DUMPED + 2));
+    assert!(core.ends_with(&end), "{:?}", &core[core.len() - 40..]);
+}
+
 #[test]
 fn run_accepts_native_company_json() {
     let dir = std::env::temp_dir();
