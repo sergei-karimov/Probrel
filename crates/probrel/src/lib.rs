@@ -19,5 +19,5 @@ pub use protocol::{CliDocument, SourceInfo};
 pub use registry::Status;
 pub use report::{CheckReport, CompileReport, DumpReport, DumpStage};
 pub use run::{
-    ExecutionMetadata, Limits, MAX_OUTPUT_BYTES, MAX_OUTPUT_LINES, RunOptions, RunReport,
+    ExecutionMetadata, Limits, MAX_DEPTH, MAX_OUTPUT_BYTES, MAX_OUTPUT_LINES, RunOptions, RunReport,
 };
