@@ -158,10 +158,10 @@ pub fn with_inferred<T>(
     ) {
         probrel_machine::Step::Infer {
             strategy,
-            model: probrel_machine::Value::Model(model),
+            model: probrel_machine::Value::Model(ref model),
             addr,
             ..
-        } => (strategy, model, addr),
+        } => (strategy, model.clone(), addr),
         _ => panic!("the program must reach `infer`"),
     };
     let limits = Limits::default();

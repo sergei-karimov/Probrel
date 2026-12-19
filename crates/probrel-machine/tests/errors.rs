@@ -131,8 +131,8 @@ fn observe_and_factor_reject_nan_and_positive_infinity() {
         let mut sink = Vec::new();
         // The program's own `infer` hands over the model it was given.
         let model = match run(Machine::new(&program), &mut fuel, &mut sink) {
-            Step::Infer { model, .. } => match model {
-                Value::Model(model) => model,
+            Step::Infer { model, .. } => match &model {
+                Value::Model(model) => model.clone(),
                 _ => panic!("`infer` takes a model"),
             },
             _ => panic!("the program must reach `infer`"),
@@ -168,9 +168,9 @@ fn observe_and_factor_reject_nan_and_positive_infinity() {
     let mut sink = Vec::new();
     let model = match run(Machine::new(&program), &mut fuel, &mut sink) {
         Step::Infer {
-            model: Value::Model(model),
+            model: Value::Model(ref model),
             ..
-        } => model,
+        } => model.clone(),
         _ => panic!("the program must reach `infer`"),
     };
     match run(Machine::start_model(&program, &model), &mut fuel, &mut sink) {

@@ -16,8 +16,8 @@ const FUEL: u64 = 10_000_000;
 fn model_of<'p>(program: &'p Program, fuel: &mut u64) -> Machine<'p> {
     let mut sink = Vec::new();
     match run(Machine::new(program), fuel, &mut sink) {
-        Step::Infer { model, .. } => match model {
-            Value::Model(model) => Machine::start_model(program, &model),
+        Step::Infer { model, .. } => match &model {
+            Value::Model(model) => Machine::start_model(program, model),
             _ => panic!("`infer` takes a model"),
         },
         _ => panic!("the program must reach `infer`"),
