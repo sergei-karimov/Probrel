@@ -77,10 +77,11 @@ enum Delim {
 fn layout(raw: Vec<Token>, src_len: usize) -> Vec<Token> {
     let mut out: Vec<Token> = Vec::with_capacity(raw.len() + 1);
     let mut stack: Vec<Delim> = Vec::new();
+    let mut ahead = Lookahead::new(&raw);
     for (i, tok) in raw.iter().enumerate() {
         match tok.kind {
             TokenKind::Newline => {
-                if keep_newline(&out, &stack, next_significant(&raw[i + 1..])) {
+                if keep_newline(&out, &stack, ahead.significant_after(i)) {
                     out.push(tok.clone());
                 }
                 continue;
@@ -96,6 +97,13 @@ fn layout(raw: Vec<Token>, src_len: usize) -> Vec<Token> {
         }
         out.push(tok.clone());
     }
+    // The bound that keeps the pass linear in the number of tokens.
+    debug_assert!(
+        ahead.steps <= raw.len(),
+        "the lookahead took {} steps over {} tokens",
+        ahead.steps,
+        raw.len()
+    );
     out.push(Token {
         kind: TokenKind::Eof,
         span: Span::new(src_len, src_len),
@@ -103,10 +111,46 @@ fn layout(raw: Vec<Token>, src_len: usize) -> Vec<Token> {
     out
 }
 
-fn next_significant(rest: &[Token]) -> Option<&TokenKind> {
-    rest.iter()
-        .map(|t| &t.kind)
-        .find(|k| **k != TokenKind::Newline)
+/// Finds the first token after a position that is not a `Newline` (rule 3
+/// needs it), for positions asked in increasing order.
+///
+/// Every newline of a run has the same answer. Scanning the run again from
+/// each of its newlines made the layout quadratic in the length of the run:
+/// 200 000 blank lines took seconds. The cursor never moves back, so a token
+/// is stepped over at most once however often the question is asked.
+struct Lookahead<'a> {
+    raw: &'a [Token],
+    /// Where the last scan stopped: at a token that is not a newline, or at
+    /// the end. Everything between the position it started after and here is
+    /// a newline, so the answer holds for those positions too.
+    next: usize,
+    /// Tokens stepped over so far; `layout` and the tests check the bound.
+    steps: usize,
+}
+
+impl<'a> Lookahead<'a> {
+    fn new(raw: &'a [Token]) -> Self {
+        Lookahead {
+            raw,
+            next: 0,
+            steps: 0,
+        }
+    }
+
+    fn significant_after(&mut self, i: usize) -> Option<&'a TokenKind> {
+        if self.next <= i {
+            self.next = i + 1;
+            while self
+                .raw
+                .get(self.next)
+                .is_some_and(|t| t.kind == TokenKind::Newline)
+            {
+                self.next += 1;
+                self.steps += 1;
+            }
+        }
+        self.raw.get(self.next).map(|t| &t.kind)
+    }
 }
 
 fn keep_newline(out: &[Token], stack: &[Delim], next: Option<&TokenKind>) -> bool {
@@ -129,3 +173,6 @@ fn keep_newline(out: &[Token], stack: &[Delim], next: Option<&TokenKind>) -> boo
     }
     true
 }
+
+#[cfg(test)]
+mod tests;
