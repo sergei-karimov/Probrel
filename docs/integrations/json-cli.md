@@ -103,8 +103,9 @@ program can still end the process in another way: its text grows with the
 square of the program's length (100 MB for 10 000 statements), and the process
 aborts when memory runs out.
 
-Other inputs still overflow the stack, some of them a few dozen bytes long.
-They are listed in the
+Nor does the depth of a value built at run time: version 0.3.1 aborted `print`
+of a chain of 30 000 constructors in a release build. Other inputs still
+overflow the stack. They are listed in the
 [Rust guide](rust.md#known-limitations-inputs-that-abort-the-process).
 
 Golden examples of every outcome, validated against the schema in the tests, are
