@@ -270,7 +270,7 @@ impl Checker {
     /// parameters mean "unknown after an earlier error".
     fn callee_type(&mut self, callee: &hir::Expr, n_args: usize) -> R<(Option<Vec<Ty>>, Ty)> {
         match self.u.resolve(&callee.ty) {
-            Ty::Fn(ps, r) => Ok((Some(ps), *r)),
+            Ty::Fn(ps, r) => Ok((Some(ps.to_vec()), Ty::clone(&r))),
             Ty::Error => Ok((None, Ty::Error)),
             v @ Ty::Var(_) => {
                 let ps: Vec<Ty> = (0..n_args).map(|_| self.fresh()).collect();
@@ -336,11 +336,11 @@ impl Checker {
         };
         let names = self.globals[id as usize].param_names.clone();
         let ordered = self.order_args(args, Some(&names), span)?;
-        let args_h = self.check_args(&ordered, Some(params), span)?;
+        let args_h = self.check_args(&ordered, Some(params.to_vec()), span)?;
         let (mode, ty) = if self.ctx == Ctx::Model && !wants_model {
-            (ModelCall::Run, *ret)
+            (ModelCall::Run, Ty::clone(&ret))
         } else {
-            (ModelCall::Make, Ty::model(*ret))
+            (ModelCall::Make, Ty::model(Ty::clone(&ret)))
         };
         Ok(hir::Expr {
             kind: hir::ExprKind::CallModel {

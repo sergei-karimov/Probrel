@@ -1,9 +1,10 @@
 //! Pass C (spec § 4.5): defaulting, then every type in HIR replaced by its
 //! final form.
 //!
-//! A type can grow past `MAX_TYPE_DEPTH` through variables bound one at a
-//! time, none of them deep on its own. Such a type becomes `Ty::Error`, and
-//! the outermost expression that has it gets P0207.
+//! A type can grow past `MAX_TYPE_DEPTH` or `MAX_TYPE_SIZE` through
+//! variables bound one at a time, none of them deep or large on its own. Such
+//! a type becomes `Ty::Error`, and the outermost expression that has it gets
+//! P0207 or P0208.
 
 use probrel_syntax::{Diagnostic, Span};
 
@@ -39,10 +40,10 @@ impl Cx<'_> {
     fn zonk(&mut self, ty: &Ty, span: Span) -> (Ty, bool) {
         match self.u.try_zonk(ty) {
             Ok(t) => (t, false),
-            Err(_) => {
+            Err(err) => {
                 let first = !self.reported;
                 if first {
-                    self.diags.push(crate::infer::too_deep(span));
+                    self.diags.push(crate::infer::past_bound(&err, span));
                     self.reported = true;
                 }
                 (Ty::Error, first)

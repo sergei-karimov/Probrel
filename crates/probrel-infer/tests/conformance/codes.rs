@@ -115,7 +115,7 @@ fn every_registered_code_uses_the_probrel_prefix() {
 }
 
 /// Codes added after the rename of 0.2: they never had a `K` form.
-const NEWER_THAN_THE_RENAME: [&str; 2] = ["P0207", "P0404"];
+const NEWER_THAN_THE_RENAME: [&str; 3] = ["P0207", "P0208", "P0404"];
 
 #[test]
 fn every_registered_code_has_one_legacy_mapping() {

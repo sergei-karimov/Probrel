@@ -145,18 +145,18 @@ fn generalization_leaves_free_rigid_generics_alone() {
     // inside fn keep<T>: let pair = |y| (x, y) with x: T = Gen(0)
     let mut u = Unifier::new();
     let y = u.fresh(1, false);
-    let pair = Ty::func(vec![y.clone()], Ty::Tuple(vec![Ty::Gen(0), y]));
+    let pair = Ty::func(vec![y.clone()], Ty::tuple(vec![Ty::Gen(0), y]));
     let mut next_gen = 1;
     let scheme = u.generalize(&pair, 0, &mut next_gen);
     assert_eq!(scheme.gens, vec![(1, GenInfo { num: false })]);
     assert_eq!(
         scheme.ty,
-        Ty::func(vec![Ty::Gen(1)], Ty::Tuple(vec![Ty::Gen(0), Ty::Gen(1)]))
+        Ty::func(vec![Ty::Gen(1)], Ty::tuple(vec![Ty::Gen(0), Ty::Gen(1)]))
     );
     let inst = u.instantiate(&scheme, 0);
     u.unify(
         &inst,
-        &Ty::func(vec![Ty::Gen(0)], Ty::Tuple(vec![Ty::Gen(0), Ty::Gen(0)])),
+        &Ty::func(vec![Ty::Gen(0)], Ty::tuple(vec![Ty::Gen(0), Ty::Gen(0)])),
     )
     .unwrap();
 }
@@ -182,8 +182,8 @@ fn defaulting_turns_num_into_int_and_the_rest_into_unit() {
     let a = u.fresh(0, false);
     u.default_all();
     assert_eq!(
-        u.zonk(&Ty::Tuple(vec![n, a])),
-        Ty::Tuple(vec![Ty::Int, Ty::Unit])
+        u.zonk(&Ty::tuple(vec![n, a])),
+        Ty::tuple(vec![Ty::Int, Ty::Unit])
     );
 }
 
@@ -193,7 +193,7 @@ fn types_print_with_shared_variable_names() {
     let a = u.fresh(0, false);
     let b = u.fresh(0, false);
     let n = u.fresh(0, true);
-    let f = Ty::func(vec![a.clone(), Ty::list(b.clone())], Ty::Tuple(vec![b, a]));
+    let f = Ty::func(vec![a.clone(), Ty::list(b.clone())], Ty::tuple(vec![b, a]));
     let printed = print(
         &u,
         &[

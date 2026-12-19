@@ -51,6 +51,7 @@ pub const LANGUAGE: &[(&str, Phase, &str)] = &[
     ("P0205", Phase::Type, "type.not_numeric"),
     ("P0206", Phase::Type, "type.bad_named_argument"),
     ("P0207", Phase::Type, "type.too_deep"),
+    ("P0208", Phase::Type, "type.too_large"),
     ("P0301", Phase::Effect, "effect.outside_model"),
     ("P0401", Phase::Pattern, "pattern.non_exhaustive"),
     ("P0402", Phase::Pattern, "pattern.unreachable_arm"),
