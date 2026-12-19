@@ -116,7 +116,7 @@ prototype and a RabbitMQ feature stream — are in [`docs/demos/`](docs/demos/cy
 
 ## Status
 
-Version 0.3.0. Types and `fn`/`model` effects, ten distributions, five inference
+Version 0.3.1. Types and `fn`/`model` effects, ten distributions, five inference
 strategies — `Forward`, `Enumerate`, `Importance`, `MH`, `SMC` — and nested
 `infer` work. The language, inference and architecture guides under `docs/`
 are in Russian.

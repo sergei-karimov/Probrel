@@ -339,13 +339,31 @@ fn synthetic_functions_are_lowered_core() {
     "#);
 }
 
-/// Lowering and printing both recurse once per level of a tree the parser
-/// allows to be 1024 deep, so both run on their own big stack: on an ordinary
-/// ~2 MiB test thread this overflows before the fix (a process abort, not a
-/// catchable panic).
+/// Lowering recurses once per level of nesting, and the parser allows 1024
+/// levels, so it runs on its own big stack: on an ordinary ~2 MiB test thread
+/// this overflows otherwise (a process abort, not a catchable panic).
 #[test]
 fn deep_programs_lower_and_print_from_an_ordinary_test_thread() {
     let src = format!("let x = {}1\nprint(x)\n", "-".repeat(1000));
     let text = core(&src);
     assert!(text.contains("(prim int_neg"), "{}", &text[..200]);
+}
+
+/// The printer walks a chain of statements in a loop, but an expression inside
+/// a computation is printed by a nested call: a block that is the value of a
+/// `let`, 900 times over, needs the printer's own big stack as well.
+#[test]
+fn deeply_nested_blocks_print_from_an_ordinary_test_thread() {
+    const DEPTH: usize = 900;
+    let mut src = String::new();
+    for i in 0..DEPTH {
+        src.push_str(&format!("let x{i} = {{\n"));
+    }
+    src.push_str("1\n");
+    for i in (1..DEPTH).rev() {
+        src.push_str(&format!("}}\nx{i}\n"));
+    }
+    src.push_str("}\nprint(x0)\n");
+    let text = core(&src);
+    assert_eq!(text.matches("(nested\n").count(), DEPTH);
 }

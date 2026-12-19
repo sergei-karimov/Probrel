@@ -28,7 +28,7 @@ empty array; it is never omitted.
 | `protocol` | string | always `"probrel.cli/v1"` |
 | `command` | `"check"`, `"run"`, `"dump"` or `null` | the command; `null` when it could not be recognized |
 | `status` | string | `ok`, `compile_error`, `runtime_error` or `usage_error` |
-| `engine_version` | string | the version of the engine that produced the document, for example `0.3.0` |
+| `engine_version` | string | the version of the engine that produced the document, for example `0.3.1` |
 | `source` | object or `null` | `{ "name", "sha256" }` of the source; `null` when there is none (bad arguments). `sha256` is `null` when the text was not read |
 | `stage` | string or `null` | `tokens`, `ast`, `hir` or `core` for `dump`; otherwise `null` |
 | `diagnostics` | array | diagnostics in the v1 shape, below |
@@ -38,7 +38,7 @@ empty array; it is never omitted.
 A successful run:
 
 ```json
-{"protocol":"probrel.cli/v1","command":"run","status":"ok","engine_version":"0.3.0","source":{"name":"coin.probrel","sha256":"..."},"stage":null,"diagnostics":[],"output":["0.6678373315580723","0.666708514129076"],"execution":{"seed":7,"limits":{"fuel":100000000,"max_paths":1000000,"max_depth":16},"input_sha256":null}}
+{"protocol":"probrel.cli/v1","command":"run","status":"ok","engine_version":"0.3.1","source":{"name":"coin.probrel","sha256":"..."},"stage":null,"diagnostics":[],"output":["0.6678373315580723","0.666708514129076"],"execution":{"seed":7,"limits":{"fuel":100000000,"max_paths":1000000,"max_depth":16},"input_sha256":null}}
 ```
 
 `execution.input_sha256` is `null` without `--input`, otherwise the sha256 of
@@ -91,14 +91,21 @@ code `0`, even together with `--format json`.
   `70` internal error (a panic). On a panic stdout is empty, and stderr
   carries Rust's panic message followed by a line `probrel: внутренняя ошибка: …`.
 
-### Known limitation: very long programs
+### Known limitations: inputs that abort the process
 
-A program with very many top-level statements (about 10 000 in a debug build, a
-few tens of thousands in a release build) overflows the stack in `run` and
-`dump --stage core`. The process aborts: stdout has no document, stderr has
+On a stack overflow the process aborts: stdout has no document, stderr has
 Rust's `stack overflow` message and the exit code is `134` (SIGABRT), not `70`.
-`check` and the other dump stages are not affected. This will be fixed before
-the Python binding.
+
+The length of a program does not cause one. Version 0.3.0 aborted in `run`
+and `dump --stage core` from about 4 000 statements in a debug build and 26 000
+in a release build; version 0.3.1 fixes that. `dump --stage core` of a long
+program can still end the process in another way: its text grows with the
+square of the program's length (100 MB for 10 000 statements), and the process
+aborts when memory runs out.
+
+Other inputs still overflow the stack, some of them a few dozen bytes long.
+They are listed in the
+[Rust guide](rust.md#known-limitations-inputs-that-abort-the-process).
 
 Golden examples of every outcome, validated against the schema in the tests, are
 in [`crates/probrel-cli/tests/json/`](../../crates/probrel-cli/tests/json/). They
