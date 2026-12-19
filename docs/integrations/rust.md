@@ -79,8 +79,19 @@ The same program, seed and limits give the same output.
 | `native_input` | `Option<serde_json::Value>` | `None` |
 | `cancel` | `Option<CancelToken>` | `None` |
 
-`Limits { fuel, max_paths, max_depth }` defaults to `100_000_000` machine steps,
-`1_000_000` paths of `Enumerate` and nested `infer` depth `16`. A zero value is
+`Limits { fuel, max_paths, max_depth }` defaults to `100_000_000` units of fuel,
+`1_000_000` paths of `Enumerate` and nested `infer` depth `16`. Each execution
+— the program itself, a sample, a particle, a branch of `Enumerate` — gets its
+own fuel and stops with `P0504` when it runs out. A machine step costs one
+unit. A built-in whose work grows with its arguments pays for that work before
+it starts, beyond 64 units included in the step: `range` one unit per element,
+`concat` one per byte of the result, `print` and `to_string` one per node of
+the value and one per byte of its strings, `==` and `!=` the sizes of both
+values, `contains`, `index_of` and `lookup` that for every element up to the
+match. `infer` with `Forward(n)`, `Importance(n)` or `SMC(n)` costs the calling
+execution `n` units, with `MH(n, burn)` `n + burn`. So a program cannot take
+more time or memory than its fuel allows by asking for a huge range, string or
+number of samples. A zero value is
 not "unlimited": the run does not start and the report has `P9008` with status
 `UsageError`. `check_and_run` checks the limits before it compiles the source or
 applies the input, so `P9008` is then the only diagnostic.
@@ -215,6 +226,11 @@ lists or a tuple inside a tuple can be printed, compared and destroyed at any
 depth that fits in memory, on a thread with a small stack. In
 version 0.3.1 a chain of 30 000 constructors aborted `print` in a release build,
 and a program of about 65 bytes built one.
+
+Nor does a large allocation the program asks for. Version 0.3.1 aborted for
+lack of memory on `range(0, 1000000000000000)`, a string doubled in a loop and
+`Forward(1000000000000000)`, or did not finish `print` and `==` of a
+value whose parts are shared; now these run out of fuel with `P0504`.
 
 These inputs still abort:
 

@@ -7,6 +7,7 @@
 //! - a call adds no frame, so a tail call grows neither the Rust stack nor the
 //!   continuation list.
 
+use std::borrow::Cow;
 use std::io::Write;
 use std::rc::Rc;
 
@@ -150,6 +151,53 @@ impl<'p> Machine<'p> {
                 control: Control::Return(Value::Unit),
                 ..self.clone()
             },
+        }
+    }
+
+    /// The fuel the next transition needs beyond its own unit, or more than
+    /// `cap` when that does not fit: only a primitive whose work grows with its
+    /// arguments costs anything extra. Reads the state, changes nothing.
+    fn extra_cost(&self, cap: u64) -> u64 {
+        let Control::Eval(e) = &self.control else {
+            return 0;
+        };
+        let comp = match e {
+            Expr::Tail(c) => c,
+            Expr::Let { comp, .. } => comp,
+            _ => return 0,
+        };
+        let (op, args) = match &comp.kind {
+            CompKind::Prim(op, args) => (*op, args),
+            CompKind::App(f, args) => match f {
+                Atom::Builtin(op) => (*op, args),
+                Atom::Local(_) => match self.peek(f).as_ref() {
+                    Value::Builtin(op) => (*op, args),
+                    _ => return 0,
+                },
+                _ => return 0,
+            },
+            _ => return 0,
+        };
+        if !prim::has_cost(op) {
+            return 0;
+        }
+        // Every primitive with a cost takes one or two arguments.
+        let first = self.peek(&args[0]);
+        let second = args.get(1).map(|a| self.peek(a));
+        let cap = cap.saturating_add(prim::WORK_PER_STEP);
+        prim::cost(op, &first, second.as_deref(), cap).saturating_sub(prim::WORK_PER_STEP)
+    }
+
+    /// The value of `a` without copying it when it is already in the
+    /// environment.
+    fn peek(&self, a: &Atom) -> Cow<'_, Value<'p>> {
+        match a {
+            Atom::Local(k) => Cow::Borrowed(
+                self.env
+                    .get(*k as usize)
+                    .expect("lowering keeps slots in range"),
+            ),
+            _ => Cow::Owned(self.atom(a)),
         }
     }
 
@@ -524,12 +572,22 @@ pub fn run_with_stop<'p>(
         if *fuel == 0 {
             return Step::OutOfFuel(machine);
         }
-        if *fuel % 1024 == 0
+        // A step whose work grows with its arguments pays for that work up
+        // front. Short of it, the machine stops untouched, as it does when the
+        // fuel is gone, and continues the same step once refuelled (issue #15).
+        let extra = machine.extra_cost(*fuel - 1);
+        if extra > *fuel - 1 {
+            return Step::OutOfFuel(machine);
+        }
+        let left = *fuel - 1 - extra;
+        // The stop is looked at every 1024 units. A costly step may pass a
+        // multiple of 1024 without landing on it, so what counts is crossing.
+        if *fuel / 1024 != left / 1024
             && let Some(step) = stopped(&machine)
         {
             return step;
         }
-        *fuel -= 1;
+        *fuel = left;
         if let Some(step) = machine.step(out) {
             return step;
         }

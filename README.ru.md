@@ -53,7 +53,7 @@ cargo run -p probrel-cli -- dump examples/coin.probrel --stage core
 | `probrel run FILE.probrel` | выполняет программу: вывод в stdout, диагностика в stderr |
 | `probrel dump FILE.probrel --stage tokens\|ast\|hir\|core` | печатает промежуточное представление |
 
-У `run` есть `--seed` (по умолчанию `0`), `--fuel` (предел шагов машины, 10⁸),
+У `run` есть `--seed` (по умолчанию `0`), `--fuel` (топливо каждого выполнения, 10⁸; [что оно считает](docs/integrations/rust.md#runoptions-and-limits)),
 `--max-paths` (предел путей `Enumerate`, 10⁶) и `--max-depth` (предел
 вложенности `infer`, 16). Один и тот же seed на одной платформе и закреплённом
 toolchain даёт тот же вывод. Коды выхода: `0` успех, `1` ошибка компиляции, `2`

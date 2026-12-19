@@ -56,7 +56,7 @@ cargo run -p probrel-cli -- dump examples/coin.probrel --stage core
 | `probrel run FILE.probrel` | runs the program: output to stdout, diagnostics to stderr |
 | `probrel dump FILE.probrel --stage tokens\|ast\|hir\|core` | prints an intermediate representation |
 
-`run` takes `--seed` (default `0`), `--fuel` (the machine step limit, 10⁸),
+`run` takes `--seed` (default `0`), `--fuel` (the fuel of each execution, 10⁸; [what it counts](docs/integrations/rust.md#runoptions-and-limits)),
 `--max-paths` (the `Enumerate` path limit, 10⁶) and `--max-depth` (the nested
 `infer` depth limit, 16). The same seed on one platform and the pinned
 toolchain prints the same output. Exit codes: `0` success, `1` compile error,
