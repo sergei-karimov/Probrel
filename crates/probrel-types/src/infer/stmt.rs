@@ -111,17 +111,16 @@ impl Checker {
         let mut gens = Vec::new();
         for i in first_pat_local..self.locals.len() {
             let ty = self.locals[i].scheme.ty.clone();
-            if self
+            if let Err(err) = self
                 .u
                 .generalize_into(&ty, self.level, &mut self.next_gen, &mut gens)
-                .is_err()
             {
                 // Every name of the pattern gets the error type, so that
                 // nothing that uses them is reported again.
                 for local in &mut self.locals[first_pat_local..] {
                     local.scheme = Scheme::mono(Ty::Error);
                 }
-                return Err(self.too_deep(pat.span));
+                return Err(self.past_bound(&err, pat.span));
             }
         }
         for local in &mut self.locals[first_pat_local..] {

@@ -1,6 +1,7 @@
 //! Types, schemes and their user-facing printing (plan-2 spec § 4.1, § 4.6).
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use crate::unify::Unifier;
 
@@ -14,6 +15,10 @@ pub type GenId = u32;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct TyVar(pub u32);
 
+/// A type. The parts of a constructor are shared, not owned: a copy costs the
+/// same whatever the size, and `(p, p)` holds the type of `p` once. A walk
+/// still meets a shared part as often as it is reached, so the size that
+/// `limits::MAX_TYPE_SIZE` bounds counts it that often too.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ty {
     Int,
@@ -22,14 +27,14 @@ pub enum Ty {
     Str,
     Unit,
     /// Two or more elements.
-    Tuple(Vec<Ty>),
-    List(Box<Ty>),
+    Tuple(Arc<[Ty]>),
+    List(Arc<Ty>),
     /// The prelude's `Option<T>` (enum `OPTION_ENUM` at run time).
-    Option(Box<Ty>),
-    Dist(Box<Ty>),
-    Model(Box<Ty>),
+    Option(Arc<Ty>),
+    Dist(Arc<Ty>),
+    Model(Arc<Ty>),
     /// n-ary function, n ≥ 0.
-    Fn(Vec<Ty>, Box<Ty>),
+    Fn(Arc<[Ty]>, Arc<Ty>),
     Enum(EnumId),
     /// Inference variable; never left in HIR after defaulting.
     Var(TyVar),
@@ -40,24 +45,28 @@ pub enum Ty {
 }
 
 impl Ty {
+    pub fn tuple(elems: Vec<Ty>) -> Ty {
+        Ty::Tuple(elems.into())
+    }
+
     pub fn list(elem: Ty) -> Ty {
-        Ty::List(Box::new(elem))
+        Ty::List(Arc::new(elem))
     }
 
     pub fn option(elem: Ty) -> Ty {
-        Ty::Option(Box::new(elem))
+        Ty::Option(Arc::new(elem))
     }
 
     pub fn dist(elem: Ty) -> Ty {
-        Ty::Dist(Box::new(elem))
+        Ty::Dist(Arc::new(elem))
     }
 
     pub fn model(elem: Ty) -> Ty {
-        Ty::Model(Box::new(elem))
+        Ty::Model(Arc::new(elem))
     }
 
     pub fn func(params: Vec<Ty>, ret: Ty) -> Ty {
-        Ty::Fn(params, Box::new(ret))
+        Ty::Fn(params.into(), Arc::new(ret))
     }
 }
 

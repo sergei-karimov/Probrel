@@ -106,7 +106,7 @@ fn annotations_resolve_builtin_types_enums_and_generics() {
         lower_type(&ty("(List<T>, Strategy) -> Dist<(Int, Bool)>"), &scope).unwrap(),
         Ty::func(
             vec![Ty::list(Ty::Gen(3)), Ty::Enum(0)],
-            Ty::dist(Ty::Tuple(vec![Ty::Int, Ty::Bool]))
+            Ty::dist(Ty::tuple(vec![Ty::Int, Ty::Bool]))
         ),
     );
     assert_eq!(

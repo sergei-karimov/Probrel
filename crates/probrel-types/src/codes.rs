@@ -38,6 +38,8 @@ probrel_syntax::codes! {
     BAD_NAMED_ARGUMENT = "P0206";
     /// A type nested deeper than `limits::MAX_TYPE_DEPTH`.
     TYPE_TOO_DEEP = "P0207";
+    /// A type larger than `limits::MAX_TYPE_SIZE`.
+    TYPE_TOO_LARGE = "P0208";
     /// `sample`, `observe`, `factor` or `condition` outside a `model`.
     EFFECT_OUTSIDE_MODEL = "P0301";
     /// A `match` that does not cover its scrutinee.

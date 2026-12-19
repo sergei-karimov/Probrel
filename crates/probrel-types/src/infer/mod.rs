@@ -115,17 +115,21 @@ impl Checker {
         let Err(mut err) = self.u.unify(expected, found) else {
             return Ok(());
         };
-        // A type past the bound cannot be printed in a message: that is the
+        // A type past a bound cannot be printed in a message: that is the
         // error to report, whatever else is wrong.
-        if self.u.too_deep(expected) || self.u.too_deep(found) {
-            err = UnifyError::TooDeep;
+        if let Some(bound) = self
+            .u
+            .past_bound(expected)
+            .or_else(|| self.u.past_bound(found))
+        {
+            err = bound;
         }
-        if err == UnifyError::TooDeep {
-            return Err(self.too_deep(span));
+        if err.is_past_bound() {
+            return Err(self.past_bound(&err, span));
         }
         let [e, f] = <[String; 2]>::try_from(self.show(&[expected, found])).expect("two types");
         let mut d = match err {
-            UnifyError::TooDeep => unreachable!("reported above"),
+            UnifyError::TooDeep | UnifyError::TooLarge => unreachable!("reported above"),
             UnifyError::Mismatch | UnifyError::Arity { .. } => Diagnostic::new(
                 codes::TYPE_MISMATCH,
                 format!("несовпадение типов: ожидался `{e}`, найден `{f}`"),
@@ -151,9 +155,9 @@ impl Checker {
         Err(self.error(d))
     }
 
-    /// P0207 at `span`.
-    pub fn too_deep(&mut self, span: Span) -> Reported {
-        self.error(too_deep(span))
+    /// P0207 or P0208 at `span`, for `TooDeep` or `TooLarge`.
+    pub fn past_bound(&mut self, err: &UnifyError, span: Span) -> Reported {
+        self.error(past_bound(err, span))
     }
 
     // ---- scopes ----
@@ -251,14 +255,26 @@ fn levenshtein(a: &str, b: &str) -> usize {
     prev[b.len()]
 }
 
-/// P0207: a type nested deeper than `MAX_TYPE_DEPTH`.
-pub(crate) fn too_deep(span: Span) -> Diagnostic {
-    Diagnostic::new(
-        codes::TYPE_TOO_DEEP,
-        format!(
-            "слишком глубокий тип (больше {} уровней вложенности)",
-            crate::limits::MAX_TYPE_DEPTH
+/// P0207 for `TooDeep`, a type nested deeper than `MAX_TYPE_DEPTH`; P0208
+/// for `TooLarge`, a type larger than `MAX_TYPE_SIZE`.
+pub(crate) fn past_bound(err: &UnifyError, span: Span) -> Diagnostic {
+    match err {
+        UnifyError::TooDeep => Diagnostic::new(
+            codes::TYPE_TOO_DEEP,
+            format!(
+                "слишком глубокий тип (больше {} уровней вложенности)",
+                crate::limits::MAX_TYPE_DEPTH
+            ),
+            span,
         ),
-        span,
-    )
+        UnifyError::TooLarge => Diagnostic::new(
+            codes::TYPE_TOO_LARGE,
+            format!(
+                "слишком большой тип (больше {} узлов)",
+                crate::limits::MAX_TYPE_SIZE
+            ),
+            span,
+        ),
+        other => unreachable!("not a bound: {other:?}"),
+    }
 }
