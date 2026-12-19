@@ -20,6 +20,9 @@ pub(crate) fn lit_ty(l: &Lit) -> Ty {
 impl Checker {
     /// Infers the type of `e`.
     pub fn infer(&mut self, e: &ast::Expr) -> R<hir::Expr> {
+        if let Some(h) = self.take_prepared(e) {
+            return Ok(h);
+        }
         let span = e.span;
         let (kind, ty) = match &e.kind {
             ExprKind::Lit(l) => (hir::ExprKind::Lit(l.clone()), lit_ty(l)),
@@ -95,6 +98,17 @@ impl Checker {
     /// Checks `e` against `expected`; `reason` explains where it came from.
     pub fn check(&mut self, e: &ast::Expr, expected: &Ty, reason: &Reason) -> R<hir::Expr> {
         let span = e.span;
+        if let Some(h) = self.take_prepared(e) {
+            // A receiver is prepared only in a form that `check` infers and
+            // unifies, like below, unless a model is expected here: a call
+            // then builds the model instead of running it, so it is inferred
+            // again.
+            let model_call = matches!(e.kind, ExprKind::Call { .. } | ExprKind::Method { .. });
+            if !(model_call && self.expects_model(expected)) {
+                self.unify_at(expected, &h.ty, span, reason)?;
+                return Ok(h);
+            }
+        }
         match &e.kind {
             ExprKind::Lambda { params, body } => {
                 return self.lambda(params, body, Some((expected, reason)), span);

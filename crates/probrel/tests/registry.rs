@@ -12,7 +12,7 @@ fn every_language_code_has_exactly_one_registry_row() {
         .map(|(c, _)| *c)
         .collect();
     let rows: Vec<&str> = registry::LANGUAGE.iter().map(|(c, _, _)| *c).collect();
-    assert_eq!(rows.len(), 40);
+    assert_eq!(rows.len(), 42);
     assert_eq!(
         rows.iter().collect::<BTreeSet<_>>().len(),
         rows.len(),
