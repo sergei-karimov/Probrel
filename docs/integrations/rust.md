@@ -91,7 +91,10 @@ values, `contains`, `index_of` and `lookup` that for every element up to the
 match. `infer` with `Forward(n)`, `Importance(n)` or `SMC(n)` costs the calling
 execution `n` units, with `MH(n, burn)` `n + burn`. So a program cannot take
 more time or memory than its fuel allows by asking for a huge range, string or
-number of samples. A zero value is
+number of samples. The memory is proportional to the fuel, not small: a list
+from `range` takes about 100 bytes per element, a sample of `Forward` about as
+much, a particle of `SMC` about 180. At the default fuel one `range` or
+`infer` can take 10–18 GB; a host that needs less sets a lower `fuel`. A zero value is
 not "unlimited": the run does not start and the report has `P9008` with status
 `UsageError`. `check_and_run` checks the limits before it compiles the source or
 applies the input, so `P9008` is then the only diagnostic.
