@@ -45,7 +45,7 @@ impl Parser {
 
     fn binary(&mut self, min_bp: u8) -> PResult<Expr> {
         let saved = self.depth;
-        let result = self.binary_chain(min_bp);
+        let result = self.subtree(|p| p.binary_chain(min_bp));
         self.depth = saved;
         result
     }
@@ -56,11 +56,15 @@ impl Parser {
             if bp < min_bp {
                 break;
             }
+            let at = self.span();
             // Each operator nests the chain built so far one level deeper
             // (left associativity); `binary` restores the depth afterwards.
             self.enter_level()?;
             self.bump();
             let rhs = self.binary(bp + 1)?;
+            // The tally holds the taller of `lhs` and `rhs`: `lhs` may be any
+            // height, it was finished before this link was seen.
+            self.grow(at)?;
             let span = lhs.span.to(rhs.span);
             lhs = Expr {
                 kind: ExprKind::Binary {
@@ -83,6 +87,7 @@ impl Parser {
         let start = self.bump().span;
         // Self-recursion bypasses `expr`, so it must count toward the nesting bound.
         let inner = self.guard_nesting(Self::unary)?;
+        self.grow(start)?;
         let span = start.to(inner.span);
         Ok(Expr {
             kind: ExprKind::Unary {
@@ -95,7 +100,7 @@ impl Parser {
 
     fn postfix(&mut self) -> PResult<Expr> {
         let saved = self.depth;
-        let result = self.postfix_chain();
+        let result = self.subtree(Self::postfix_chain);
         self.depth = saved;
         result
     }
@@ -103,14 +108,18 @@ impl Parser {
     fn postfix_chain(&mut self) -> PResult<Expr> {
         let mut e = self.primary()?;
         loop {
+            let at = self.span();
             let is_call = self.at(&TokenKind::LParen);
             if is_call || self.at(&TokenKind::Dot) {
                 // Each call or method nests the chain built so far one level
                 // deeper; `postfix` restores the depth afterwards.
                 self.enter_level()?;
             }
+            // In both branches the tally holds the taller of `e`, finished
+            // before this link was seen, and the arguments of the link.
             if is_call {
                 let args = self.args()?;
+                self.grow(at)?;
                 let span = e.span.to(self.prev_span());
                 e = Expr {
                     kind: ExprKind::Call {
@@ -126,6 +135,7 @@ impl Parser {
                 } else {
                     None
                 };
+                self.grow(at)?;
                 let span = e.span.to(self.prev_span());
                 e = Expr {
                     kind: ExprKind::Method {
@@ -202,6 +212,7 @@ impl Parser {
                     }
                 }
                 self.expect(&TokenKind::RBracket, "`,` или `]`")?;
+                self.grow(start)?;
                 ExprKind::List(elems)
             }
             // Calls `block_impl` directly, not the guarded `block`: a block
@@ -213,6 +224,9 @@ impl Parser {
             TokenKind::Match => return self.match_expr(),
             _ => return self.error_expected("выражение"),
         };
+        // A literal or a name is a level; a list and a block have counted
+        // themselves already, and are at least that tall.
+        self.leaf();
         Ok(Expr {
             kind,
             span: start.to(self.prev_span()),
@@ -224,6 +238,7 @@ impl Parser {
         let start = self.bump().span; // `(`
         if self.at(&TokenKind::RParen) {
             let end = self.bump().span;
+            self.leaf();
             return Ok(Expr {
                 kind: ExprKind::Lit(Lit::Unit),
                 span: start.to(end),
@@ -235,6 +250,7 @@ impl Parser {
         self.record_literals = saved;
         if !self.eat(&TokenKind::Comma) {
             self.expect(&TokenKind::RParen, "`,` или `)`")?;
+            // Parentheses leave no node: the tree is as tall as `first`.
             return Ok(first);
         }
         let mut elems = vec![first];
@@ -250,6 +266,7 @@ impl Parser {
             self.error_at(codes::ONE_TUPLE, "кортежей из одного элемента нет", span);
             return Err(());
         }
+        self.grow(start)?;
         Ok(Expr {
             kind: ExprKind::Tuple(elems),
             span,
@@ -282,6 +299,7 @@ impl Parser {
             self.skip_newlines();
         }
         let end = self.expect(&TokenKind::RBrace, "`,` или `}`")?;
+        self.grow(start)?;
         Ok(Expr {
             kind: ExprKind::RecordLit { name, fields, base },
             span: start.to(end),
@@ -308,6 +326,7 @@ impl Parser {
             self.expect(&TokenKind::Pipe, "`,` или `|`")?;
         }
         let body = self.expr()?;
+        self.grow(start)?;
         let span = start.to(body.span);
         Ok(Expr {
             kind: ExprKind::Lambda {
@@ -333,6 +352,7 @@ impl Parser {
             } else {
                 let b = self.block()?;
                 let span = b.span;
+                // No level of its own: a block expression is as tall as its block.
                 Some(Box::new(Expr {
                     kind: ExprKind::Block(b),
                     span,
@@ -341,6 +361,7 @@ impl Parser {
         } else {
             None
         };
+        self.grow(start)?;
         let span = start.to(self.prev_span());
         Ok(Expr {
             kind: ExprKind::If {
@@ -376,6 +397,7 @@ impl Parser {
             }
         }
         let end = self.expect(&TokenKind::RBrace, "`}`")?;
+        self.grow(start)?;
         Ok(Expr {
             kind: ExprKind::Match {
                 scrutinee: Box::new(scrutinee),

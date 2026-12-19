@@ -23,8 +23,10 @@ impl Parser {
                 }
             }
             let end = self.expect(&TokenKind::RParen, "`,` или `)`")?;
+            let arrow = self.span();
             if self.eat(&TokenKind::Arrow) {
                 let ret = self.type_expr()?;
+                self.grow(arrow)?;
                 let span = start.to(ret.span);
                 return Ok(TypeExpr {
                     kind: TypeKind::Fn {
@@ -36,19 +38,26 @@ impl Parser {
             }
             let span = start.to(end);
             return match elems.len() {
-                0 => Ok(TypeExpr {
-                    kind: TypeKind::Unit,
-                    span,
-                }),
+                0 => {
+                    self.leaf();
+                    Ok(TypeExpr {
+                        kind: TypeKind::Unit,
+                        span,
+                    })
+                }
                 1 if trailing_comma => {
                     self.error_at(codes::ONE_TUPLE, "кортежей из одного элемента нет", span);
                     Err(())
                 }
+                // Parentheses leave no node.
                 1 => Ok(elems.pop().expect("one element")),
-                _ => Ok(TypeExpr {
-                    kind: TypeKind::Tuple(elems),
-                    span,
-                }),
+                _ => {
+                    self.grow(start)?;
+                    Ok(TypeExpr {
+                        kind: TypeKind::Tuple(elems),
+                        span,
+                    })
+                }
             };
         }
         let name = self.uident()?;
@@ -62,12 +71,17 @@ impl Parser {
             }
             self.expect(&TokenKind::Gt, "`,` или `>`")?;
         }
+        self.grow(start)?;
         let named = TypeExpr {
             kind: TypeKind::Named { name, args },
             span: start.to(self.prev_span()),
         };
+        let arrow = self.span();
         if self.eat(&TokenKind::Arrow) {
             let ret = self.type_expr()?;
+            // `named` becomes the parameter of a function type: a level is
+            // added above a type that is already built, as in a chain.
+            self.grow(arrow)?;
             let span = start.to(ret.span);
             return Ok(TypeExpr {
                 kind: TypeKind::Fn {
