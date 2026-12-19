@@ -41,6 +41,8 @@ impl Checker {
             next_gen: 0,
             gen_scope: HashMap::new(),
             gen_names: HashMap::new(),
+            prepared: None,
+            not_records: HashSet::new(),
         };
         let prelude = parse(PRELUDE_SRC);
         assert!(prelude.diagnostics.is_empty(), "prelude must parse");
@@ -125,7 +127,8 @@ impl Checker {
             main,
         };
         // Pass C.
-        crate::finish::finish(&mut self.u, &mut out);
+        let deep = crate::finish::finish(&mut self.u, &mut out);
+        self.diags.extend(deep);
         let pattern_diags = crate::exhaustive::check(&out);
         self.diags.extend(pattern_diags);
         out
@@ -319,7 +322,7 @@ impl Checker {
         let params: Vec<_> = f
             .params
             .iter()
-            .zip(param_tys)
+            .zip(param_tys.iter())
             .map(|(p, t)| self.bind_local(&p.name.name, Scheme::mono(t.clone()), p.name.span))
             .collect();
         let reason: Reason = Some((f.ret.span, "так объявлен тип результата".to_string()));
