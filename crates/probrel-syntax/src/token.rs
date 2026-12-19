@@ -12,6 +12,10 @@ pub enum LexError {
     BadEscape,
 }
 
+// The crate turns on `state_machine_codegen` of logos (see Cargo.toml), so the
+// rules may loop through several states, as the string and the line comment
+// do on every escape and non-ASCII character, and skipped tokens may follow
+// each other in any number: neither costs a stack frame per step.
 #[derive(Logos, Clone, Debug, PartialEq)]
 #[logos(skip r"[ \t\r]+")]
 #[logos(error = LexError)]

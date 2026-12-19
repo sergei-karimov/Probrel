@@ -235,6 +235,11 @@ lack of memory on `range(0, 1000000000000000)`, a string doubled in a loop and
 `Forward(1000000000000000)`, or did not finish `print` and `==` of a
 value whose parts are shared; now these run out of fuel with `P0504`.
 
+Nor does the length of a string, a comment or a run of comments, in any
+build. Version 0.3.1 built without optimisation, as `maturin develop` does,
+aborted on a string literal or a line comment of 20 000 non-ASCII characters
+and on 20 000 block comments in a row.
+
 These inputs still abort:
 
 - An expression that puts an operator, call or field chain inside the
@@ -246,8 +251,6 @@ These inputs still abort:
   takes a stack frame per element. `check` aborts from about 13 000 elements in
   a debug build and 35 000 in a release build; in a `let` it takes gigabytes of
   memory before that.
-- In a debug build only: a string literal or a line comment with ten to twenty
-  thousand non-ASCII characters.
 
 `dump(source, DumpStage::Core)` of a long program can end the process for lack
 of memory. Its text is indented by nesting level, so its size grows with the

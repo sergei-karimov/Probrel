@@ -7,7 +7,11 @@ license.workspace = true
 description.workspace = true
 
 [dependencies]
-logos.workspace = true
+# `state_machine_codegen`: the lexer is one loop over a state variable. By
+# default logos emits a function per state that calls the next one; a build
+# without optimisation keeps a stack frame for every such call, so a long
+# string, a long comment or a run of comments overflowed the stack.
+logos = { workspace = true, features = ["state_machine_codegen"] }
 ariadne.workspace = true
 
 [dev-dependencies]
