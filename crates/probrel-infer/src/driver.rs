@@ -98,7 +98,8 @@ impl<'p> Driver<'p, '_, '_, '_> {
                     k,
                 } => {
                     let model = model_of(&model);
-                    let dist = self.nested(&strategy, &model, &addr, seed, 0, k.span())?;
+                    let dist =
+                        self.nested(&strategy, &model, &addr, seed, 0, &mut fuel, k.span())?;
                     machine = k.resume(Value::Dist(dist));
                 }
                 // The type checker keeps `sample`, `observe` and `factor` inside
@@ -279,8 +280,15 @@ impl<'p> Driver<'p, '_, '_, '_> {
                     k,
                 } => {
                     let inner = model_of(&model);
-                    let dist =
-                        self.nested(&strategy, &inner, &addr, &ctx.seed, ctx.depth, k.span())?;
+                    let dist = self.nested(
+                        &strategy,
+                        &inner,
+                        &addr,
+                        &ctx.seed,
+                        ctx.depth,
+                        &mut fuel,
+                        k.span(),
+                    )?;
                     machine = k.resume(Value::Dist(dist));
                 }
             }
@@ -422,7 +430,8 @@ impl<'p> Driver<'p, '_, '_, '_> {
                     k,
                 } => {
                     let inner = model_of(&model);
-                    let dist = self.nested(&strategy, &inner, &addr, &seed, depth, k.span())?;
+                    let dist =
+                        self.nested(&strategy, &inner, &addr, &seed, depth, &mut fuel, k.span())?;
                     stack.push((k.resume(Value::Dist(dist)), log_w, fuel));
                 }
             }
@@ -443,6 +452,12 @@ impl<'p> Driver<'p, '_, '_, '_> {
 
     /// A nested `infer`: its own deterministic seed from this context and the
     /// call's address, one level deeper.
+    ///
+    /// Every execution has its own fuel, so the count of executions a strategy
+    /// asks for is paid from `fuel`, what the calling execution has left, before
+    /// any of them starts: one unit per sample, chain step or particle. Without
+    /// it nothing bounded the count, and `Forward(10^13)` reserved 400 TB.
+    #[allow(clippy::too_many_arguments)]
     fn nested(
         &mut self,
         strategy: &Value<'p>,
@@ -450,6 +465,7 @@ impl<'p> Driver<'p, '_, '_, '_> {
         addr: &probrel_machine::Addr,
         context: &[u8; 32],
         depth: u32,
+        fuel: &mut u64,
         span: Span,
     ) -> Result<Rc<Dist<'p>>, RuntimeError> {
         // Compared before incrementing, and saturating below: `depth + 1` would
@@ -466,6 +482,15 @@ impl<'p> Driver<'p, '_, '_, '_> {
             ));
         }
         let strategy = crate::decode_strategy(self.program, strategy, span)?;
+        let executions = match strategy {
+            Strategy::Forward(n) | Strategy::Importance(n) | Strategy::Smc(n) => n as u64,
+            Strategy::Mh(n, burn) => (n as u64).saturating_add(burn as u64),
+            // `max_paths` bounds what it expands.
+            Strategy::Enumerate => 0,
+        };
+        *fuel = fuel
+            .checked_sub(executions)
+            .ok_or_else(|| out_of_fuel(span))?;
         let seed = infer_seed(context, addr);
         self.dispatch(strategy, model, seed, depth.saturating_add(1), span)
     }

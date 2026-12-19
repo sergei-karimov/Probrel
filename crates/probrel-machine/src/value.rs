@@ -479,6 +479,45 @@ fn any_inside(root: &Value<'_>, hit: impl Fn(&Value<'_>) -> bool) -> bool {
     }
 }
 
+/// The size of a value as printing and comparing pay for it: one unit per
+/// node, counted as often as it is reached — a subtree shared by two parents
+/// is printed twice — plus one per byte of every string. `None` once it
+/// passes `cap`, so measuring a huge value costs no more than `cap` itself.
+pub(crate) fn size_within(root: &Value<'_>, cap: u64) -> Option<u64> {
+    let own = |v: &Value<'_>| match v {
+        Value::Str(s) => 1 + s.len() as u64,
+        _ => 1,
+    };
+    let mut size = own(root);
+    if size > cap {
+        return None;
+    }
+    let Some(mut level) = Children::of(root) else {
+        return Some(size);
+    };
+    let mut outer = Stack::new();
+    loop {
+        match level.next() {
+            Some(v) => {
+                size += own(v);
+                if size > cap {
+                    return None;
+                }
+                if let Some(inner) = Children::of(v) {
+                    let left = std::mem::replace(&mut level, inner);
+                    if left.has_next() {
+                        outer.push(left);
+                    }
+                }
+            }
+            None => match outer.pop() {
+                Some(left) => level = left,
+                None => return Some(size),
+            },
+        }
+    }
+}
+
 /// What two values say about each other before anything inside them is
 /// looked at: the answer, or the two sequences the answer depends on.
 enum Met<'a, 'p, T> {

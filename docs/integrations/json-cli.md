@@ -104,7 +104,9 @@ square of the program's length (100 MB for 10 000 statements), and the process
 aborts when memory runs out.
 
 Nor does the depth of a value built at run time: version 0.3.1 aborted `print`
-of a chain of 30 000 constructors in a release build. Other inputs still
+of a chain of 30 000 constructors in a release build. Nor does a huge
+`range`, string or number of samples: they run out of fuel (`P0504`) instead of
+memory. Other inputs still
 overflow the stack. They are listed in the
 [Rust guide](rust.md#known-limitations-inputs-that-abort-the-process).
 

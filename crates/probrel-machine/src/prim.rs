@@ -12,9 +12,82 @@ use probrel_syntax::Span;
 use crate::dist::{BuildError, Builtin, Dist};
 use crate::error::{RuntimeError, Undefined, codes};
 use crate::num;
-use crate::value::{NotNan, Value, ValueList, print_value, values_equal};
+use crate::value::{NotNan, Value, ValueList, print_value, size_within, values_equal};
 
 type Res<'p> = Result<Value<'p>, RuntimeError>;
+
+/// The work a step's own unit of fuel covers. A primitive pays only for work
+/// beyond it, so `n == 0`, a short `concat` or a small `print` cost what they
+/// always did.
+pub const WORK_PER_STEP: u64 = 64;
+
+/// Whether `op` may cost more than its step: its work grows with its arguments.
+pub fn has_cost(op: PrimOp) -> bool {
+    use PrimOp::*;
+    matches!(
+        op,
+        Range | Concat | ToString | Print | Eq | Ne | Contains | IndexOf | Lookup
+    )
+}
+
+/// The fuel `op` costs beyond its step, or more than `cap` when that does not
+/// fit. The machine takes it before the step runs, so a primitive can neither
+/// hang nor allocate beyond the fuel (issue #15):
+///
+/// - `range`: one unit per element;
+/// - `concat`: one per byte of the result;
+/// - `print`, `to_string`: the size of the value — one per node, counted as
+///   often as it is reached, plus one per byte of every string;
+/// - `==`, `!=`: the sizes of both values, because whether they can be compared
+///   at all is decided on the whole of both;
+/// - `contains`, `index_of`, `lookup`: that, for every element up to the one
+///   that matches.
+///
+/// `second` is `None` for the primitives with one argument.
+pub fn cost(op: PrimOp, first: &Value<'_>, second: Option<&Value<'_>>, cap: u64) -> u64 {
+    use PrimOp::*;
+    let over = cap.saturating_add(1);
+    let second = || second.expect("the primitive takes two arguments");
+    match op {
+        Range => {
+            // In `i128`: `to - from` of two `Int`s may not fit in one.
+            let count = (i128::from(int_of(second())) - i128::from(int_of(first))).max(0);
+            u64::try_from(count).map_or(over, |n| n.min(over))
+        }
+        Concat => (str_of(first).len() as u64)
+            .saturating_add(str_of(second()).len() as u64)
+            .min(over),
+        ToString | Print => size_within(first, cap).unwrap_or(over),
+        Eq | Ne => comparison_cost(first, second(), cap).unwrap_or(over),
+        Contains | IndexOf | Lookup => {
+            let mut total = 0u64;
+            for item in list_of(first).iter() {
+                let key = match (op, item) {
+                    (Lookup, Value::Tuple(pair)) => &pair[0],
+                    _ => item,
+                };
+                let Some(c) = comparison_cost(key, second(), cap - total) else {
+                    return over;
+                };
+                total += c;
+                // The walk stops at the first match, and at the first pair that
+                // cannot be compared.
+                if values_equal(key, second()) != Some(false) {
+                    break;
+                }
+            }
+            total
+        }
+        _ => 0,
+    }
+}
+
+/// The sizes of `a` and `b` together, if they fit in `cap`.
+fn comparison_cost(a: &Value<'_>, b: &Value<'_>, cap: u64) -> Option<u64> {
+    let sa = size_within(a, cap)?;
+    let sb = size_within(b, cap - sa)?;
+    Some(sa + sb)
+}
 
 /// Runs a primitive. `out` receives the output of `print`.
 pub fn eval<'p>(
