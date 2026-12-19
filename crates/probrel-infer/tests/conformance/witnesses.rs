@@ -238,6 +238,15 @@ fn witnesses() -> Vec<Witness> {
             "fn f(company: Int) -> Int { company }\nprint(f(revenue: 1))\n",
             &["`revenue`", "такого параметра"],
         ),
+        w(
+            "P0207",
+            // Each line doubles the depth of the type: `w11` maps `'a` to a
+            // list 2048 levels deep, one level past the bound with its arrow.
+            (1..=11).fold("let w0 = |x| [x]\n".to_owned(), |src, i| {
+                src + &format!("let w{i} = |x| w{}(w{}(x))\n", i - 1, i - 1)
+            }) + "print(1)\n",
+            &["2048"],
+        ),
         w("P0301", "print(sample(Bernoulli(0.5)))\n", &["`sample`"]),
         w(
             "P0401",
@@ -257,6 +266,15 @@ fn witnesses() -> Vec<Witness> {
             // Same exhaustiveness check as P0401, over the pattern's type: `B` is the
             // variant the irrefutable `let` does not cover.
             &["`B`"],
+        ),
+        w(
+            "P0404",
+            format!(
+                "let ({}) = ({})\n",
+                vec!["_"; 4097].join(", "),
+                vec!["0"; 4097].join(", ")
+            ),
+            &["4096"],
         ),
         // --- Runtime, P05xx ---
         w(

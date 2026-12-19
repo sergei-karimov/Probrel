@@ -8,6 +8,7 @@ mod finish;
 pub mod hir;
 pub mod hir_print;
 mod infer;
+pub mod limits;
 pub mod prelude;
 pub mod ty;
 pub mod unify;

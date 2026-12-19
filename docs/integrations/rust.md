@@ -210,6 +210,14 @@ aborted in `compile`, `run`, `check_and_run` and
 `dump(source, DumpStage::Core)` from about 4 000 statements in a debug build and
 26 000 in a release build; version 0.3.1 fixes that.
 
+Neither does the size of a pattern or the depth of a type. A pattern with more
+than 4096 sub-patterns gets `P0404`, a type nested deeper than 2048 levels gets
+`P0207`, and a long chain of declarations is checked without a stack frame per
+declaration. Version 0.3.1 aborted `check` on a tuple pattern of 13 000
+elements in a debug build (35 000 in release), took gigabytes for a pattern of
+6 000, and took seconds and hundreds of megabytes for a type that doubled its
+depth on every line of a 300-byte program.
+
 These inputs still abort:
 
 - An expression that puts an operator, call or field chain inside the
@@ -221,12 +229,12 @@ These inputs still abort:
   loop. Printing, comparing and destroying it take a stack frame per level:
   `print` of a chain of 30 000 constructors aborts in a release build, and a
   program of about 65 bytes builds one.
-- A tuple pattern with tens of thousands of elements: the exhaustiveness check
-  takes a stack frame per element. `check` aborts from about 13 000 elements in
-  a debug build and 35 000 in a release build; in a `let` it takes gigabytes of
-  memory before that.
 - In a debug build only: a string literal or a line comment with ten to twenty
   thousand non-ASCII characters.
+- A type whose size doubles on every line without getting deeper, such as
+  `let p1 = (p0, p0)`, `let p2 = (p1, p1)` and so on: `check` copies it in
+  full on every use, and 20 such lines take 3 GB
+  ([#23](https://github.com/sergei-karimov/Probrel/issues/23)).
 
 `dump(source, DumpStage::Core)` of a long program can end the process for lack
 of memory. Its text is indented by nesting level, so its size grows with the
