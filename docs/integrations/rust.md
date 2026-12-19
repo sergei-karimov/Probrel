@@ -82,7 +82,12 @@ The same program, seed and limits give the same output.
 `Limits { fuel, max_paths, max_depth }` defaults to `100_000_000` machine steps,
 `1_000_000` paths of `Enumerate` and nested `infer` depth `16`. A zero value is
 not "unlimited": the run does not start and the report has `P9008` with status
-`UsageError`. `check_and_run` checks the limits before it compiles the source or
+`UsageError`. The same holds for `max_depth` above `MAX_DEPTH` (512). Each level
+of nested `infer` takes stack, and the run gets a 16 MiB stack of its own, so
+any thread may call `run` and `check_and_run` whatever its stack: 512 levels
+leave room to spare even in a build without optimisation. Version 0.3.1 ran on
+the caller's thread with no upper bound, and a deep nesting with a large
+`max_depth` aborted the process. `check_and_run` checks the limits before it compiles the source or
 applies the input, so `P9008` is then the only diagnostic.
 
 The captured output is limited to 10 000 lines or 8 MiB, whichever comes first.

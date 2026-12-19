@@ -58,7 +58,7 @@ cargo run -p probrel-cli -- dump examples/coin.probrel --stage core
 
 `run` takes `--seed` (default `0`), `--fuel` (the machine step limit, 10⁸),
 `--max-paths` (the `Enumerate` path limit, 10⁶) and `--max-depth` (the nested
-`infer` depth limit, 16). The same seed on one platform and the pinned
+`infer` depth limit, 16, at most 512). The same seed on one platform and the pinned
 toolchain prints the same output. Exit codes: `0` success, `1` compile error,
 `2` runtime error, `64` bad arguments or an unreadable file, `70` an internal
 error. Every error has a stable `Pdddd` code; compile and runtime errors also

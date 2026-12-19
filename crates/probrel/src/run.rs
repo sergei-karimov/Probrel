@@ -24,7 +24,14 @@ pub const MAX_OUTPUT_BYTES: usize = 8 * 1024 * 1024;
 
 const OUTPUT_LIMIT_MESSAGE: &str = "вывод программы превысил лимит: 10 000 строк или 8 MiB";
 
-/// Limits of one run; every one must be positive.
+/// The largest `max_depth`: each nested `infer` takes stack, about 12 KiB in
+/// a debug build, and runs on the 16 MiB stack of `with_big_stack`, which
+/// holds some 1 400 levels of the hungriest strategy (issue #16). The bound
+/// leaves room for more than twice that.
+pub const MAX_DEPTH: u32 = 512;
+
+/// Limits of one run; every one must be positive, and `max_depth` at most
+/// `MAX_DEPTH`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct Limits {
     pub fuel: u64,
@@ -154,13 +161,18 @@ impl Write for CapturedOutput<'_> {
     }
 }
 
-fn limit_error(limits: &Limits) -> Option<&'static str> {
+fn limit_error(limits: &Limits) -> Option<String> {
+    let zero = |name: &str| format!("лимит `{name}` должен быть больше нуля");
     if limits.fuel == 0 {
-        Some("fuel")
+        Some(zero("fuel"))
     } else if limits.max_paths == 0 {
-        Some("max-paths")
+        Some(zero("max-paths"))
     } else if limits.max_depth == 0 {
-        Some("max-depth")
+        Some(zero("max-depth"))
+    } else if limits.max_depth > MAX_DEPTH {
+        Some(format!(
+            "лимит `max-depth` не может быть больше {MAX_DEPTH}"
+        ))
     } else {
         None
     }
@@ -214,21 +226,26 @@ impl Engine {
         input: Option<(String, native::SpanMap)>,
         options: &RunOptions,
     ) -> RunReport {
-        let stop = match &options.cancel {
-            Some(token) => {
-                Stop::with_cancel(token.flag(), host_codes::CANCELLED, "выполнение отменено")
-            }
-            None => Stop::new(),
-        };
         let limits = probrel_infer::Limits {
             fuel: options.limits.fuel,
             max_paths: options.limits.max_paths,
             max_depth: options.limits.max_depth,
         };
-        let mut out = CapturedOutput::new(&stop);
-        let result = probrel_infer::run_program_with(core, &mut out, &limits, options.seed, &stop);
-        let overflowed = out.overflowed;
-        let output = out.into_lines();
+        let cancel = options.cancel.as_ref().map(|token| token.flag());
+        let seed = options.seed;
+        // Each nested `infer` takes Rust stack (issue #16): on the big stack,
+        // `MAX_DEPTH` levels fit whatever thread the host calls from. The
+        // stop and the output live on that thread, with the run.
+        let (result, overflowed, output) = probrel_syntax::with_big_stack(move || {
+            let stop = match cancel {
+                Some(flag) => Stop::with_cancel(flag, host_codes::CANCELLED, "выполнение отменено"),
+                None => Stop::new(),
+            };
+            let mut out = CapturedOutput::new(&stop);
+            let result = probrel_infer::run_program_with(core, &mut out, &limits, seed, &stop);
+            let overflowed = out.overflowed;
+            (result, overflowed, out.into_lines())
+        });
         // The machine looks at the stop only now and then, so a run can end normally
         // or fail otherwise after its output was already cut. P9002 explains the cut.
         let (status, diagnostics) = if overflowed {
@@ -322,12 +339,12 @@ impl Engine {
 }
 
 fn bad_limits(options: &RunOptions, source: &Source) -> Option<RunReport> {
-    limit_error(&options.limits).map(|name| {
+    limit_error(&options.limits).map(|message| {
         RunReport::failed(
             Status::UsageError,
             vec![Diagnostic::host(
                 host_codes::BAD_LIMIT,
-                format!("лимит `{name}` должен быть больше нуля"),
+                message,
                 &source.name,
             )],
         )

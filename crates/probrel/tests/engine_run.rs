@@ -109,6 +109,20 @@ fn zero_limit_is_p9008() {
             Limits { max_depth: 0, ..d },
             "лимит `max-depth` должен быть больше нуля",
         ),
+        (
+            Limits {
+                max_depth: probrel::MAX_DEPTH + 1,
+                ..d
+            },
+            "лимит `max-depth` не может быть больше 512",
+        ),
+        (
+            Limits {
+                max_depth: u32::MAX,
+                ..d
+            },
+            "лимит `max-depth` не может быть больше 512",
+        ),
     ];
     for (limits, message) in cases {
         let report = Engine::new().run(
