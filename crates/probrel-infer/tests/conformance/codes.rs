@@ -114,6 +114,9 @@ fn every_registered_code_uses_the_probrel_prefix() {
     }
 }
 
+/// Codes added after the rename of 0.2: they never had a `K` form.
+const NEWER_THAN_THE_RENAME: [&str; 2] = ["P0207", "P0404"];
+
 #[test]
 fn every_registered_code_has_one_legacy_mapping() {
     let guide_path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -122,7 +125,11 @@ fn every_registered_code_has_one_legacy_mapping() {
     let guide = std::fs::read_to_string(&guide_path)
         .unwrap_or_else(|error| panic!("read {}: {error}", guide_path.display()));
     let registered = registered();
-    let expected: BTreeSet<String> = registered.iter().map(|code| (*code).to_owned()).collect();
+    let expected: BTreeSet<String> = registered
+        .iter()
+        .filter(|code| !NEWER_THAN_THE_RENAME.contains(code))
+        .map(|code| (*code).to_owned())
+        .collect();
     let mut mapped = BTreeSet::new();
 
     for line in guide.lines() {
