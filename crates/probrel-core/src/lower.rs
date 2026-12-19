@@ -265,53 +265,34 @@ impl<'a> Lowerer<'a> {
                 index,
                 arity,
             } => {
-                let base_ref = self.ref_of(base, out);
-                let base = self.resolve(base_ref);
-                let pat = Pat::Ctor(
-                    Tag {
-                        enum_id: *enum_id,
-                        variant: 0,
-                    },
-                    (0..*arity).map(|_| Pat::Bind).collect(),
-                );
-                CompKind::Nested(Box::new(Expr::Match(
-                    base,
-                    vec![Arm {
-                        pat,
-                        binds: *arity,
-                        body: Expr::Ret(Atom::Local(*index)),
-                    }],
-                )))
+                let base = self.ref_of(base, out);
+                let tag = Tag {
+                    enum_id: *enum_id,
+                    variant: 0,
+                };
+                self.field(&base, tag, *arity, *index)
             }
             hir::ExprKind::RecordUpdate {
                 base,
                 fields,
                 enum_id,
             } => {
-                let base_ref = self.ref_of(base, out);
-                let base_atom = self.resolve(base_ref);
+                let tag = Tag {
+                    enum_id: *enum_id,
+                    variant: 0,
+                };
                 let arity = fields.len() as u32;
+                // The base stays unresolved: every copied field binds a
+                // temporary, and so does a given field that has to be
+                // computed, so the base is in another slot at each read.
+                let base = self.ref_of(base, out);
                 let mut args = Vec::with_capacity(fields.len());
                 for (index, field) in fields.iter().enumerate() {
                     let r = if let Some(field) = field {
                         self.ref_of(field, out)
                     } else {
-                        let pat = Pat::Ctor(
-                            Tag {
-                                enum_id: *enum_id,
-                                variant: 0,
-                            },
-                            (0..arity).map(|_| Pat::Bind).collect(),
-                        );
                         let comp = Comp {
-                            kind: CompKind::Nested(Box::new(Expr::Match(
-                                base_atom.clone(),
-                                vec![Arm {
-                                    pat,
-                                    binds: arity,
-                                    body: Expr::Ret(Atom::Local(index as Slot)),
-                                }],
-                            ))),
+                            kind: self.field(&base, tag, arity, index as Slot),
                             span: e.span,
                         };
                         let name = self.temp();
@@ -319,13 +300,7 @@ impl<'a> Lowerer<'a> {
                     };
                     args.push(r);
                 }
-                CompKind::CtorApp(
-                    Tag {
-                        enum_id: *enum_id,
-                        variant: 0,
-                    },
-                    args.into_iter().map(|r| self.resolve(r)).collect(),
-                )
+                CompKind::CtorApp(tag, args.into_iter().map(|r| self.resolve(r)).collect())
             }
             hir::ExprKind::Call { callee, args } => self.call(callee, args, out),
             hir::ExprKind::CallModel { model, args, mode } => {
@@ -371,6 +346,23 @@ impl<'a> Lowerer<'a> {
             | hir::ExprKind::Ctor(..)
             | hir::ExprKind::Builtin(_) => unreachable!("handled by `trivial`"),
         }
+    }
+
+    /// Field `index` of the record `base`: a `match` with one arm that binds
+    /// every field and returns the one asked for.
+    ///
+    /// Takes the base unresolved and resolves it here, for the depth the
+    /// computation is built at: the caller binds it next, before anything
+    /// else enters the scope.
+    fn field(&self, base: &Ref, tag: Tag, arity: u32, index: Slot) -> CompKind {
+        CompKind::Nested(Box::new(Expr::Match(
+            self.resolve(base.clone()),
+            vec![Arm {
+                pat: Pat::Ctor(tag, (0..arity).map(|_| Pat::Bind).collect()),
+                binds: arity,
+                body: Expr::Ret(Atom::Local(index)),
+            }],
+        )))
     }
 
     fn binary(&mut self, op: BinOp, lhs: &hir::Expr, rhs: &hir::Expr, out: &mut Binds) -> CompKind {
