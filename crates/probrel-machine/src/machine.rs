@@ -200,9 +200,9 @@ impl<'p> Machine<'p> {
             Expr::For {
                 list, body, rest, ..
             } => {
-                let items = match self.atom(list) {
-                    Value::List(items) => items,
-                    _ => unreachable!("`for` iterates a list"),
+                let list = self.atom(list);
+                let Value::List(items) = &list else {
+                    unreachable!("`for` iterates a list")
                 };
                 match (items.head(), items.tail()) {
                     (Some(first), Some(remaining)) => {
@@ -351,18 +351,18 @@ impl<'p> Machine<'p> {
         span: Span,
         out: &mut dyn Write,
     ) -> Option<Step<'p>> {
-        match callee {
+        match &callee {
             Value::Closure(c) => {
                 let lam = c.lam;
                 self.env = push_args(c.env.clone(), &args);
                 self.control = Control::Eval(&lam.body);
                 None
             }
-            Value::Builtin(op) => match prim::eval(op, &args, span, self.program, out) {
+            Value::Builtin(op) => match prim::eval(*op, &args, span, self.program, out) {
                 Ok(v) => self.returns(v),
                 Err(e) => Some(Step::Error(e)),
             },
-            Value::CtorFn(tag, _) => self.returns(Value::Ctor(tag, Rc::from(args))),
+            Value::CtorFn(tag, _) => self.returns(Value::Ctor(*tag, Rc::from(args))),
             _ => unreachable!("the type checker guarantees something callable"),
         }
     }

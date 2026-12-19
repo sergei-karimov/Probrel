@@ -1013,7 +1013,7 @@ mod tests {
         }
         // `table` of a finite support is a list of value–probability pairs.
         match call(PrimOp::Table, &[die]).expect("table") {
-            Value::List(items) => {
+            Value::List(ref items) => {
                 assert_eq!(items.len(), 6);
                 let total: f64 = items
                     .iter()

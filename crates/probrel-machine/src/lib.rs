@@ -13,6 +13,7 @@ mod list;
 mod machine;
 pub mod num;
 mod prim;
+mod stack;
 pub mod stop;
 pub mod value;
 

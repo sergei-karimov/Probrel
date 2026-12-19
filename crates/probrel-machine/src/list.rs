@@ -57,6 +57,33 @@ impl<T> List<T> {
     pub fn iter(&self) -> Iter<'_, T> {
         Iter { list: Some(self) }
     }
+
+    /// Whether dropping this list frees its first node: there is one, and no
+    /// other list shares it.
+    pub(crate) fn owns_head(&self) -> bool {
+        self.head
+            .as_ref()
+            .is_some_and(|node| Rc::strong_count(node) == 1)
+    }
+
+    /// Takes the first element out when no other list shares its node, and
+    /// leaves the rest of the list here. `None` leaves the list as it was.
+    ///
+    /// This is one turn of the loop in `drop`, handed to a caller that has to
+    /// look at each element before the next one goes.
+    pub(crate) fn pop_owned(&mut self) -> Option<T> {
+        let node = self.head.take()?;
+        match Rc::try_unwrap(node) {
+            Ok(Node { value, mut tail }) => {
+                self.head = tail.head.take();
+                Some(value)
+            }
+            Err(node) => {
+                self.head = Some(node);
+                None
+            }
+        }
+    }
 }
 
 /// Cloning shares the nodes: the cost is one `Rc` clone.
@@ -104,6 +131,13 @@ impl<T> FromIterator<T> for List<T> {
 
 pub struct Iter<'a, T> {
     list: Option<&'a List<T>>,
+}
+
+impl<T> Iter<'_, T> {
+    /// Whether `next` would return an element.
+    pub(crate) fn has_next(&self) -> bool {
+        self.list.is_some_and(|list| !list.is_empty())
+    }
 }
 
 impl<'a, T> Iterator for Iter<'a, T> {

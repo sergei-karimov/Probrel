@@ -210,6 +210,12 @@ aborted in `compile`, `run`, `check_and_run` and
 `dump(source, DumpStage::Core)` from about 4 000 statements in a debug build and
 26 000 in a release build; version 0.3.1 fixes that.
 
+Neither does the depth of a value. A recursive enum built in a loop, a list of
+lists or a tuple inside a tuple can be printed, compared and destroyed at any
+depth that fits in memory, on a thread with a small stack. In
+version 0.3.1 a chain of 30 000 constructors aborted `print` in a release build,
+and a program of about 65 bytes built one.
+
 These inputs still abort:
 
 - An expression that puts an operator, call or field chain inside the
@@ -217,10 +223,6 @@ These inputs still abort:
   limit `P0012` counts each chain on its own, so the tree gets deeper than the
   limit. A 4 KB source of this shape aborts `check` in a debug build, a 34 KB
   one in a release build.
-- A value that nests deeply at run time, such as a recursive enum built in a
-  loop. Printing, comparing and destroying it take a stack frame per level:
-  `print` of a chain of 30 000 constructors aborts in a release build, and a
-  program of about 65 bytes builds one.
 - A tuple pattern with tens of thousands of elements: the exhaustiveness check
   takes a stack frame per element. `check` aborts from about 13 000 elements in
   a debug build and 35 000 in a release build; in a `let` it takes gigabytes of

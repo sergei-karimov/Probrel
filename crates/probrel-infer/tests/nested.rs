@@ -171,10 +171,10 @@ print(d.mean)
     let (strategy, model, addr) = match run(Machine::new(&program), &mut fuel, &mut sink) {
         Step::Infer {
             strategy,
-            model: Value::Model(model),
+            model: Value::Model(ref model),
             addr,
             ..
-        } => (strategy, model, addr),
+        } => (strategy, model.clone(), addr),
         _ => panic!("the program must reach `infer`"),
     };
     let error = probrel_infer::infer(
