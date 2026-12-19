@@ -55,6 +55,7 @@
 | `P0205` | `type` | `type.not_numeric` |
 | `P0206` | `type` | `type.bad_named_argument` |
 | `P0207` | `type` | `type.too_deep` |
+| `P0208` | `type` | `type.too_large` |
 | `P0301` | `effect` | `effect.outside_model` |
 | `P0401` | `pattern` | `pattern.non_exhaustive` |
 | `P0402` | `pattern` | `pattern.unreachable_arm` |

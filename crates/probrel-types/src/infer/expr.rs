@@ -203,7 +203,7 @@ impl Checker {
         span: probrel_syntax::Span,
     ) -> R<hir::Expr> {
         let expected_fn = expected.and_then(|(t, _)| match self.u.resolve(t) {
-            Ty::Fn(ps, r) if ps.len() == params.len() => Some((ps, *r)),
+            Ty::Fn(ps, r) if ps.len() == params.len() => Some((ps, Ty::clone(&r))),
             _ => None,
         });
         let mut param_tys = Vec::new();

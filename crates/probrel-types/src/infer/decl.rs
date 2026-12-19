@@ -322,7 +322,7 @@ impl Checker {
         let params: Vec<_> = f
             .params
             .iter()
-            .zip(param_tys)
+            .zip(param_tys.iter())
             .map(|(p, t)| self.bind_local(&p.name.name, Scheme::mono(t.clone()), p.name.span))
             .collect();
         let reason: Reason = Some((f.ret.span, "так объявлен тип результата".to_string()));

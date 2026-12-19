@@ -247,6 +247,15 @@ fn witnesses() -> Vec<Witness> {
             }) + "print(1)\n",
             &["2048"],
         ),
+        w(
+            "P0208",
+            // Each line doubles the size of the type: `p13` has 32 767 nodes,
+            // past the bound of 16 384, in only 14 levels.
+            (1..=13).fold("let p0 = (1, 1)\n".to_owned(), |src, i| {
+                src + &format!("let p{i} = (p{}, p{})\n", i - 1, i - 1)
+            }) + "print(1)\n",
+            &["16384"],
+        ),
         w("P0301", "print(sample(Bernoulli(0.5)))\n", &["`sample`"]),
         w(
             "P0401",

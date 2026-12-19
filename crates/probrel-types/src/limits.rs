@@ -13,3 +13,12 @@ pub const MAX_TYPE_DEPTH: usize = 2048;
 /// `(a, (b, c))` has four. The same bound applies to the columns the
 /// exhaustiveness check of a `match` walks through at once.
 pub const MAX_SUBPATTERNS: usize = 4096;
+
+/// The largest type the checker builds (P0208): the number of its nodes, each
+/// counted as often as a walk from the root reaches it, so `(Int, Int)` is 3
+/// and a type that holds another twice counts it twice. Every walk over a type
+/// stops here, so none takes longer than this, however much of the type is
+/// shared (issue #23).
+///
+/// Four times `MAX_SUBPATTERNS`, and room for a type at `MAX_TYPE_DEPTH`.
+pub const MAX_TYPE_SIZE: usize = 16384;

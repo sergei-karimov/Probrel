@@ -385,7 +385,7 @@ impl<'a> Cx<'a> {
                     }
                     return true;
                 }
-                Ty::Tuple(ts) => todo.extend(ts),
+                Ty::Tuple(ts) => todo.extend(ts.iter()),
                 Ty::Enum(e) => match self.clean.get(e) {
                     Some(true) => {}
                     Some(false) => {

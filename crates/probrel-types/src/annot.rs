@@ -18,7 +18,7 @@ pub struct TypeScope<'a> {
 pub fn lower_type(te: &TypeExpr, scope: &TypeScope) -> Result<Ty, Diagnostic> {
     match &te.kind {
         TypeKind::Unit => Ok(Ty::Unit),
-        TypeKind::Tuple(elems) => Ok(Ty::Tuple(lower_all(elems, scope)?)),
+        TypeKind::Tuple(elems) => Ok(Ty::tuple(lower_all(elems, scope)?)),
         TypeKind::Fn { params, ret } => {
             Ok(Ty::func(lower_all(params, scope)?, lower_type(ret, scope)?))
         }
