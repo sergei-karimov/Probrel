@@ -763,6 +763,11 @@ fn max_depth_flag_limits_nesting() {
     assert_eq!(ok.status.code(), Some(0));
     let zero = probrel(&["run", program.to_str().unwrap(), "--max-depth", "0"]);
     assert_eq!(zero.status.code(), Some(64));
+    let deep = probrel(&["run", program.to_str().unwrap(), "--max-depth", "513"]);
+    assert_eq!(deep.status.code(), Some(64));
+    assert!(String::from_utf8_lossy(&deep.stderr).contains("[P9008]"));
+    let deepest = probrel(&["run", program.to_str().unwrap(), "--max-depth", "512"]);
+    assert_eq!(deepest.status.code(), Some(0));
 }
 
 #[test]

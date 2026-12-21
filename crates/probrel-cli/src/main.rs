@@ -55,7 +55,7 @@ enum Command {
         /// Предел числа путей, которые перебирает `Enumerate`.
         #[arg(long, default_value_t = Limits::default().max_paths)]
         max_paths: u64,
-        /// Предел вложенности `infer`.
+        /// Предел вложенности `infer`, от 1 до 512.
         #[arg(long, default_value_t = Limits::default().max_depth)]
         max_depth: u32,
         #[arg(long, value_enum, default_value_t = Format::Human)]
