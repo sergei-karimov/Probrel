@@ -82,7 +82,7 @@ fn prints_declarations_statements_and_types() {
             local("x", Scheme::mono(Ty::Gen(0))),
             local("twice", Scheme::mono(Ty::func(vec![Ty::Int], Ty::Int))),
             local("y", Scheme::mono(Ty::Int)),
-            local("pair", Scheme::mono(Ty::Tuple(vec![Ty::Int, role.clone()]))),
+            local("pair", Scheme::mono(Ty::tuple(vec![Ty::Int, role.clone()]))),
         ],
         main: Block {
             stmts: vec![
@@ -110,7 +110,7 @@ fn prints_declarations_statements_and_types() {
                 Stmt::Let {
                     pat: Pattern {
                         kind: PatternKind::Bind(3),
-                        ty: Ty::Tuple(vec![Ty::Int, role.clone()]),
+                        ty: Ty::tuple(vec![Ty::Int, role.clone()]),
                         span: sp(),
                     },
                     value: e(
@@ -127,10 +127,10 @@ fn prints_declarations_statements_and_types() {
                                     ),
                                     e(ExprKind::Ctor(1, 0), role.clone()),
                                 ]),
-                                Ty::Tuple(vec![Ty::Int, role.clone()]),
+                                Ty::tuple(vec![Ty::Int, role.clone()]),
                             )],
                         },
-                        Ty::Tuple(vec![Ty::Int, role]),
+                        Ty::tuple(vec![Ty::Int, role]),
                     ),
                 },
             ],

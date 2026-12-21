@@ -247,14 +247,23 @@ field chain on its own: a chain inside the parenthesised first operand of
 another chain, many times over, aborted `check` from a 4 KB source in a debug
 build and a 34 KB one in a release build.
 
-These inputs still abort:
-
-- A tuple pattern with tens of thousands of elements: the exhaustiveness check
-  takes a stack frame per element. `check` aborts from about 13 000 elements in
-  a debug build and 35 000 in a release build; in a `let` it takes gigabytes of
-  memory before that.
+Nor does the size of a pattern or the depth or size of a type. A pattern
+with more than 4096 sub-patterns gets `P0404`, a type nested deeper than 2048
+levels gets `P0207`, a type of more than 16 384 nodes gets `P0208`, and a long
+chain of declarations is checked without a stack frame per declaration. A type
+that holds another one twice, as in `let p1 = (p0, p0)`, shares it, but counts
+it twice towards `P0208`: that is how large the type is when printed. Version
+0.3.1 aborted `check` on a tuple pattern of 13 000 elements in a debug build
+(35 000 in release), took gigabytes for a pattern of 6 000, took seconds and
+hundreds of megabytes for a type that doubled its depth on every line of a
+300-byte program, and more than two minutes and 6 GB for one that doubled its
+size on every line of a 500-byte program.
 
 `dump(source, DumpStage::Core)` of a long program can end the process for lack
 of memory. Its text is indented by nesting level, so its size grows with the
 square of the program's length: 100 MB for 10 000 statements, 400 MB for
 20 000. A failed allocation aborts the process as a stack overflow does.
+
+`check` can also run out of memory on a type close to the `P0208` bound that
+holds type variables, used many times: every use can be a copy of its own. A
+160 KB program that uses such a type 10 000 times takes 5.5 GB.

@@ -2,13 +2,15 @@
 //! § 7), with Maranget's usefulness algorithm ("Warnings for pattern
 //! matching", 2007). Runs on HIR after pass C, so all types are final.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use probrel_syntax::ast::Lit;
 use probrel_syntax::{Diagnostic, Span};
 
 use crate::codes;
 use crate::hir::*;
+use crate::limits::MAX_SUBPATTERNS;
 use crate::prelude::{NONE_TAG, OPTION_ENUM, SOME_TAG};
 use crate::ty::{EnumId, Ty};
 
@@ -17,6 +19,7 @@ pub(crate) fn check(p: &Program) -> Vec<Diagnostic> {
     let mut cx = Cx {
         enums: &p.enums,
         diags: Vec::new(),
+        clean: HashMap::new(),
     };
     for g in &p.globals {
         cx.block(&g.body);
@@ -42,12 +45,47 @@ enum Pat {
     Ctor(Ctor, Vec<Pat>),
 }
 
+/// A row of patterns, or the types of its columns, read from the front.
+/// Specializing a matrix puts the sub-patterns in front of what follows the
+/// first column, and that rest is shared, not copied: copying it on every
+/// level took memory that grew with the square of the width of a pattern.
+type Stack<'a, T> = Option<Rc<Node<'a, T>>>;
+
+struct Node<'a, T> {
+    head: &'a T,
+    tail: Stack<'a, T>,
+}
+
+fn push<'a, T>(head: &'a T, tail: Stack<'a, T>) -> Stack<'a, T> {
+    Some(Rc::new(Node { head, tail }))
+}
+
+/// `items` in front of `tail`, in order.
+fn push_all<'a, T>(
+    items: impl DoubleEndedIterator<Item = &'a T>,
+    tail: Stack<'a, T>,
+) -> Stack<'a, T> {
+    items.rev().fold(tail, |rest, item| push(item, rest))
+}
+
+fn split<'a, 'b, T>(s: &'b Stack<'a, T>) -> Option<(&'a T, &'b Stack<'a, T>)> {
+    s.as_deref().map(|n| (n.head, &n.tail))
+}
+
+static WILD: Pat = Pat::Wild;
+static ERROR: Ty = Ty::Error;
+
+/// The walk took more than `MAX_SUBPATTERNS` columns (P0404).
+struct TooLarge;
+
 struct Cx<'a> {
     enums: &'a [EnumDef],
     diags: Vec<Diagnostic>,
+    /// Enums known to contain no `Ty::Error`, and those known to contain one.
+    clean: HashMap<EnumId, bool>,
 }
 
-impl Cx<'_> {
+impl<'a> Cx<'a> {
     fn block(&mut self, b: &Block) {
         for s in &b.stmts {
             match s {
@@ -113,28 +151,37 @@ impl Cx<'_> {
         if self.contains_error(ty) {
             return;
         }
-        let tys = [ty.clone()];
-        let mut rows: Vec<Vec<Pat>> = Vec::new();
-        for arm in arms {
-            let row = vec![lower(&arm.pat)];
-            if self.useful(&rows, &row, &tys).is_none() {
-                self.diags.push(Diagnostic::warning(
+        if let Some(arm) = arms.iter().find(|a| too_large(&a.pat)) {
+            self.too_large(arm.pat.span);
+            return;
+        }
+        let lowered: Vec<Pat> = arms.iter().map(|a| lower(&a.pat)).collect();
+        let tys = push(ty, None);
+        let mut rows: Vec<Stack<Pat>> = Vec::new();
+        for (arm, pat) in arms.iter().zip(&lowered) {
+            let row = push(pat, None);
+            match self.useful(&rows, &row, &tys, 0) {
+                Err(TooLarge) => return self.too_large(span),
+                Ok(None) => self.diags.push(Diagnostic::warning(
                     codes::UNREACHABLE_ARM,
                     "ветка никогда не выполнится: предыдущие ветки покрывают все её значения",
                     arm.pat.span,
-                ));
+                )),
+                Ok(Some(_)) => {}
             }
             rows.push(row);
         }
-        if let Some(w) = self.useful(&rows, &[Pat::Wild], &tys) {
-            self.diags.push(Diagnostic::new(
+        match self.useful(&rows, &push(&WILD, None), &tys, 0) {
+            Err(TooLarge) => self.too_large(span),
+            Ok(Some(w)) => self.diags.push(Diagnostic::new(
                 codes::NON_EXHAUSTIVE,
                 format!(
                     "`match` не покрывает все случаи: например, `{}`",
                     self.show(&w[0])
                 ),
                 span,
-            ));
+            )),
+            Ok(None) => {}
         }
     }
 
@@ -143,35 +190,64 @@ impl Cx<'_> {
         if self.contains_error(&pat.ty) {
             return;
         }
-        let rows = vec![vec![lower(pat)]];
-        if let Some(w) = self.useful(&rows, &[Pat::Wild], std::slice::from_ref(&pat.ty)) {
-            self.diags.push(Diagnostic::new(
+        if too_large(pat) {
+            return self.too_large(pat.span);
+        }
+        let lowered = lower(pat);
+        let rows = [push(&lowered, None)];
+        match self.useful(&rows, &push(&WILD, None), &push(&pat.ty, None), 0) {
+            Err(TooLarge) => self.too_large(pat.span),
+            Ok(Some(w)) => self.diags.push(Diagnostic::new(
                 codes::REFUTABLE_PATTERN,
                 format!(
                     "образец в `{what}` может не совпасть: например, `{}`",
                     self.show(&w[0])
                 ),
                 pat.span,
-            ));
+            )),
+            Ok(None) => {}
         }
+    }
+
+    fn too_large(&mut self, span: Span) {
+        self.diags.push(Diagnostic::new(
+            codes::PATTERN_TOO_LARGE,
+            format!("слишком большой образец (больше {MAX_SUBPATTERNS} подобразцов)"),
+            span,
+        ));
     }
 
     /// Whether row `q` matches a value no row of `rows` matches; if so, a
     /// witness: one pattern per column of `q`.
-    fn useful(&self, rows: &[Vec<Pat>], q: &[Pat], tys: &[Ty]) -> Option<Vec<Pat>> {
-        let Some((head, rest_q)) = q.split_first() else {
-            return rows.is_empty().then(Vec::new);
+    ///
+    /// Recurses once per column it takes off `q`, `depth` of them so far. A
+    /// single pattern has at most `MAX_SUBPATTERNS + 1` (itself and its
+    /// sub-patterns); a `match` can need more, since its arms meet in one
+    /// row, and is refused past that.
+    fn useful(
+        &self,
+        rows: &[Stack<'a, Pat>],
+        q: &Stack<'a, Pat>,
+        tys: &Stack<'a, Ty>,
+        depth: usize,
+    ) -> Result<Option<Vec<Pat>>, TooLarge> {
+        let Some((head, rest_q)) = split(q) else {
+            return Ok(rows.is_empty().then(Vec::new));
         };
-        let (ty, rest_tys) = (&tys[0], &tys[1..]);
+        if depth > MAX_SUBPATTERNS {
+            return Err(TooLarge);
+        }
+        let (ty, rest_tys) = split(tys).expect("a type per column");
+        let first = |r: &Stack<'a, Pat>| split(r).expect("rows are as wide as `q`").0;
         match head {
             Pat::Ctor(c, args) => {
                 let fields = self.field_tys(c, ty, args.len());
-                self.useful_ctor(rows, c, args.clone(), rest_q, &fields, rest_tys)
+                self.useful_ctor(rows, c, args.iter(), rest_q, &fields, rest_tys, depth)
             }
             Pat::Wild => {
                 let heads: Vec<&Ctor> = rows
                     .iter()
-                    .filter_map(|r| match &r[0] {
+                    .filter_map(|r| match first(r) {
                         Pat::Ctor(c, _) => Some(c),
                         Pat::Wild => None,
                     })
@@ -180,17 +256,24 @@ impl Cx<'_> {
                 if let Some(sig) = &sig
                     && sig.iter().all(|(c, _)| heads.contains(&c))
                 {
-                    return sig.iter().find_map(|(c, fields)| {
-                        let wilds = vec![Pat::Wild; fields.len()];
-                        self.useful_ctor(rows, c, wilds, rest_q, fields, rest_tys)
-                    });
+                    for (c, fields) in sig {
+                        let wilds = std::iter::repeat_n(&WILD, fields.len());
+                        let w =
+                            self.useful_ctor(rows, c, wilds, rest_q, fields, rest_tys, depth)?;
+                        if w.is_some() {
+                            return Ok(w);
+                        }
+                    }
+                    return Ok(None);
                 }
-                let default: Vec<Vec<Pat>> = rows
+                let default: Vec<Stack<Pat>> = rows
                     .iter()
-                    .filter(|r| matches!(r[0], Pat::Wild))
-                    .map(|r| r[1..].to_vec())
+                    .filter(|r| matches!(first(r), Pat::Wild))
+                    .map(|r| split(r).expect("a column").1.clone())
                     .collect();
-                let rest_w = self.useful(&default, rest_q, rest_tys)?;
+                let Some(rest_w) = self.useful(&default, rest_q, rest_tys, depth + 1)? else {
+                    return Ok(None);
+                };
                 let missing = match &sig {
                     Some(sig) if !heads.is_empty() => sig
                         .iter()
@@ -199,79 +282,84 @@ impl Cx<'_> {
                         .unwrap_or(Pat::Wild),
                     _ => Pat::Wild,
                 };
-                Some(std::iter::once(missing).chain(rest_w).collect())
+                Ok(Some(std::iter::once(missing).chain(rest_w).collect()))
             }
         }
     }
 
     /// Usefulness after specializing on constructor `c` with argument
     /// patterns `args` (of types `fields`); rebuilds the witness.
+    #[allow(clippy::too_many_arguments)]
     fn useful_ctor(
         &self,
-        rows: &[Vec<Pat>],
+        rows: &[Stack<'a, Pat>],
         c: &Ctor,
-        args: Vec<Pat>,
-        rest_q: &[Pat],
-        fields: &[Ty],
-        rest_tys: &[Ty],
-    ) -> Option<Vec<Pat>> {
+        args: impl DoubleEndedIterator<Item = &'a Pat> + ExactSizeIterator,
+        rest_q: &Stack<'a, Pat>,
+        fields: &[&'a Ty],
+        rest_tys: &Stack<'a, Ty>,
+        depth: usize,
+    ) -> Result<Option<Vec<Pat>>, TooLarge> {
         let n = args.len();
-        let specialized: Vec<Vec<Pat>> = rows
+        let specialized: Vec<Stack<Pat>> = rows
             .iter()
             .filter_map(|r| {
-                let sub: Vec<Pat> = match &r[0] {
-                    Pat::Ctor(c2, sub) if c2 == c => sub.clone(),
-                    Pat::Ctor(..) => return None,
-                    Pat::Wild => vec![Pat::Wild; n],
-                };
-                Some(sub.into_iter().chain(r[1..].iter().cloned()).collect())
+                let (first, rest) = split(r).expect("rows are as wide as `q`");
+                match first {
+                    Pat::Ctor(c2, sub) if c2 == c => Some(push_all(sub.iter(), rest.clone())),
+                    Pat::Ctor(..) => None,
+                    Pat::Wild => Some(push_all(std::iter::repeat_n(&WILD, n), rest.clone())),
+                }
             })
             .collect();
-        let q: Vec<Pat> = args.into_iter().chain(rest_q.iter().cloned()).collect();
-        let tys: Vec<Ty> = fields.iter().chain(rest_tys).cloned().collect();
-        let w = self.useful(&specialized, &q, &tys)?;
-        let (sub, rest) = w.split_at(n);
-        Some(
-            std::iter::once(Pat::Ctor(c.clone(), sub.to_vec()))
-                .chain(rest.iter().cloned())
+        let q = push_all(args, rest_q.clone());
+        let tys = push_all(fields.iter().copied(), rest_tys.clone());
+        let Some(mut w) = self.useful(&specialized, &q, &tys, depth + 1)? else {
+            return Ok(None);
+        };
+        let rest = w.split_off(n);
+        Ok(Some(
+            std::iter::once(Pat::Ctor(c.clone(), w))
+                .chain(rest)
                 .collect(),
-        )
+        ))
     }
 
     /// The complete constructor set of `ty` with field types, or `None` for
     /// infinite or pattern-less types.
-    fn signature(&self, ty: &Ty) -> Option<Vec<(Ctor, Vec<Ty>)>> {
+    fn signature(&self, ty: &'a Ty) -> Option<Vec<(Ctor, Vec<&'a Ty>)>> {
         match ty {
             Ty::Enum(e) => Some(
                 self.enums[*e as usize]
                     .variants
                     .iter()
                     .enumerate()
-                    .map(|(i, v)| (Ctor::Variant(*e, i as u32), v.fields.clone()))
+                    .map(|(i, v)| (Ctor::Variant(*e, i as u32), v.fields.iter().collect()))
                     .collect(),
             ),
             Ty::Option(t) => Some(vec![
                 (Ctor::Variant(OPTION_ENUM, NONE_TAG), vec![]),
-                (Ctor::Variant(OPTION_ENUM, SOME_TAG), vec![(**t).clone()]),
+                (Ctor::Variant(OPTION_ENUM, SOME_TAG), vec![&**t]),
             ]),
             Ty::Bool => Some(vec![
                 (Ctor::Bool(false), vec![]),
                 (Ctor::Bool(true), vec![]),
             ]),
             Ty::Unit => Some(vec![(Ctor::Unit, vec![])]),
-            Ty::Tuple(ts) => Some(vec![(Ctor::Tuple(ts.len()), ts.clone())]),
+            Ty::Tuple(ts) => Some(vec![(Ctor::Tuple(ts.len()), ts.iter().collect())]),
             _ => None,
         }
     }
 
-    fn field_tys(&self, c: &Ctor, ty: &Ty, n: usize) -> Vec<Ty> {
+    fn field_tys(&self, c: &Ctor, ty: &'a Ty, n: usize) -> Vec<&'a Ty> {
         match (c, ty) {
-            (Ctor::Variant(OPTION_ENUM, SOME_TAG), Ty::Option(t)) => vec![(**t).clone()],
-            (Ctor::Variant(e, t), _) => {
-                self.enums[*e as usize].variants[*t as usize].fields.clone()
-            }
-            (Ctor::Tuple(_), Ty::Tuple(ts)) => ts.clone(),
-            _ => vec![Ty::Error; n],
+            (Ctor::Variant(OPTION_ENUM, SOME_TAG), Ty::Option(t)) => vec![&**t],
+            (Ctor::Variant(e, t), _) => self.enums[*e as usize].variants[*t as usize]
+                .fields
+                .iter()
+                .collect(),
+            (Ctor::Tuple(_), Ty::Tuple(ts)) => ts.iter().collect(),
+            _ => vec![&ERROR; n],
         }
     }
 
@@ -279,26 +367,49 @@ impl Cx<'_> {
     /// field types of an enum's constructors (recursively, e.g. through a
     /// tuple field), so a name bound to an error type — or an enum one of
     /// whose fields failed to lower to a real type — never cascades into a
-    /// spurious pattern diagnostic (plan-2 spec § 6.4). Guards against
-    /// self-recursive enums (`enum List { Cons(Int, List), Nil }`) by
-    /// tracking which enums are already being visited.
-    fn contains_error(&self, ty: &Ty) -> bool {
-        self.contains_error_in(ty, &mut HashSet::new())
-    }
-
-    fn contains_error_in(&self, ty: &Ty, visiting: &mut HashSet<EnumId>) -> bool {
-        match ty {
-            Ty::Error => true,
-            Ty::Tuple(ts) => ts.iter().any(|t| self.contains_error_in(t, visiting)),
-            Ty::Enum(e) => {
-                visiting.insert(*e)
-                    && self.enums[*e as usize]
-                        .variants
-                        .iter()
-                        .any(|v| v.fields.iter().any(|f| self.contains_error_in(f, visiting)))
+    /// spurious pattern diagnostic (plan-2 spec § 6.4).
+    ///
+    /// Walks with its own stack: a chain of enums, each holding the next, may
+    /// be as long as the program. Enums are visited once, which also guards
+    /// against self-recursive ones (`enum List { Cons(Int, List), Nil }`),
+    /// and the answer for an enum is kept, so the next pattern over the same
+    /// chain does not walk it again.
+    fn contains_error(&mut self, ty: &Ty) -> bool {
+        let mut visiting: HashSet<EnumId> = HashSet::new();
+        let mut todo: Vec<&Ty> = vec![ty];
+        while let Some(t) = todo.pop() {
+            match t {
+                Ty::Error => {
+                    if let Ty::Enum(e) = ty {
+                        self.clean.insert(*e, false);
+                    }
+                    return true;
+                }
+                Ty::Tuple(ts) => todo.extend(ts.iter()),
+                Ty::Enum(e) => match self.clean.get(e) {
+                    Some(true) => {}
+                    Some(false) => {
+                        if let Ty::Enum(start) = ty {
+                            self.clean.insert(*start, false);
+                        }
+                        return true;
+                    }
+                    None => {
+                        if visiting.insert(*e) {
+                            let enums = self.enums;
+                            todo.extend(enums[*e as usize].variants.iter().flat_map(|v| &v.fields));
+                        }
+                    }
+                },
+                _ => {}
             }
-            _ => false,
         }
+        // Everything reachable from the enums visited has been seen, and none
+        // of it is an error.
+        for e in visiting {
+            self.clean.insert(e, true);
+        }
+        false
     }
 
     fn show(&self, p: &Pat) -> String {
@@ -323,6 +434,25 @@ impl Cx<'_> {
             }
         }
     }
+}
+
+/// Whether `p` has more than `MAX_SUBPATTERNS` sub-patterns.
+fn too_large(p: &Pattern) -> bool {
+    let mut count = 0usize;
+    let mut todo: Vec<&Pattern> = vec![p];
+    while let Some(p) = todo.pop() {
+        let subs: &[Pattern] = match &p.kind {
+            PatternKind::Ctor(_, _, args) => args,
+            PatternKind::Tuple(ps) => ps,
+            _ => &[],
+        };
+        count += subs.len();
+        if count > MAX_SUBPATTERNS {
+            return true;
+        }
+        todo.extend(subs);
+    }
+    false
 }
 
 fn lower(p: &Pattern) -> Pat {

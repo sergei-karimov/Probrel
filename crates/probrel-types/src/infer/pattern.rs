@@ -77,7 +77,7 @@ impl Checker {
             }
             PatternKind::Tuple(ps) => {
                 let elems: Vec<Ty> = ps.iter().map(|_| self.fresh()).collect();
-                self.unify_at(expected, &Ty::Tuple(elems.clone()), span, &None)?;
+                self.unify_at(expected, &Ty::tuple(elems.clone()), span, &None)?;
                 let ps = ps
                     .iter()
                     .zip(&elems)

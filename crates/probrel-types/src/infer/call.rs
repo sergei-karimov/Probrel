@@ -102,40 +102,40 @@ impl Checker {
         span: Span,
         wants_model: bool,
     ) -> R<hir::Expr> {
+        // Without arguments `receiver.name` is a field when the receiver is a
+        // record, so the type of the receiver decides. Inferring it, and then
+        // again as an argument of the call, doubled the work on every link of
+        // `d.abs.abs.abs…` (issue #13).
+        let mut prepared = None;
         if args.is_none() {
-            let base = self.infer(receiver)?;
-            if let Ty::Enum(enum_id) = self.u.resolve(&base.ty) {
-                if let Some(fields) = self.enums[enum_id as usize].record_fields() {
-                    if let Some(index) = fields.iter().position(|f| f == &name.name) {
-                        return Ok(hir::Expr {
-                            ty: self.enums[enum_id as usize].variants[0].fields[index].clone(),
-                            kind: hir::ExprKind::Field {
-                                base: Box::new(base),
-                                enum_id,
-                                index: index as u32,
-                                arity: fields.len() as u32,
-                            },
-                            span,
-                        });
+            match &receiver.kind {
+                // A function is never a record.
+                ExprKind::Lambda { .. } => {}
+                // `check` hands the parameter type into these forms, so they
+                // are checked against it again below. What the first look
+                // found is kept, so that the receivers nested inside them are
+                // looked at once each, not once per enclosing link.
+                ExprKind::Block(_)
+                | ExprKind::Match { .. }
+                | ExprKind::If { else_: Some(_), .. } => {
+                    let key = (receiver.span.start, receiver.span.end);
+                    if !self.not_records.contains(&key) {
+                        let base = self.infer(receiver)?;
+                        if let Ok(field) = self.field(base, name, span)? {
+                            return Ok(field);
+                        }
+                        self.not_records.insert(key);
                     }
-                    return Err(self.error(Diagnostic::new(
-                        codes::UNKNOWN_FIELD,
-                        format!("неизвестное поле `{}` записи", name.name),
-                        name.span,
-                    )));
                 }
-            }
-            if matches!(self.u.resolve(&base.ty), Ty::Error) {
-                return Ok(hir::Expr {
-                    kind: hir::ExprKind::Field {
-                        base: Box::new(base),
-                        enum_id: 0,
-                        index: 0,
-                        arity: 0,
-                    },
-                    ty: Ty::Error,
-                    span,
-                });
+                // Anything else `check` infers and unifies, so the receiver
+                // is used as it was inferred here.
+                _ => {
+                    let base = self.infer(receiver)?;
+                    match self.field(base, name, span)? {
+                        Ok(field) => return Ok(field),
+                        Err(base) => prepared = Some(base),
+                    }
+                }
             }
         }
         let callee = ast::Expr {
@@ -150,7 +150,67 @@ impl Checker {
         let all: Vec<ast::Arg> = std::iter::once(receiver_arg)
             .chain(args.unwrap_or_default().iter().cloned())
             .collect();
-        self.call(&callee, &all, span, wants_model)
+        if let Some(base) = prepared {
+            self.prepared = Some((&all[0].value as *const ast::Expr, base));
+        }
+        let result = self.call(&callee, &all, span, wants_model);
+        // Not taken if the call failed before its arguments.
+        self.prepared = None;
+        result
+    }
+
+    /// `base.name` as a field of a record, P0107 if the record has no such
+    /// field, or `base` back if it is not a record.
+    fn field(
+        &mut self,
+        base: hir::Expr,
+        name: &Ident,
+        span: Span,
+    ) -> R<Result<hir::Expr, hir::Expr>> {
+        let resolved = self.u.resolve(&base.ty);
+        if let Ty::Enum(enum_id) = resolved
+            && let Some(fields) = self.enums[enum_id as usize].record_fields()
+        {
+            let Some(index) = fields.iter().position(|f| f == &name.name) else {
+                return Err(self.error(Diagnostic::new(
+                    codes::UNKNOWN_FIELD,
+                    format!("неизвестное поле `{}` записи", name.name),
+                    name.span,
+                )));
+            };
+            let arity = fields.len() as u32;
+            return Ok(Ok(hir::Expr {
+                ty: self.enums[enum_id as usize].variants[0].fields[index].clone(),
+                kind: hir::ExprKind::Field {
+                    base: Box::new(base),
+                    enum_id,
+                    index: index as u32,
+                    arity,
+                },
+                span,
+            }));
+        }
+        if matches!(resolved, Ty::Error) {
+            return Ok(Ok(hir::Expr {
+                kind: hir::ExprKind::Field {
+                    base: Box::new(base),
+                    enum_id: 0,
+                    index: 0,
+                    arity: 0,
+                },
+                ty: Ty::Error,
+                span,
+            }));
+        }
+        Ok(Err(base))
+    }
+
+    /// The receiver prepared by `method` if `e` is the argument it stands for.
+    pub(super) fn take_prepared(&mut self, e: &ast::Expr) -> Option<hir::Expr> {
+        match &self.prepared {
+            Some((at, _)) if std::ptr::eq(*at, e) => self.prepared.take().map(|(_, h)| h),
+            _ => None,
+        }
     }
 
     /// `wants_model`: the call sits where a `Model<…>` is expected (see
@@ -210,7 +270,7 @@ impl Checker {
     /// parameters mean "unknown after an earlier error".
     fn callee_type(&mut self, callee: &hir::Expr, n_args: usize) -> R<(Option<Vec<Ty>>, Ty)> {
         match self.u.resolve(&callee.ty) {
-            Ty::Fn(ps, r) => Ok((Some(ps), *r)),
+            Ty::Fn(ps, r) => Ok((Some(ps.to_vec()), Ty::clone(&r))),
             Ty::Error => Ok((None, Ty::Error)),
             v @ Ty::Var(_) => {
                 let ps: Vec<Ty> = (0..n_args).map(|_| self.fresh()).collect();
@@ -276,11 +336,11 @@ impl Checker {
         };
         let names = self.globals[id as usize].param_names.clone();
         let ordered = self.order_args(args, Some(&names), span)?;
-        let args_h = self.check_args(&ordered, Some(params), span)?;
+        let args_h = self.check_args(&ordered, Some(params.to_vec()), span)?;
         let (mode, ty) = if self.ctx == Ctx::Model && !wants_model {
-            (ModelCall::Run, *ret)
+            (ModelCall::Run, Ty::clone(&ret))
         } else {
-            (ModelCall::Make, Ty::model(*ret))
+            (ModelCall::Make, Ty::model(Ty::clone(&ret)))
         };
         Ok(hir::Expr {
             kind: hir::ExprKind::CallModel {

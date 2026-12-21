@@ -1,21 +1,58 @@
 //! Pass C (spec § 4.5): defaulting, then every type in HIR replaced by its
 //! final form.
+//!
+//! A type can grow past `MAX_TYPE_DEPTH` or `MAX_TYPE_SIZE` through
+//! variables bound one at a time, none of them deep or large on its own. Such
+//! a type becomes `Ty::Error`, and the outermost expression that has it gets
+//! P0207 or P0208.
+
+use probrel_syntax::{Diagnostic, Span};
 
 use crate::hir::*;
+use crate::ty::Ty;
 use crate::unify::Unifier;
 
-pub(crate) fn finish(u: &mut Unifier, p: &mut Program) {
+struct Cx<'u> {
+    u: &'u Unifier,
+    diags: Vec<Diagnostic>,
+    /// Inside an expression already reported.
+    reported: bool,
+}
+
+pub(crate) fn finish(u: &mut Unifier, p: &mut Program) -> Vec<Diagnostic> {
     u.default_all();
     for local in &mut p.locals {
         local.scheme.ty = u.zonk(&local.scheme.ty);
     }
+    let mut cx = Cx {
+        u,
+        diags: Vec::new(),
+        reported: false,
+    };
     for g in &mut p.globals {
-        block(u, &mut g.body);
+        block(&mut cx, &mut g.body);
     }
-    block(u, &mut p.main);
+    block(&mut cx, &mut p.main);
+    cx.diags
 }
 
-fn block(u: &Unifier, b: &mut Block) {
+impl Cx<'_> {
+    fn zonk(&mut self, ty: &Ty, span: Span) -> (Ty, bool) {
+        match self.u.try_zonk(ty) {
+            Ok(t) => (t, false),
+            Err(err) => {
+                let first = !self.reported;
+                if first {
+                    self.diags.push(crate::infer::past_bound(&err, span));
+                    self.reported = true;
+                }
+                (Ty::Error, first)
+            }
+        }
+    }
+}
+
+fn block(u: &mut Cx, b: &mut Block) {
     for s in &mut b.stmts {
         match s {
             Stmt::Let { pat, value } => {
@@ -35,8 +72,16 @@ fn block(u: &Unifier, b: &mut Block) {
     }
 }
 
-fn expr(u: &Unifier, e: &mut Expr) {
-    e.ty = u.zonk(&e.ty);
+fn expr(u: &mut Cx, e: &mut Expr) {
+    let (ty, reported_here) = u.zonk(&e.ty, e.span);
+    e.ty = ty;
+    inside(u, e);
+    if reported_here {
+        u.reported = false;
+    }
+}
+
+fn inside(u: &mut Cx, e: &mut Expr) {
     match &mut e.kind {
         ExprKind::Lit(_)
         | ExprKind::Local(_)
@@ -78,12 +123,16 @@ fn expr(u: &Unifier, e: &mut Expr) {
     }
 }
 
-fn pattern(u: &Unifier, p: &mut Pattern) {
-    p.ty = u.zonk(&p.ty);
+fn pattern(u: &mut Cx, p: &mut Pattern) {
+    let (ty, reported_here) = u.zonk(&p.ty, p.span);
+    p.ty = ty;
     match &mut p.kind {
         PatternKind::Ctor(_, _, args) | PatternKind::Tuple(args) => {
             args.iter_mut().for_each(|a| pattern(u, a));
         }
         PatternKind::Wildcard | PatternKind::Bind(_) | PatternKind::Lit(_) => {}
+    }
+    if reported_here {
+        u.reported = false;
     }
 }

@@ -10,11 +10,11 @@ mod stmt;
 
 use std::collections::{HashMap, HashSet};
 
-use probrel_syntax::ast::FnKind;
+use probrel_syntax::ast::{self, FnKind};
 use probrel_syntax::{Diagnostic, Span};
 
 use crate::codes;
-use crate::hir::{EnumDef, GlobalId, LocalId, LocalInfo};
+use crate::hir::{self, EnumDef, GlobalId, LocalId, LocalInfo};
 use crate::prelude::{Builtin, BuiltinId};
 use crate::ty::{EnumId, GenId, Scheme, Ty, TyNames, TyPrinter};
 use crate::unify::{Unifier, UnifyError};
@@ -76,6 +76,12 @@ pub(crate) struct Checker {
     pub gen_scope: HashMap<String, GenId>,
     /// Their names by id, for printing types in messages.
     pub gen_names: HashMap<GenId, String>,
+    /// A method receiver already inferred, and the argument expression it
+    /// stands for; see `Checker::method`.
+    pub prepared: Option<(*const ast::Expr, hir::Expr)>,
+    /// Spans of method receivers known not to be records; see
+    /// `Checker::method`.
+    pub not_records: HashSet<(u32, u32)>,
 }
 
 impl Checker {
@@ -106,11 +112,24 @@ impl Checker {
     /// Unifies the `expected` type with the type `found` at `span`, turning
     /// a failure into P0201 / P0204 / P0205 with `reason` as a label.
     pub fn unify_at(&mut self, expected: &Ty, found: &Ty, span: Span, reason: &Reason) -> R<()> {
-        let Err(err) = self.u.unify(expected, found) else {
+        let Err(mut err) = self.u.unify(expected, found) else {
             return Ok(());
         };
+        // A type past a bound cannot be printed in a message: that is the
+        // error to report, whatever else is wrong.
+        if let Some(bound) = self
+            .u
+            .past_bound(expected)
+            .or_else(|| self.u.past_bound(found))
+        {
+            err = bound;
+        }
+        if err.is_past_bound() {
+            return Err(self.past_bound(&err, span));
+        }
         let [e, f] = <[String; 2]>::try_from(self.show(&[expected, found])).expect("two types");
         let mut d = match err {
+            UnifyError::TooDeep | UnifyError::TooLarge => unreachable!("reported above"),
             UnifyError::Mismatch | UnifyError::Arity { .. } => Diagnostic::new(
                 codes::TYPE_MISMATCH,
                 format!("несовпадение типов: ожидался `{e}`, найден `{f}`"),
@@ -134,6 +153,11 @@ impl Checker {
             d = d.with_label(*rspan, rmsg.clone());
         }
         Err(self.error(d))
+    }
+
+    /// P0207 or P0208 at `span`, for `TooDeep` or `TooLarge`.
+    pub fn past_bound(&mut self, err: &UnifyError, span: Span) -> Reported {
+        self.error(past_bound(err, span))
     }
 
     // ---- scopes ----
@@ -229,4 +253,28 @@ fn levenshtein(a: &str, b: &str) -> usize {
         prev = cur;
     }
     prev[b.len()]
+}
+
+/// P0207 for `TooDeep`, a type nested deeper than `MAX_TYPE_DEPTH`; P0208
+/// for `TooLarge`, a type larger than `MAX_TYPE_SIZE`.
+pub(crate) fn past_bound(err: &UnifyError, span: Span) -> Diagnostic {
+    match err {
+        UnifyError::TooDeep => Diagnostic::new(
+            codes::TYPE_TOO_DEEP,
+            format!(
+                "слишком глубокий тип (больше {} уровней вложенности)",
+                crate::limits::MAX_TYPE_DEPTH
+            ),
+            span,
+        ),
+        UnifyError::TooLarge => Diagnostic::new(
+            codes::TYPE_TOO_LARGE,
+            format!(
+                "слишком большой тип (больше {} узлов)",
+                crate::limits::MAX_TYPE_SIZE
+            ),
+            span,
+        ),
+        other => unreachable!("not a bound: {other:?}"),
+    }
 }

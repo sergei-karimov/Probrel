@@ -36,6 +36,10 @@ probrel_syntax::codes! {
     NOT_NUMERIC = "P0205";
     /// An unknown or duplicate named argument.
     BAD_NAMED_ARGUMENT = "P0206";
+    /// A type nested deeper than `limits::MAX_TYPE_DEPTH`.
+    TYPE_TOO_DEEP = "P0207";
+    /// A type larger than `limits::MAX_TYPE_SIZE`.
+    TYPE_TOO_LARGE = "P0208";
     /// `sample`, `observe`, `factor` or `condition` outside a `model`.
     EFFECT_OUTSIDE_MODEL = "P0301";
     /// A `match` that does not cover its scrutinee.
@@ -44,4 +48,7 @@ probrel_syntax::codes! {
     UNREACHABLE_ARM = "P0402";
     /// A pattern that can fail where only an irrefutable one is allowed.
     REFUTABLE_PATTERN = "P0403";
+    /// A pattern, or a `match` checked as a whole, larger than
+    /// `limits::MAX_SUBPATTERNS`.
+    PATTERN_TOO_LARGE = "P0404";
 }
