@@ -53,6 +53,7 @@ impl Parser {
                     }
                     self.expect(&TokenKind::RParen, "`,` или `)`")?;
                 }
+                self.grow(start)?;
                 PatternKind::Ctor { name, args }
             }
             TokenKind::LParen => {
@@ -77,12 +78,19 @@ impl Parser {
                         );
                         return Err(());
                     }
+                    // Parentheses leave no node.
                     1 => return Ok(elems.pop().expect("one element")),
-                    _ => PatternKind::Tuple(elems),
+                    _ => {
+                        self.grow(start)?;
+                        PatternKind::Tuple(elems)
+                    }
                 }
             }
             _ => return self.error_expected("образец"),
         };
+        // A pattern without sub-patterns is a level; the others have counted
+        // themselves already, and are at least that tall.
+        self.leaf();
         Ok(Pattern {
             kind,
             span: start.to(self.prev_span()),

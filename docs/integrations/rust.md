@@ -240,13 +240,15 @@ build. Version 0.3.1 built without optimisation, as `maturin develop` does,
 aborted on a string literal or a line comment of 20 000 non-ASCII characters
 and on 20 000 block comments in a row.
 
+Nor does the nesting of an expression, a type or a pattern. `P0012` bounds
+the height of the whole syntax tree at 1024 levels, so no tree deeper than that
+reaches the passes that walk it. Version 0.3.1 counted each operator, call or
+field chain on its own: a chain inside the parenthesised first operand of
+another chain, many times over, aborted `check` from a 4 KB source in a debug
+build and a 34 KB one in a release build.
+
 These inputs still abort:
 
-- An expression that puts an operator, call or field chain inside the
-  parenthesised first operand of another chain, many times over. The nesting
-  limit `P0012` counts each chain on its own, so the tree gets deeper than the
-  limit. A 4 KB source of this shape aborts `check` in a debug build, a 34 KB
-  one in a release build.
 - A tuple pattern with tens of thousands of elements: the exhaustiveness check
   takes a stack frame per element. `check` aborts from about 13 000 elements in
   a debug build and 35 000 in a release build; in a `let` it takes gigabytes of
